@@ -11794,6 +11794,20 @@ class RelToSqlConverterTest {
   }
 
   /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-5840">[CALCITE-5840]
+   * Incorrect SOUNDEX function semantics in MySQL library</a>.
+   *
+   * <p>The MySQL dialect should unparse SOUNDEX_MYSQL as SOUNDEX.
+   */
+  @Test void testMySQLSoundexFunction() {
+    final String query = "select soundex('Miller') from \"product\"\n";
+    final String expectedSql = "SELECT SOUNDEX('Miller')\n"
+        + "FROM `foodmart`.`product`";
+
+    sql(query).withMysql().withLibrary(SqlLibrary.MYSQL).ok(expectedSql);
+  }
+
+  /** Test case for
    * <a href="https://issues.apache.org/jira/browse/CALCITE-6213">[CALCITE-6213]
    * The default behavior of NullCollation in Presto is LAST </a>.
    */

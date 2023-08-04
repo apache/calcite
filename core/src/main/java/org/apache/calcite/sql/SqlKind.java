@@ -924,6 +924,9 @@ public enum SqlKind {
   /** {@code SOUNDEX} function (Spark semantics). */
   SOUNDEX_SPARK,
 
+  /** {@code SOUNDEX} function (MySQL semantics). */
+  SOUNDEX_MYSQL,
+
   /** {@code SUBSTR} function (BigQuery semantics). */
   SUBSTR_BIG_QUERY,
 
@@ -1904,6 +1907,7 @@ public enum SqlKind {
     case REVERSE:
     case REVERSE_SPARK:
     case SOUNDEX_SPARK:
+    case SOUNDEX_MYSQL:
     case STRING_TO_ARRAY:
     case SUBSTR_BIG_QUERY:
     case SUBSTR_MYSQL:
