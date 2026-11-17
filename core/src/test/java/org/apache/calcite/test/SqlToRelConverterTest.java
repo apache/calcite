@@ -399,6 +399,40 @@ class SqlToRelConverterTest extends SqlToRelTestBase {
         .ok();
   }
 
+  /** Test case for <a href="https://issues.apache.org/jira/browse/CALCITE-7941">[CALCITE-7941]
+   * Lambda expressions in ORDER BY positions do not support column
+   * references</a>. The lambda reads the alias Z, which the validator
+   * replaces with the GROUP BY expression K + 1. */
+  @Test void testLambdaInOrderByReadsAlias() {
+    final String sql = "select k + 1 as z from (values (1), (2), (3)) as t(k)\n"
+        + "group by k + 1\n"
+        + "order by \"EXISTS\"(array[2, 3], e -> e = z) desc, z";
+    fixture()
+        .withFactory(c ->
+            c.withOperatorTable(t -> SqlValidatorTest.operatorTableFor(SqlLibrary.SPARK)))
+        .withSql(sql)
+        .ok();
+  }
+
+  /** Test case for <a href="https://issues.apache.org/jira/browse/CALCITE-7941">[CALCITE-7941]
+   * Lambda expressions in ORDER BY positions do not support column
+   * references</a>. The ORDER BY lambda reads the alias F, and the select
+   * item of F has a lambda. In that lambda K is the column T.K, and in
+   * ORDER BY K is the alias of K + 1. Without column reference expansion, K
+   * stays unqualified in the lambda of F; in the plan, both F and the
+   * ORDER BY key must compare E with the column, $0. */
+  @Test void testLambdaInOrderByReadsAliasWithLambda() {
+    final String sql = "select k + 1 as k, \"EXISTS\"(a, e -> e = k) as f\n"
+        + "from (values (2, array[3]), (1, array[1])) as t(k, a)\n"
+        + "order by \"EXISTS\"(array[false], y -> y = f), k";
+    fixture()
+        .withFactory(c ->
+            c.withOperatorTable(t -> SqlValidatorTest.operatorTableFor(SqlLibrary.SPARK))
+                .withValidatorConfig(v -> v.withColumnReferenceExpansion(false)))
+        .withSql(sql)
+        .ok();
+  }
+
   @Test void testDotLiteralAfterRow() {
     final String sql = "select row(1,2).\"EXPR$1\" from emp";
     sql(sql).ok();
