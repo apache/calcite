@@ -73,6 +73,7 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.function.Supplier;
 
+import static org.apache.calcite.test.Matchers.hasRex;
 import static org.apache.calcite.test.Matchers.isRangeSet;
 
 import static org.hamcrest.CoreMatchers.equalTo;
@@ -4593,6 +4594,81 @@ class RexProgramTest extends RexProgramTestBase {
     values.add(unknown);
     values.add(falseSarg);
     assertThat(values, hasSize(2));
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-6787">[CALCITE-6787]
+   * Simplification process fails to remove the 'is not null' predicate</a>. */
+  @Test void testExpandSearchUnknownAs() {
+    final RexNode ref = input(tInt(true), 0);
+    final Sarg<BigDecimal> nullAsFalseSarg =
+        Sarg.of(
+            RexUnknownAs.FALSE, ImmutableRangeSet.of(
+            Range.closed(BigDecimal.ZERO, new BigDecimal(100))));
+    final RexNode nullAsFalseSearch =
+        rexBuilder.makeCall(SqlStdOperatorTable.SEARCH, ref,
+        rexBuilder.makeSearchArgumentLiteral(nullAsFalseSarg, ref.getType()));
+    // Treating UNKNOWN as UNKNOWN requires the 'IS NOT NULL' guard
+    assertThat(RexUtil.expandSearch(rexBuilder, null, nullAsFalseSearch),
+        hasRex("AND(IS NOT NULL($0), AND(>=($0, 0), <=($0, 100)))"));
+    // Treating UNKNOWN as FALSE makes the 'IS NOT NULL' guard redundant
+    assertThat(
+        RexUtil.expandSearch(rexBuilder, null, nullAsFalseSearch, -1,
+            RexUnknownAs.FALSE),
+        hasRex("AND(>=($0, 0), <=($0, 100))"));
+
+    final Sarg<BigDecimal> nullAsTrueSarg =
+        Sarg.of(RexUnknownAs.TRUE, ImmutableRangeSet.of(Range.greaterThan(BigDecimal.ZERO)));
+    final RexNode nullAsTrueSearch =
+        rexBuilder.makeCall(SqlStdOperatorTable.SEARCH, ref,
+        rexBuilder.makeSearchArgumentLiteral(nullAsTrueSarg, ref.getType()));
+    // Treating UNKNOWN as UNKNOWN requires the 'IS NULL' disjunct
+    assertThat(RexUtil.expandSearch(rexBuilder, null, nullAsTrueSearch),
+        hasRex("OR(IS NULL($0), >($0, 0))"));
+    // Treating UNKNOWN as TRUE makes the 'IS NULL' disjunct redundant
+    assertThat(
+        RexUtil.expandSearch(rexBuilder, null, nullAsTrueSearch, -1,
+            RexUnknownAs.TRUE),
+        hasRex(">($0, 0)"));
+
+    // Descending through NOT negates the context: UNKNOWN is treated as TRUE
+    // inside NOT, so the 'IS NOT NULL' guard is restored; without it,
+    // NOT(SEARCH) would evaluate to UNKNOWN (rather than TRUE) for NULL
+    // input, and a FILTER would drop a row it previously kept
+    final RexNode notNullAsFalseSearch =
+        rexBuilder.makeCall(SqlStdOperatorTable.NOT, nullAsFalseSearch);
+    assertThat(
+        RexUtil.expandSearch(rexBuilder, null, notNullAsFalseSearch, -1,
+            RexUnknownAs.FALSE),
+        hasRex("NOT(AND(IS NOT NULL($0), AND(>=($0, 0), <=($0, 100))))"));
+    // Descending through NOT negates the context: UNKNOWN is treated as TRUE
+    // inside NOT, so the 'IS NULL' disjunct is dropped
+    final RexNode notNullAsTrueSearch =
+        rexBuilder.makeCall(SqlStdOperatorTable.NOT, nullAsTrueSearch);
+    assertThat(
+        RexUtil.expandSearch(rexBuilder, null, notNullAsTrueSearch, -1,
+            RexUnknownAs.FALSE),
+        hasRex("NOT(>($0, 0))"));
+    // Evaluating with $0 = NULL confirms that the expanded NOT expression
+    // keeps the value of the original expression
+    final Map<RexNode, Comparable> nullInput =
+        ImmutableMap.of(ref, NullSentinel.INSTANCE);
+    assertThat(RexInterpreter.evaluate(notNullAsFalseSearch, nullInput),
+        is(true));
+    assertThat(
+        RexInterpreter.evaluate(
+            RexUtil.expandSearch(rexBuilder, null, notNullAsFalseSearch, -1,
+                RexUnknownAs.FALSE), nullInput),
+        is(true));
+
+    // A SEARCH below an operator that distinguishes FALSE from UNKNOWN (here,
+    // IS FALSE) is expanded faithfully, as if UNKNOWN were UNKNOWN
+    final RexNode isFalseSearch =
+        rexBuilder.makeCall(SqlStdOperatorTable.IS_FALSE, nullAsFalseSearch);
+    assertThat(
+        RexUtil.expandSearch(rexBuilder, null, isFalseSearch, -1,
+            RexUnknownAs.FALSE),
+        hasRex("IS FALSE(AND(IS NOT NULL($0), AND(>=($0, 0), <=($0, 100))))"));
   }
 
   @Test void testInterpreter() {
