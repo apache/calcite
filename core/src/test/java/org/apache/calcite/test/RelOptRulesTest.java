@@ -866,6 +866,111 @@ class RelOptRulesTest extends RelOptTestBase {
   }
 
   /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-5847">[CALCITE-5847]
+   * RelDecorrelator does not decorrelate a CROSS JOIN UNNEST</a>.
+   * {@link CoreRules#CORRELATE_UNCOLLECT_MERGE} fires when a Project that
+   * renames the unnested column is between the Correlate and the Uncollect. */
+  @Test void testCorrelateProjectUncollectMerge() {
+    final String sql = "select *\n"
+        + "from DEPT_NESTED_EXPANDED as t1,\n"
+        + "unnest(t1.admins) as t2(admin)";
+    sql(sql)
+        .withRule(CoreRules.CORRELATE_UNCOLLECT_MERGE)
+        .check();
+  }
+
+  /** As {@link #testCorrelateProjectUncollectMerge()}, with a LEFT Correlate;
+   * the merged Uncollect is outer. */
+  @Test void testCorrelateProjectUncollectMergeLeft() {
+    final String sql = "select *\n"
+        + "from DEPT_NESTED_EXPANDED as t1\n"
+        + "left join unnest(t1.admins) as t2(admin) on true";
+    sql(sql)
+        .withRule(CoreRules.CORRELATE_UNCOLLECT_MERGE)
+        .check();
+  }
+
+  /** Tests that {@link CoreRules#CORRELATE_UNCOLLECT_MERGE} does not fire
+   * when the Project between the Correlate and the Uncollect computes an
+   * expression: the rule moves only field references above the merged
+   * Uncollect. */
+  @Test void testCorrelateProjectUncollectMergeExpression() {
+    final String sql = "select *\n"
+        + "from DEPT_NESTED_EXPANDED as t1\n"
+        + "left join lateral (select upper(admin) as a\n"
+        + "  from unnest(t1.admins) as t2(admin)) as t3 on true";
+    sql(sql)
+        .withRule(CoreRules.CORRELATE_UNCOLLECT_MERGE)
+        .checkUnchanged();
+  }
+
+  /** Tests that {@link CoreRules#CORRELATE_UNCOLLECT_MERGE} merges nested
+   * Correlates. The merge of the inner Correlate gives an Uncollect with
+   * pass-through fields; a Project that renames its columns is between this
+   * Uncollect and the outer Correlate. */
+  @Test void testCorrelateUncollectMergeNested() {
+    final String sql = "select *\n"
+        + "from DEPT_NESTED_EXPANDED as t1,\n"
+        + "lateral (select s.n as x, u.admin as y\n"
+        + "  from (select t1.name as n, t1.admins as a) as s,\n"
+        + "  unnest(s.a) as u(admin)) as t3";
+    sql(sql)
+        .withRule(CoreRules.CORRELATE_UNCOLLECT_MERGE, CoreRules.PROJECT_REMOVE,
+            CoreRules.CORRELATE_UNCOLLECT_MERGE)
+        .check();
+  }
+
+  /** As {@link #testCorrelateUncollectMergeNested()}, with a LEFT outer
+   * Correlate. The rule does not merge the outer Correlate: for an empty
+   * collection, the LEFT Correlate gives NULL in the pass-through columns of
+   * the inner Uncollect, but an outer Uncollect keeps their values. */
+  @Test void testCorrelateUncollectMergeNestedLeft() {
+    final String sql = "select *\n"
+        + "from DEPT_NESTED_EXPANDED as t1\n"
+        + "left join lateral (select s.n as x, u.admin as y\n"
+        + "  from (select t1.name as n, t1.admins as a) as s,\n"
+        + "  unnest(s.a) as u(admin)) as t3 on true";
+    sql(sql)
+        .withRule(CoreRules.CORRELATE_UNCOLLECT_MERGE, CoreRules.PROJECT_REMOVE,
+            CoreRules.CORRELATE_UNCOLLECT_MERGE)
+        .check();
+  }
+
+  /** As {@link #testCorrelateUncollectMergeNestedLeft()}, with
+   * {@link CoreRules#CORRELATE_UNCOLLECT_OUTER}. The rule does not change the
+   * outer Correlate, for the same reason. */
+  @Test void testCorrelateUncollectOuterNestedLeft() {
+    final String sql = "select *\n"
+        + "from DEPT_NESTED_EXPANDED as t1\n"
+        + "left join lateral (select * from (select t1.name as n, t1.admins as a) as s,\n"
+        + "  unnest(s.a) as u(admin)) as t3 on true";
+    sql(sql)
+        .withRule(CoreRules.CORRELATE_UNCOLLECT_MERGE, CoreRules.PROJECT_REMOVE,
+            CoreRules.CORRELATE_UNCOLLECT_OUTER)
+        .check();
+  }
+
+  /** As {@link #testCorrelateUncollectMergeNested()}, in the Volcano planner.
+   * The original expression in the set below the outer Project is the inner
+   * Correlate; the rule must also look at the other expressions in this set
+   * to find the merged Uncollect. */
+  @Test void testCorrelateUncollectMergeNestedVolcano() {
+    final String sql = "select *\n"
+        + "from DEPT_NESTED_EXPANDED as t1,\n"
+        + "lateral (select s.n as x, u.admin as y\n"
+        + "  from (select t1.name as n, t1.admins as a) as s,\n"
+        + "  unnest(s.a) as u(admin)) as t3";
+    sql(sql)
+        .withVolcanoPlanner(false, p -> {
+          RelOptUtil.registerDefaultRules(p, false, false);
+          p.addRule(CoreRules.CORRELATE_UNCOLLECT_MERGE);
+          p.addRule(CoreRules.PROJECT_REMOVE);
+        })
+        .withDecorrelate(false)
+        .check();
+  }
+
+  /** Test case for
    * <a href="https://issues.apache.org/jira/browse/CALCITE-6031">[CALCITE-6031]
    * Add the planner rule that pushes the Filter past a Sample</a>. */
   @Test void testFilterSampleTransposeWithBernoulli() {

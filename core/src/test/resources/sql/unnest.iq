@@ -1056,6 +1056,8 @@ ORDER BY d."deptno";
 # CorrelateUncollectOuterRule converts the LEFT correlate over an Uncollect
 # into an INNER correlate over an outer Uncollect; UnnestDecorrelateRule
 # then eliminates the correlate entirely, padding included.
+# RelDecorrelator runs before these rules, and merges the correlate into an
+# outer Uncollect itself, so with RelDecorrelator the plan is different.
 !set hep-rules "
 +CoreRules.CORRELATE_UNCOLLECT_OUTER
 +CoreRules.UNNEST_DECORRELATE"
@@ -1080,6 +1082,18 @@ ORDER BY u.x;
 !ok
 
 # The correlate is gone
+!if (use_old_decorr) {
+EnumerableSort(sort0=[$0], dir0=[ASC])
+  EnumerableCalc(expr#0..1=[{inputs}], X=[$t1])
+    EnumerableUncollect(passthrough=[{0}], collectionFields=[{0}], isOuter=[true])
+      EnumerableUnion(all=[true])
+        EnumerableCalc(expr#0=[{inputs}], expr#1=[10], expr#2=[20], expr#3=[ARRAY($t1, $t2)], EXPR$1=[$t3])
+          EnumerableValues(tuples=[[{ 0 }]])
+        EnumerableCalc(expr#0..1=[{inputs}], EXPR$1=[$t1])
+          EnumerableValues(tuples=[[{ 3, null }]])
+!plan
+!}
+!if (use_new_decorr) {
 EnumerableSort(sort0=[$0], dir0=[ASC])
   EnumerableUncollect(isOuter=[true])
     EnumerableUnion(all=[true])
@@ -1088,6 +1102,7 @@ EnumerableSort(sort0=[$0], dir0=[ASC])
       EnumerableCalc(expr#0..1=[{inputs}], EXPR$1=[$t1])
         EnumerableValues(tuples=[[{ 3, null }]])
 !plan
+!}
 
 # The same elimination for an array of single-field ROW values.
 WITH t(id, arr) AS (
@@ -1554,8 +1569,8 @@ EnumerableHashJoin(condition=[=($1, $2)], joinType=[inner])
       EnumerableValues(tuples=[[{ 0 }]])
 !plan
 
-# lateral.iq documents this query as impossible to fully
-# decorrelate; with pass-through fields the Correlate disappears.
+# The same query is in lateral.iq. With pass-through fields the Correlate
+# disappears.
 # Validated on PostgreSQL 14 (dept replaced by inline VALUES): same result.
 select d.deptno, t.x
 from (select deptno,
@@ -1575,21 +1590,92 @@ order by d.deptno, t.x;
 (5 rows)
 
 !ok
-!if (use_old_decorr) {
-EnumerableSort(sort0=[$0], sort1=[$1], dir0=[ASC], dir1=[ASC])
-  EnumerableUncollect(passthrough=[{0}], collectionFields=[{1}])
-    EnumerableCalc(expr#0..2=[{inputs}], expr#3=[CAST($t0):INTEGER NOT NULL], expr#4=[10], expr#5=[=($t3, $t4)], expr#6=[1], expr#7=[+($t0, $t6)], expr#8=[ARRAY($t3, $t7)], expr#9=[null:INTEGER NOT NULL ARRAY], expr#10=[CASE($t5, $t8, $t9)], expr#11=[IS NOT NULL($t10)], expr#12=[CAST($t10):INTEGER NOT NULL ARRAY NOT NULL], expr#13=[CAST($t12):INTEGER ARRAY NOT NULL], expr#14=[null:INTEGER], expr#15=[ARRAY($t14)], expr#16=[CASE($t11, $t13, $t15)], DEPTNO=[$t0], $f2=[$t16])
-      EnumerableTableScan(table=[[scott, DEPT]])
-!plan
-!}
-!if (use_new_decorr) {
 EnumerableSort(sort0=[$0], sort1=[$1], dir0=[ASC], dir1=[ASC])
   EnumerableUncollect(passthrough=[{0}], collectionFields=[{2}])
     EnumerableCalc(expr#0..2=[{inputs}], expr#3=[CAST($t0):INTEGER NOT NULL], expr#4=[10], expr#5=[=($t3, $t4)], expr#6=[1], expr#7=[+($t0, $t6)], expr#8=[ARRAY($t3, $t7)], expr#9=[null:INTEGER NOT NULL ARRAY], expr#10=[CASE($t5, $t8, $t9)], expr#11=[IS NOT NULL($t10)], expr#12=[CAST($t10):INTEGER NOT NULL ARRAY NOT NULL], expr#13=[CAST($t12):INTEGER ARRAY NOT NULL], expr#14=[null:INTEGER], expr#15=[ARRAY($t14)], expr#16=[CASE($t11, $t13, $t15)], DEPTNO=[$t0], PATH=[$t10], $f2=[$t16])
       EnumerableTableScan(table=[[scott, DEPT]])
 !plan
-!}
 
 !set hep-rules original
+
+# [CALCITE-5847] RelDecorrelator does not decorrelate a CROSS JOIN UNNEST
+# Both decorrelators remove the Correlate.
+# Result validated with PostgreSQL 14 and DuckDB 2.0.
+SELECT val
+FROM (SELECT DISTINCT vals FROM (VALUES (ARRAY[2, 3])) t(vals)) tmp
+CROSS JOIN UNNEST(tmp.vals) tt(val);
++-----+
+| VAL |
++-----+
+|   2 |
+|   3 |
++-----+
+(2 rows)
+
+!ok
+!if (use_old_decorr) {
+EnumerableCalc(expr#0..1=[{inputs}], VAL=[$t1])
+  EnumerableUncollect(passthrough=[{0}], collectionFields=[{0}])
+    EnumerableCalc(expr#0=[{inputs}], expr#1=[2], expr#2=[3], expr#3=[ARRAY($t1, $t2)], VALS=[$t3])
+      EnumerableValues(tuples=[[{ 0 }]])
+!plan
+!}
+!if (use_new_decorr) {
+EnumerableUncollect
+  EnumerableCalc(expr#0=[{inputs}], expr#1=[2], expr#2=[3], expr#3=[ARRAY($t1, $t2)], VALS=[$t3])
+    EnumerableValues(tuples=[[{ 0 }]])
+!plan
+!}
+
+# Nested lateral joins. The merge of the inner Correlate gives an Uncollect
+# with pass-through fields, below the outer Correlate.
+# Result validated with PostgreSQL 14 and DuckDB 2.0.
+SELECT *
+FROM (VALUES (1, ARRAY[10, 20])) AS t1(n, arr),
+LATERAL (SELECT * FROM (SELECT t1.n AS x, t1.arr AS a) AS s,
+  UNNEST(s.a) AS u(e)) AS t3;
++---+----------+---+----------+----+
+| N | ARR      | X | A        | E  |
++---+----------+---+----------+----+
+| 1 | [10, 20] | 1 | [10, 20] | 10 |
+| 1 | [10, 20] | 1 | [10, 20] | 20 |
++---+----------+---+----------+----+
+(2 rows)
+
+!ok
+
+# As above, with a Project that renames the columns.
+# Result validated with PostgreSQL 14 and DuckDB 2.0.
+SELECT t1.n, t3.x2, t3.e2
+FROM (VALUES (1, ARRAY[10, 20])) AS t1(n, arr),
+LATERAL (SELECT s.x AS x2, u.e AS e2
+  FROM (SELECT t1.n AS x, t1.arr AS a) AS s,
+  UNNEST(s.a) AS u(e)) AS t3;
++---+----+----+
+| N | X2 | E2 |
++---+----+----+
+| 1 |  1 | 10 |
+| 1 |  1 | 20 |
++---+----+----+
+(2 rows)
+
+!ok
+
+# As above, with a LEFT join. For the NULL array, X is NULL.
+# Result validated with PostgreSQL 14 and DuckDB 2.0.
+SELECT t1.n, t3.x, t3.e
+FROM (VALUES (1, ARRAY[10, 20]), (2, NULL)) AS t1(n, arr)
+LEFT JOIN LATERAL (SELECT * FROM (SELECT t1.n AS x, t1.arr AS a) AS s,
+  UNNEST(s.a) AS u(e)) AS t3 ON TRUE;
++---+---+----+
+| N | X | E  |
++---+---+----+
+| 1 | 1 | 10 |
+| 1 | 1 | 20 |
+| 2 |   |    |
++---+---+----+
+(3 rows)
+
+!ok
 
 # End unnest.iq
