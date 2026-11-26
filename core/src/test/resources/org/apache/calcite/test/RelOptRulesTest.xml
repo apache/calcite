@@ -3275,6 +3275,173 @@ MultiJoin(joinFilter=[true], isFullOuterJoin=[false], joinTypes=[[RIGHT, INNER]]
 ]]>
     </Resource>
   </TestCase>
+  <TestCase name="testCorrelateProjectUncollectMerge">
+    <Resource name="sql">
+      <![CDATA[select *
+from DEPT_NESTED_EXPANDED as t1,
+unnest(t1.admins) as t2(admin)]]>
+    </Resource>
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalProject(DEPTNO=[$0], NAME=[$1], EMPLOYEES=[$2], ADMINS=[$3], OFFICES=[$4], ADMIN=[$5])
+  LogicalCorrelate(correlation=[$cor0], joinType=[inner], requiredColumns=[{3}])
+    LogicalTableScan(table=[[CATALOG, SALES, DEPT_NESTED_EXPANDED]])
+    LogicalProject(ADMIN=[$0])
+      Uncollect
+        LogicalProject(ADMINS=[$cor0.ADMINS])
+          LogicalValues(tuples=[[{ 0 }]])
+]]>
+    </Resource>
+    <Resource name="planAfter">
+      <![CDATA[
+LogicalProject(DEPTNO=[$0], NAME=[$1], EMPLOYEES=[$2], ADMINS=[$3], OFFICES=[$4], ADMIN=[$5])
+  LogicalProject(DEPTNO=[$0], NAME=[$1], EMPLOYEES=[$2], ADMINS=[$3], OFFICES=[$4], ADMIN=[$5])
+    Uncollect(passthrough=[{0, 1, 2, 3, 4}], collectionFields=[{3}])
+      LogicalTableScan(table=[[CATALOG, SALES, DEPT_NESTED_EXPANDED]])
+]]>
+    </Resource>
+  </TestCase>
+  <TestCase name="testCorrelateProjectUncollectMergeExpression">
+    <Resource name="sql">
+      <![CDATA[select *
+from DEPT_NESTED_EXPANDED as t1
+left join lateral (select upper(admin) as a
+  from unnest(t1.admins) as t2(admin)) as t3 on true]]>
+    </Resource>
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalProject(DEPTNO=[$0], NAME=[$1], EMPLOYEES=[$2], ADMINS=[$3], OFFICES=[$4], A=[$5])
+  LogicalCorrelate(correlation=[$cor0], joinType=[left], requiredColumns=[{3}])
+    LogicalTableScan(table=[[CATALOG, SALES, DEPT_NESTED_EXPANDED]])
+    LogicalProject(A=[UPPER($0)])
+      Uncollect
+        LogicalProject(ADMINS=[$cor0.ADMINS])
+          LogicalValues(tuples=[[{ 0 }]])
+]]>
+    </Resource>
+  </TestCase>
+  <TestCase name="testCorrelateProjectUncollectMergeLeft">
+    <Resource name="sql">
+      <![CDATA[select *
+from DEPT_NESTED_EXPANDED as t1
+left join unnest(t1.admins) as t2(admin) on true]]>
+    </Resource>
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalProject(DEPTNO=[$0], NAME=[$1], EMPLOYEES=[$2], ADMINS=[$3], OFFICES=[$4], ADMIN=[$5])
+  LogicalCorrelate(correlation=[$cor0], joinType=[left], requiredColumns=[{3}])
+    LogicalTableScan(table=[[CATALOG, SALES, DEPT_NESTED_EXPANDED]])
+    LogicalProject(ADMIN=[$0])
+      Uncollect
+        LogicalProject(ADMINS=[$cor0.ADMINS])
+          LogicalValues(tuples=[[{ 0 }]])
+]]>
+    </Resource>
+    <Resource name="planAfter">
+      <![CDATA[
+LogicalProject(DEPTNO=[$0], NAME=[$1], EMPLOYEES=[$2], ADMINS=[$3], OFFICES=[$4], ADMIN=[$5])
+  LogicalProject(DEPTNO=[$0], NAME=[$1], EMPLOYEES=[$2], ADMINS=[$3], OFFICES=[$4], ADMIN=[$5])
+    Uncollect(passthrough=[{0, 1, 2, 3, 4}], collectionFields=[{3}], isOuter=[true])
+      LogicalTableScan(table=[[CATALOG, SALES, DEPT_NESTED_EXPANDED]])
+]]>
+    </Resource>
+  </TestCase>
+  <TestCase name="testCorrelateUncollectMergeNested">
+    <Resource name="sql">
+      <![CDATA[select *
+from DEPT_NESTED_EXPANDED as t1,
+lateral (select s.n as x, u.admin as y
+  from (select t1.name as n, t1.admins as a) as s,
+  unnest(s.a) as u(admin)) as t3]]>
+    </Resource>
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalProject(DEPTNO=[$0], NAME=[$1], EMPLOYEES=[$2], ADMINS=[$3], OFFICES=[$4], X=[$5], Y=[$6])
+  LogicalCorrelate(correlation=[$cor0], joinType=[inner], requiredColumns=[{1, 3}])
+    LogicalTableScan(table=[[CATALOG, SALES, DEPT_NESTED_EXPANDED]])
+    LogicalProject(X=[$0], Y=[$2])
+      LogicalCorrelate(correlation=[$cor2], joinType=[inner], requiredColumns=[{1}])
+        LogicalProject(N=[$cor0.NAME], A=[$cor0.ADMINS])
+          LogicalValues(tuples=[[{ 0 }]])
+        LogicalProject(ADMIN=[$0])
+          Uncollect
+            LogicalProject(A=[$cor2.A])
+              LogicalValues(tuples=[[{ 0 }]])
+]]>
+    </Resource>
+    <Resource name="planAfter">
+      <![CDATA[
+LogicalProject(DEPTNO=[$0], NAME=[$1], EMPLOYEES=[$2], ADMINS=[$3], OFFICES=[$4], X=[$1], Y=[$5])
+  Uncollect(passthrough=[{0, 1, 2, 3, 4}], collectionFields=[{3}])
+    LogicalTableScan(table=[[CATALOG, SALES, DEPT_NESTED_EXPANDED]])
+]]>
+    </Resource>
+  </TestCase>
+  <TestCase name="testCorrelateUncollectMergeNestedLeft">
+    <Resource name="sql">
+      <![CDATA[select *
+from DEPT_NESTED_EXPANDED as t1
+left join lateral (select s.n as x, u.admin as y
+  from (select t1.name as n, t1.admins as a) as s,
+  unnest(s.a) as u(admin)) as t3 on true]]>
+    </Resource>
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalProject(DEPTNO=[$0], NAME=[$1], EMPLOYEES=[$2], ADMINS=[$3], OFFICES=[$4], X=[$5], Y=[$6])
+  LogicalCorrelate(correlation=[$cor0], joinType=[left], requiredColumns=[{1, 3}])
+    LogicalTableScan(table=[[CATALOG, SALES, DEPT_NESTED_EXPANDED]])
+    LogicalProject(X=[$0], Y=[$2])
+      LogicalCorrelate(correlation=[$cor2], joinType=[inner], requiredColumns=[{1}])
+        LogicalProject(N=[$cor0.NAME], A=[$cor0.ADMINS])
+          LogicalValues(tuples=[[{ 0 }]])
+        LogicalProject(ADMIN=[$0])
+          Uncollect
+            LogicalProject(A=[$cor2.A])
+              LogicalValues(tuples=[[{ 0 }]])
+]]>
+    </Resource>
+    <Resource name="planAfter">
+      <![CDATA[
+LogicalCorrelate(correlation=[$cor0], joinType=[left], requiredColumns=[{1, 3}])
+  LogicalTableScan(table=[[CATALOG, SALES, DEPT_NESTED_EXPANDED]])
+  LogicalProject(X=[$0], Y=[$2])
+    Uncollect(passthrough=[{0, 1}], collectionFields=[{1}])
+      LogicalProject(N=[$cor0.NAME], A=[$cor0.ADMINS])
+        LogicalValues(tuples=[[{ 0 }]])
+]]>
+    </Resource>
+  </TestCase>
+  <TestCase name="testCorrelateUncollectMergeNestedVolcano">
+    <Resource name="sql">
+      <![CDATA[select *
+from DEPT_NESTED_EXPANDED as t1,
+lateral (select s.n as x, u.admin as y
+  from (select t1.name as n, t1.admins as a) as s,
+  unnest(s.a) as u(admin)) as t3]]>
+    </Resource>
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalProject(DEPTNO=[$0], NAME=[$1], EMPLOYEES=[$2], ADMINS=[$3], OFFICES=[$4], X=[$5], Y=[$6])
+  LogicalCorrelate(correlation=[$cor0], joinType=[inner], requiredColumns=[{1, 3}])
+    LogicalTableScan(table=[[CATALOG, SALES, DEPT_NESTED_EXPANDED]])
+    LogicalProject(X=[$0], Y=[$2])
+      LogicalCorrelate(correlation=[$cor2], joinType=[inner], requiredColumns=[{1}])
+        LogicalProject(N=[$cor0.NAME], A=[$cor0.ADMINS])
+          LogicalValues(tuples=[[{ 0 }]])
+        LogicalProject(ADMIN=[$0])
+          Uncollect
+            LogicalProject(A=[$cor2.A])
+              LogicalValues(tuples=[[{ 0 }]])
+]]>
+    </Resource>
+    <Resource name="planAfter">
+      <![CDATA[
+EnumerableProject(DEPTNO=[$0], NAME=[$1], EMPLOYEES=[$2], ADMINS=[$3], OFFICES=[$4], X=[$1], Y=[$5])
+  EnumerableUncollect(passthrough=[{0, 1, 2, 3, 4}], collectionFields=[{3}])
+    EnumerableTableScan(table=[[CATALOG, SALES, DEPT_NESTED_EXPANDED]])
+]]>
+    </Resource>
+  </TestCase>
   <TestCase name="testCorrelateUncollectMergeOrdinality">
     <Resource name="sql">
       <![CDATA[select t2.admin, t2.rn
@@ -3493,6 +3660,38 @@ LogicalCorrelate(correlation=[$cor0], joinType=[inner], requiredColumns=[{3}])
 LogicalProject(DEPTNO=[$0], NAME=[$1], EMPLOYEES=[$2], ADMINS=[$3], OFFICES=[$4], ADMINS0=[$5])
   Uncollect(passthrough=[{0, 1, 2, 3, 4}], collectionFields=[{3}])
     LogicalTableScan(table=[[CATALOG, SALES, DEPT_NESTED_EXPANDED]])
+]]>
+    </Resource>
+  </TestCase>
+  <TestCase name="testCorrelateUncollectOuterNestedLeft">
+    <Resource name="sql">
+      <![CDATA[select *
+from DEPT_NESTED_EXPANDED as t1
+left join lateral (select * from (select t1.name as n, t1.admins as a) as s,
+  unnest(s.a) as u(admin)) as t3 on true]]>
+    </Resource>
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalProject(DEPTNO=[$0], NAME=[$1], EMPLOYEES=[$2], ADMINS=[$3], OFFICES=[$4], N=[$5], A=[$6], ADMIN=[$7])
+  LogicalCorrelate(correlation=[$cor0], joinType=[left], requiredColumns=[{1, 3}])
+    LogicalTableScan(table=[[CATALOG, SALES, DEPT_NESTED_EXPANDED]])
+    LogicalProject(N=[$0], A=[$1], ADMIN=[$2])
+      LogicalCorrelate(correlation=[$cor2], joinType=[inner], requiredColumns=[{1}])
+        LogicalProject(N=[$cor0.NAME], A=[$cor0.ADMINS])
+          LogicalValues(tuples=[[{ 0 }]])
+        LogicalProject(ADMIN=[$0])
+          Uncollect
+            LogicalProject(A=[$cor2.A])
+              LogicalValues(tuples=[[{ 0 }]])
+]]>
+    </Resource>
+    <Resource name="planAfter">
+      <![CDATA[
+LogicalCorrelate(correlation=[$cor0], joinType=[left], requiredColumns=[{1, 3}])
+  LogicalTableScan(table=[[CATALOG, SALES, DEPT_NESTED_EXPANDED]])
+  Uncollect(passthrough=[{0, 1}], collectionFields=[{1}])
+    LogicalProject(N=[$cor0.NAME], A=[$cor0.ADMINS])
+      LogicalValues(tuples=[[{ 0 }]])
 ]]>
     </Resource>
   </TestCase>
