@@ -129,6 +129,35 @@ select distinct count(*) as c from emp group by deptno order by 1 desc;
 
 !ok
 
+# [CALCITE-7978] RelMdColumnUniqueness can incorrectly infer that an Aggregate
+# preserves the uniqueness of input column combinations
+select distinct min(price) as min_price, max(qty) as max_qty
+from (values ('A', 1, 2), ('B', 1, 1), ('B', 2, 2)) as sales(shop, price, qty)
+group by shop;
++-----------+---------+
+| MIN_PRICE | MAX_QTY |
++-----------+---------+
+|         1 |       2 |
++-----------+---------+
+(1 row)
+
+!ok
+
+# [CALCITE-7978] RelMdColumnUniqueness can incorrectly infer that an Aggregate
+# preserves the uniqueness of input column combinations
+select distinct min(empno) filter (where sal > 4000) as min_empno
+from (values (1, 5000, 10), (2, 3000, 20), (3, 2000, 30)) as emp(empno, sal, deptno)
+group by deptno;
++-----------+
+| MIN_EMPNO |
++-----------+
+|           |
+|         1 |
++-----------+
+(2 rows)
+
+!ok
+
 # [CALCITE-2192] RelBuilder wrongly skips creation of Aggregate that prunes
 # columns if input is unique
 select distinct deptno
