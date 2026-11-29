@@ -2502,6 +2502,55 @@ public class JdbcTest {
   }
 
   /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7967">[CALCITE-7967]
+   * Remove sub-queries before decorrelation</a>. Covers correlated sub-queries
+   * in both Filter and Project, with both decorrelators and expansion settings. */
+  @Test void testLateralSubQueryRemovalBeforeDecorrelation() {
+    forEachExpand(() -> {
+      for (boolean topDown : new boolean[] {false, true}) {
+        final CalciteAssert.AssertThat with = CalciteAssert.that()
+            .with(CalciteAssert.Config.SCOTT)
+            .with(CalciteConnectionProperty.TOPDOWN_GENERAL_DECORRELATION_ENABLED, topDown);
+        with.query("select d.deptno, x.m\n"
+            + "from dept d,\n"
+            + "  lateral (select t.m\n"
+            + "    from (select max(sal) as m from emp e where e.deptno = d.deptno) t\n"
+            + "    where exists (select 1 from emp e2\n"
+            + "                  where e2.sal = t.m and e2.job = 'ANALYST')) x")
+            .returnsUnordered("DEPTNO=20; M=3000.00");
+        with.query("select d.deptno, x.m, x.analyst\n"
+            + "from dept d,\n"
+            + "  lateral (select t.m,\n"
+            + "      exists (select 1 from emp e2\n"
+            + "              where e2.sal = t.m and e2.job = 'ANALYST') as analyst\n"
+            + "    from (select max(sal) as m from emp e where e.deptno = d.deptno) t) x")
+            .returnsUnordered("DEPTNO=10; M=5000.00; ANALYST=false",
+                "DEPTNO=20; M=3000.00; ANALYST=true",
+                "DEPTNO=30; M=2850.00; ANALYST=false",
+                "DEPTNO=40; M=null; ANALYST=false");
+      }
+    });
+  }
+
+  @Test void testLateralWithoutDecorrelation() {
+    forEachExpand(() -> {
+      for (boolean topDown : new boolean[] {false, true}) {
+        CalciteAssert.hr()
+            .with(CalciteConnectionProperty.FORCE_DECORRELATE, false)
+            .with(CalciteConnectionProperty.TOPDOWN_GENERAL_DECORRELATION_ENABLED, topDown)
+            .query("select e.\"empid\", d.\"name\"\n"
+                + "from \"hr\".\"emps\" e,\n"
+                + "  lateral (select \"name\" from \"hr\".\"depts\"\n"
+                + "    where e.\"deptno\" = \"depts\".\"deptno\") d")
+            .explainContains("EnumerableCorrelate")
+            .returnsUnordered("empid=100; name=Sales",
+                "empid=110; name=Sales",
+                "empid=150; name=Sales");
+      }
+    });
+  }
+
+  /** Test case for
    * <a href="https://issues.apache.org/jira/browse/CALCITE-531">[CALCITE-531]
    * Window function does not work in LATERAL</a>. */
   @Test void testLateralWithOver() {
@@ -5890,7 +5939,7 @@ public class JdbcTest {
         + " from \"hr\".\"depts\"\n"
         + " where e.\"deptno\"=\"depts\".\"deptno\") on true";
     final String explain = ""
-        + "EnumerableCalc(expr#0..6=[{inputs}], proj#0..4=[{exprs}], I=[$t6])\n"
+        + "EnumerableCalc(expr#0..6=[{inputs}], proj#0..4=[{exprs}], $f1=[$t6])\n"
         + "  EnumerableMergeJoin(condition=[=($1, $5)], joinType=[left])\n"
         + "    EnumerableSort(sort0=[$1], dir0=[ASC])\n"
         + "      EnumerableTableScan(table=[[hr, emps]])\n"
