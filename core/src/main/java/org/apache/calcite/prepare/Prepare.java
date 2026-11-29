@@ -303,12 +303,9 @@ public abstract class Prepare {
     // storage.
     root = root.withRel(flattenTypes(root.rel, true));
 
-    // TopDownGeneralDecorrelator cannot be used until the subquerys are completely removed.
-    if (this.context.config().forceDecorrelate()
-        && !this.context.config().topDownGeneralDecorrelationEnabled()) {
-      // Sub-query decorrelation.
-      root = root.withRel(decorrelate(sqlToRelConverter, sqlQuery, root.rel));
-    }
+    // Defer decorrelation to the program, which removes sub-queries first.
+    // Decorrelating a mixture of RexSubQuery expressions and Correlate nodes
+    // can leave dangling correlation variables.
 
     if (configHolder.get().isTrimUnusedFields()) {
       // Trim unused fields.
