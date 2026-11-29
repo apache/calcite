@@ -2344,6 +2344,7 @@ public class RelMetadataTest {
         .assertThatAreColumnsUnique(bitSetOf(0), is(true))
         .assertThatAreColumnsUnique(bitSetOf(1), is(false))
         .assertThatAreColumnsUnique(bitSetOf(2), is(true))
+        .assertThatAreColumnsUnique(bitSetOf(1, 2), is(true))
         .assertThatUniqueKeysAre(bitSetOf(0), bitSetOf(2));
   }
 
@@ -2593,16 +2594,16 @@ public class RelMetadataTest {
         .assertThatAreColumnsUnique(bitSetOf(0, 1), is(true))
         .assertThatUniqueKeysAre(bitSetOf());
 
-    // both keys in passthrough functions, group by non-key
+    // [CALCITE-7978] The two aggregates can take their values from different rows.
     sql("select value1, min(key1), max(key2) from s.composite_keys_table group by value1")
         .withCatalogReaderFactory(factory)
         .assertThatAreColumnsUnique(bitSetOf(0), is(true))
         .assertThatAreColumnsUnique(bitSetOf(1), is(false))
         .assertThatAreColumnsUnique(bitSetOf(2), is(false))
         .assertThatAreColumnsUnique(bitSetOf(0, 1), is(true))
-        .assertThatAreColumnsUnique(bitSetOf(1, 2), is(true))
+        .assertThatAreColumnsUnique(bitSetOf(1, 2), is(false))
         .assertThatAreColumnsUnique(bitSetOf(0, 1, 2), is(true))
-        .assertThatUniqueKeysAre(bitSetOf(0), bitSetOf(1, 2));
+        .assertThatUniqueKeysAre(bitSetOf(0));
 
     // keys passed through multiple functions, group by non-key
     sql("select min(key1), max(key1), avg(key1), min(key2), max(key2), avg(key2), value1\n"
@@ -2617,13 +2618,13 @@ public class RelMetadataTest {
         .assertThatAreColumnsUnique(bitSetOf(6), is(true)) // group by
         .assertThatAreColumnsUnique(bitSetOf(0, 1), is(false))
         .assertThatAreColumnsUnique(bitSetOf(0, 2), is(false))
-        .assertThatAreColumnsUnique(bitSetOf(0, 3), is(true))
-        .assertThatAreColumnsUnique(bitSetOf(0, 4), is(true))
+        .assertThatAreColumnsUnique(bitSetOf(0, 3), is(false))
+        .assertThatAreColumnsUnique(bitSetOf(0, 4), is(false))
         .assertThatAreColumnsUnique(bitSetOf(0, 5), is(false))
         .assertThatAreColumnsUnique(bitSetOf(0, 6), is(true)) // group by
         .assertThatAreColumnsUnique(bitSetOf(1, 2), is(false))
-        .assertThatAreColumnsUnique(bitSetOf(1, 3), is(true))
-        .assertThatAreColumnsUnique(bitSetOf(1, 4), is(true))
+        .assertThatAreColumnsUnique(bitSetOf(1, 3), is(false))
+        .assertThatAreColumnsUnique(bitSetOf(1, 4), is(false))
         .assertThatAreColumnsUnique(bitSetOf(1, 5), is(false))
         .assertThatAreColumnsUnique(bitSetOf(1, 6), is(true)) // group by
         .assertThatAreColumnsUnique(bitSetOf(2, 3), is(false))
@@ -2636,10 +2637,9 @@ public class RelMetadataTest {
         .assertThatAreColumnsUnique(bitSetOf(4, 5), is(false))
         .assertThatAreColumnsUnique(bitSetOf(4, 6), is(true)) // group by
         .assertThatAreColumnsUnique(bitSetOf(5, 6), is(true)) // group by
-        .assertThatAreColumnsUnique(bitSetOf(0, 1, 2, 3), is(true))
-        .assertThatAreColumnsUnique(bitSetOf(1, 3, 4, 5), is(true))
-        .assertThatUniqueKeysAre(bitSetOf(0, 3), bitSetOf(0, 4), bitSetOf(1, 3), bitSetOf(1, 4),
-            bitSetOf(6));
+        .assertThatAreColumnsUnique(bitSetOf(0, 1, 2, 3), is(false))
+        .assertThatAreColumnsUnique(bitSetOf(1, 3, 4, 5), is(false))
+        .assertThatUniqueKeysAre(bitSetOf(6));
 
     // one key in mutating function, group by non-key
     sql("select value1, min(key1), count(key2) from s.composite_keys_table group by value1")
@@ -2997,6 +2997,48 @@ public class RelMetadataTest {
         .assertRowsUnique(is(true), "set query is always unique");
     sql("select deptno from emp except select deptno from dept")
         .assertRowsUnique(is(true), "set query is always unique");
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7978">[CALCITE-7978]
+   * RelMdColumnUniqueness can incorrectly infer that an Aggregate preserves
+   * the uniqueness of input column combinations</a>. */
+  @Test void testCompositeKeyWithSingleRowGroups() {
+    // Both the passport pair and the national ID pair identify an input row.
+    sql("select min(p.nid), max(q.nid)\n"
+        + "from s.passenger p cross join s.passenger q\n"
+        + "group by p.passport, q.passport")
+        .withCatalogReaderFactory(COMPOSITE_FACTORY)
+        .assertThatAreColumnsUnique(bitSetOf(0, 1), is(true))
+        .assertThatUniqueKeysAre(bitSetOf(0, 1));
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7978">[CALCITE-7978]
+   * RelMdColumnUniqueness can incorrectly infer that an Aggregate preserves
+   * the uniqueness of input column combinations</a>. */
+  @Test void testCompositeKeyWithFilteredAggregates() {
+    // A filtered MIN can return NULL for multiple groups with the same key1.
+    sql("select key1, min(key2) filter (where value1 > 5), value1\n"
+        + "from s.composite_keys_table group by key1, value1")
+        .withCatalogReaderFactory(COMPOSITE_FACTORY)
+        .assertThatAreColumnsUnique(bitSetOf(0, 1), is(false))
+        .assertThatUniqueKeysAre(bitSetOf(0, 2));
+
+    // Filtered aggregates over the grouping columns can yield (NULL, NULL) in different groups.
+    sql("select min(key1) filter (where value1 > 5), max(key2) filter (where value1 > 5)\n"
+        + "from s.composite_keys_table group by key1, key2")
+        .withCatalogReaderFactory(COMPOSITE_FACTORY)
+        .assertThatAreColumnsUnique(bitSetOf(0, 1), is(false))
+        .assertThatUniqueKeysAre();
+
+    // Even a group's only row can be excluded by FILTER.
+    sql("select min(p.nid) filter (where p.age > 35), max(q.nid)\n"
+        + "from s.passenger p cross join s.passenger q\n"
+        + "group by p.passport, q.passport")
+        .withCatalogReaderFactory(COMPOSITE_FACTORY)
+        .assertThatAreColumnsUnique(bitSetOf(0, 1), is(false))
+        .assertThatUniqueKeysAre();
   }
 
   @Test void testBrokenCustomProviderWithMetadataFactory() {

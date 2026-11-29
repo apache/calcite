@@ -60,6 +60,7 @@ import java.util.stream.Collectors;
 import static com.google.common.base.Preconditions.checkArgument;
 
 import static org.apache.calcite.rel.metadata.RelMdColumnUniqueness.PASSTHROUGH_AGGREGATIONS;
+import static org.apache.calcite.rel.metadata.RelMdColumnUniqueness.canPassThroughKey;
 import static org.apache.calcite.rel.metadata.RelMdColumnUniqueness.getConstantColumnSet;
 
 /**
@@ -368,12 +369,16 @@ public class RelMdUniqueKeys
             : keysInGroupBy;
       }
 
-      // If an input's unique column(s) value is returned (passed through) by an aggregation
-      // function, then the result of the function(s) is also unique.
+      // If each group returns the key of one of its input rows, that key is
+      // unique across groups. For example, MIN(x) and MAX(y) may take values
+      // from different rows, so their pair can repeat even if (x, y) is unique.
       Set<ImmutableBitSet> keysBuilder = new HashSet<>();
       if (inputUniqueKeys != null) {
         outerLoop:
         for (ImmutableBitSet inputKey : inputUniqueKeys) {
+          if (!canPassThroughKey(rel, mq, inputKey.except(groupKeys))) {
+            continue;
+          }
           Iterable<List<Integer>> product =
               Linq4j.product(Util.transform(inputKey, i -> getPassedThroughCols(i, rel)));
           for (List<Integer> passKey : product) {
@@ -437,6 +442,7 @@ public class RelMdUniqueKeys
     for (int i = 0, size = rel.getAggCallList().size(); i < size; i++) {
       AggregateCall call = rel.getAggCallList().get(i);
       if (PASSTHROUGH_AGGREGATIONS.contains(call.getAggregation().getKind())
+          && !call.hasFilter()
           && call.getArgList().get(0).equals(inputColumn)) {
         builder.set(i + aggCallsOffset);
       }

@@ -76,9 +76,10 @@ public class RelMdColumnUniqueness
           new RelMdColumnUniqueness(), BuiltInMetadata.ColumnUniqueness.Handler.class);
 
   /**
-   * The set of aggregate functions A such that if x is unique then A(x) will also be unique.
+   * The set of aggregate functions for which an unfiltered call {@code A(x)} returns
+   * the value of {@code x} from one row of a non-empty group.
    * An aggregate function with this property is called 'passthrough'. This quality is not
-   * guaranteed in the presence of an OVER clause. NOTE: if a multi-argument function is added,
+   * guaranteed with a FILTER or OVER clause. NOTE: if a multi-argument function is added,
    * methods that use this Set must be enhanced to select the appropriate column to pass through.
    */
   static final Set<SqlKind> PASSTHROUGH_AGGREGATIONS =
@@ -412,12 +413,33 @@ public class RelMdColumnUniqueness
           } else {
             final AggregateCall call =
                 rel.getAggCallList().get(column - rel.getGroupCount());
-            if (PASSTHROUGH_AGGREGATIONS.contains(call.getAggregation().getKind())) {
+            if (PASSTHROUGH_AGGREGATIONS.contains(call.getAggregation().getKind())
+                && !call.hasFilter()) {
               inputColumns.set(call.getArgList().get(0));
             }
           }
         }
-        return mq.areColumnsUnique(rel.getInput(), inputColumns.build(), ignoreNulls);
+        final ImmutableBitSet mappedColumns = inputColumns.build();
+        final ImmutableBitSet nonGroupColumns = mappedColumns.except(rel.getGroupSet());
+        // Check the input columns together if their values come from the same row.
+        if (canPassThroughKey(rel, mq, nonGroupColumns)) {
+          return mq.areColumnsUnique(rel.getInput(), mappedColumns, ignoreNulls);
+        }
+
+        // Each aggregate value can still form a key with the grouping columns.
+        final ImmutableBitSet groupColumns = mappedColumns.intersect(rel.getGroupSet());
+        Boolean anyUnique = false;
+        for (int column : nonGroupColumns) {
+          Boolean unique =
+              mq.areColumnsUnique(rel.getInput(), groupColumns.set(column), ignoreNulls);
+          if (Boolean.TRUE.equals(unique)) {
+            return true;
+          }
+          if (unique == null) {
+            anyUnique = null;
+          }
+        }
+        return anyUnique;
       }
 
       final ImmutableBitSet commonKeys = columns.intersect(groupKey);
@@ -432,6 +454,19 @@ public class RelMdColumnUniqueness
       return mq.areColumnsUnique(rel.getInput(), targetColumns.build(), ignoreNulls);
     }
     return null;
+  }
+
+  /** Returns whether a simple aggregate can pass through an input key
+   * using values from a single row in each group. Either condition suffices.
+   *
+   * <ul>
+   * <li>At most one input key column is outside the group set.
+   * <li>The grouping columns are known to be unique in the input.
+   * </ul> */
+  static boolean canPassThroughKey(Aggregate rel, RelMetadataQuery mq,
+      ImmutableBitSet nonGroupColumns) {
+    return nonGroupColumns.cardinality() <= 1
+        || RelMdUtil.areColumnsDefinitelyUnique(mq, rel.getInput(), rel.getGroupSet());
   }
 
   public Boolean areColumnsUnique(Values rel, RelMetadataQuery mq,
