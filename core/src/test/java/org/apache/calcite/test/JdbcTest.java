@@ -106,11 +106,11 @@ import com.google.common.collect.ImmutableList;
 import com.google.common.collect.LinkedListMultimap;
 import com.google.common.collect.Multimap;
 
-import org.checkerframework.checker.nullness.qual.Nullable;
 import org.hamcrest.Matcher;
 import org.hamcrest.comparator.ComparatorMatcherBuilder;
 import org.hamcrest.number.OrderingComparison;
 import org.hsqldb.jdbcDriver;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -280,7 +280,7 @@ public class JdbcTest {
       return this;
     }
 
-    @Override public <T extends Object> @Nullable T unwrap(Class<T> clazz) {
+    @Override public <T> @Nullable T unwrap(Class<T> clazz) {
       if (schema instanceof Wrapper) {
         return ((Wrapper) schema).unwrap(clazz);
       }
@@ -1989,6 +1989,27 @@ public class JdbcTest {
   }
 
   /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7912">[CALCITE-7912]
+   * Prune UNION ALL branches that cannot affect an enclosing aggregate</a>.
+   *
+   * <p>WITHIN DISTINCT must not be affected by the rule: the result is 120,
+   * with or without it (an earlier version of the rule returned 620). */
+  @Test void testAggregateUnionNullBranchWithinDistinct() {
+    final String sql = "select sum(d2) within distinct (deptno) from (\n"
+        + "  select deptno, deptno * 2 as d2 from emp\n"
+        + "  union all\n"
+        + "  select deptno, cast(null as integer) from dept) as v";
+    final CalciteAssert.AssertThat that =
+        CalciteAssert.that().with(CalciteAssert.Config.SCOTT);
+    that.query(sql)
+        .returns("EXPR$0=120\n");
+    that.query(sql)
+        .withHook(Hook.PLANNER, (Consumer<RelOptPlanner>) planner ->
+            planner.addRule(CoreRules.AGGREGATE_UNION_NULL_BRANCH))
+        .returns("EXPR$0=120\n");
+  }
+
+  /** Test case for
    * <a href="https://issues.apache.org/jira/browse/CALCITE-6930">[CALCITE-6930]
    * Implementing JoinConditionOrExpansionRule</a>. */
   @Test void testJoinConditionOrExpansionRuleMultiOr() {
@@ -3263,6 +3284,47 @@ public class JdbcTest {
         .with(CalciteAssert.Config.FOODMART_CLONE)
         .query(s)
         .returns("c0=1997; m0=85452\n");
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7970">[CALCITE-7970]
+   * AggregateReduceFunctionsRule produces incorrect results for DISTINCT
+   * variance and standard deviation</a>. */
+  @Test void testDistinctVarianceReduction() {
+    final String sql = "select var_pop(distinct x) as vp, var_samp(distinct x) as vs,\n"
+        + " var_samp(distinct x) filter (where x > 0) as positive_vs,\n"
+        + " sum(x) as s, count(*) as n\n"
+        + "from (values (cast(-1 as double)), (1), (1), (null)) as t(x)";
+    // Try reduction first to exercise the rule order that used to lose a square.
+    final Program program =
+        Programs.hep(ImmutableList.of(CoreRules.AGGREGATE_REDUCE_FUNCTIONS),
+            true, DefaultRelMetadataProvider.INSTANCE);
+    CalciteAssert.that()
+        .query(sql)
+        .withHook(Hook.PROGRAM, Hook.propertyJ(Programs.sequence(program, Programs.standard())))
+        .returns("VP=1.0; VS=2.0; POSITIVE_VS=null; S=1.0; N=4\n");
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7976">[CALCITE-7976]
+   * AggregateReduceFunctionsRule produces incorrect results for DISTINCT
+   * covariance and regression functions</a>. */
+  @Test void testDistinctCovarianceReduction() {
+    // DISTINCT applies to the (x, y) pairs, so the duplicate (2, 3) counts once.
+    // Result validated with DuckDB 2.0, and with PostgreSQL 14 up to rounding
+    // (CP=0.7499999999999999, CS=0.9999999999999999).
+    final String sql = "select covar_pop(distinct x, y) as cp,\n"
+        + " covar_samp(distinct x, y) as cs,\n"
+        + " regr_sxx(distinct x, y) as sxx, regr_syy(distinct x, y) as syy\n"
+        + "from (values (cast(0 as double), cast(0 as double)),\n"
+        + " (0, 1), (2, 1), (2, 3), (2, 3)) as t(x, y)";
+    final Program program =
+        Programs.hep(ImmutableList.of(CoreRules.AGGREGATE_REDUCE_FUNCTIONS),
+            true, DefaultRelMetadataProvider.INSTANCE);
+    CalciteAssert.that()
+        .query(sql)
+        .withHook(Hook.PROGRAM, Hook.propertyJ(Programs.sequence(program, Programs.standard())))
+        .returns("CP=0.75; CS=1.0; SXX=4.75; SYY=4.0\n");
   }
 
   @Test void testAggregateFilter() {

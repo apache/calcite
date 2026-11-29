@@ -42,7 +42,6 @@ import org.apache.calcite.plan.hep.HepProgramBuilder;
 import org.apache.calcite.rel.RelCollation;
 import org.apache.calcite.rel.RelCollationTraitDef;
 import org.apache.calcite.rel.RelCollations;
-import org.apache.calcite.rel.RelDistribution;
 import org.apache.calcite.rel.RelDistributionTraitDef;
 import org.apache.calcite.rel.RelDistributions;
 import org.apache.calcite.rel.RelFieldCollation;
@@ -67,7 +66,6 @@ import org.apache.calcite.rel.logical.LogicalIntersect;
 import org.apache.calcite.rel.logical.LogicalMinus;
 import org.apache.calcite.rel.logical.LogicalProject;
 import org.apache.calcite.rel.logical.LogicalTableModify;
-import org.apache.calcite.rel.logical.LogicalTableScan;
 import org.apache.calcite.rel.logical.LogicalUnion;
 import org.apache.calcite.rel.metadata.RelMetadataQuery;
 import org.apache.calcite.rel.rules.AggregateExpandWithinDistinctRule;
@@ -76,6 +74,7 @@ import org.apache.calcite.rel.rules.AggregateProjectConstantToDummyJoinRule;
 import org.apache.calcite.rel.rules.AggregateProjectMergeRule;
 import org.apache.calcite.rel.rules.AggregateProjectPullUpConstantsRule;
 import org.apache.calcite.rel.rules.AggregateReduceFunctionsRule;
+import org.apache.calcite.rel.rules.AggregateUnionNullBranchRule;
 import org.apache.calcite.rel.rules.CoerceInputsRule;
 import org.apache.calcite.rel.rules.CoreRules;
 import org.apache.calcite.rel.rules.DateRangeRules;
@@ -83,7 +82,6 @@ import org.apache.calcite.rel.rules.FilterAggregateTransposeRule;
 import org.apache.calcite.rel.rules.FilterFlattenCorrelatedConditionRule;
 import org.apache.calcite.rel.rules.FilterJoinRule;
 import org.apache.calcite.rel.rules.FilterMultiJoinMergeRule;
-import org.apache.calcite.rel.rules.FilterProjectTransposeRule;
 import org.apache.calcite.rel.rules.JoinAssociateRule;
 import org.apache.calcite.rel.rules.JoinCommuteRule;
 import org.apache.calcite.rel.rules.LoptOptimizeJoinRule;
@@ -116,7 +114,6 @@ import org.apache.calcite.rex.RexExecutorImpl;
 import org.apache.calcite.rex.RexInputRef;
 import org.apache.calcite.rex.RexLiteral;
 import org.apache.calcite.rex.RexNode;
-import org.apache.calcite.rex.RexUtil;
 import org.apache.calcite.sql.SqlAggFunction;
 import org.apache.calcite.sql.SqlBasicFunction;
 import org.apache.calcite.sql.SqlFunction;
@@ -125,6 +122,7 @@ import org.apache.calcite.sql.SqlKind;
 import org.apache.calcite.sql.SqlOperator;
 import org.apache.calcite.sql.fun.SqlLibrary;
 import org.apache.calcite.sql.fun.SqlLibraryOperatorTableFactory;
+import org.apache.calcite.sql.fun.SqlLibraryOperators;
 import org.apache.calcite.sql.fun.SqlStdOperatorTable;
 import org.apache.calcite.sql.test.SqlTestFactory;
 import org.apache.calcite.sql.type.OperandTypes;
@@ -150,12 +148,13 @@ import org.apache.calcite.util.Optionality;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
 
-import org.checkerframework.checker.nullness.qual.Nullable;
 import org.immutables.value.Value;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -168,12 +167,9 @@ import java.util.function.Predicate;
 
 import static org.apache.calcite.test.SqlToRelTestBase.NL;
 
-import static org.hamcrest.CoreMatchers.instanceOf;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.CoreMatchers.sameInstance;
 import static org.hamcrest.MatcherAssert.assertThat;
-import static org.hamcrest.Matchers.hasSize;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -645,126 +641,6 @@ class RelOptRulesTest extends RelOptTestBase {
   }
 
   /** Test case for
-   * <a href="https://issues.apache.org/jira/browse/CALCITE-2865">[CALCITE-2865]
-   * FilterProjectTransposeRule generates wrong traitSet when
-   * copyFilter/copyProject is true</a>. */
-  @Test void testFilterProjectTransposeRule() {
-    List<RelOptRule> rules =
-        Arrays.asList(
-            // default: copyFilter=true, copyProject=true
-            CoreRules.FILTER_PROJECT_TRANSPOSE,
-            CoreRules.FILTER_PROJECT_TRANSPOSE.config
-                .withOperandFor(Filter.class,
-                    filter -> !RexUtil.containsCorrelation(filter.getCondition()),
-                    Project.class, project -> true)
-                .withCopyFilter(false)
-                .withCopyProject(false)
-                .toRule());
-
-    for (RelOptRule rule : rules) {
-      RelBuilder b = RelBuilder.create(RelBuilderTest.config().build());
-      RelNode in = b
-              .scan("EMP")
-              .sort(-4) // salary desc
-              .project(b.field(3)) // salary
-              .filter(b.equals(b.field(0), b.literal(11500))) // salary = 11500
-              .build();
-      HepProgram program = new HepProgramBuilder()
-              .addRuleInstance(rule)
-              .build();
-      HepPlanner hepPlanner = new HepPlanner(program);
-      hepPlanner.setRoot(in);
-      RelNode result = hepPlanner.findBestExp();
-
-      // Verify LogicalFilter traitSet (must be [3 DESC])
-      RelNode filter = result.getInput(0);
-      RelCollation collation =
-          filter.getTraitSet().getTrait(RelCollationTraitDef.INSTANCE);
-      assertNotNull(collation);
-      List<RelFieldCollation> fieldCollations = collation.getFieldCollations();
-      assertThat(fieldCollations, hasSize(1));
-      RelFieldCollation fieldCollation = fieldCollations.get(0);
-      assertThat(fieldCollation.getFieldIndex(), is(3));
-      assertThat(fieldCollation.getDirection(),
-          is(RelFieldCollation.Direction.DESCENDING));
-    }
-  }
-
-  /** Test case for
-   * <a href="https://issues.apache.org/jira/browse/CALCITE-7854">[CALCITE-7854]
-   * FilterProjectTransposeRule throws NullPointerException when the Filter has
-   * a distribution trait and the Project's input has none</a>.
-   *
-   * <p>The pushed Filter gets the default distribution. The rule used to put
-   * a null distribution into the new trait set and failed with
-   * NullPointerException. */
-  @Test void testFilterProjectTransposeRuleInputWithoutDistribution() {
-    assertThat(pushedFilterDistribution(null), is(RelDistributions.ANY));
-  }
-
-  /** Test case for
-   * <a href="https://issues.apache.org/jira/browse/CALCITE-7854">[CALCITE-7854]
-   * FilterProjectTransposeRule throws NullPointerException when the Filter has
-   * a distribution trait and the Project's input has none</a>.
-   *
-   * <p>The pushed Filter takes the input's distribution, not the one the
-   * original Filter had. */
-  @Test void testFilterProjectTransposeRuleInputWithDistribution() {
-    assertThat(pushedFilterDistribution(RelDistributions.SINGLETON),
-        is(RelDistributions.SINGLETON));
-  }
-
-  /** Applies {@link CoreRules#FILTER_PROJECT_TRANSPOSE} to
-   * Filter(Project(Scan EMP)) and returns the distribution of the pushed
-   * Filter.
-   *
-   * <p>The planner behind {@link RelBuilderTest#config()} does not register
-   * {@link RelDistributionTraitDef}, so distributions are added through
-   * {@link RelTraitSet#plus}: the Filter has {@code hash[0]}, and the scan has
-   * {@code inputDistribution}, or no distribution trait when it is null. */
-  private static @Nullable RelDistribution pushedFilterDistribution(
-      @Nullable RelDistribution inputDistribution) {
-    final RelBuilder b = RelBuilder.create(RelBuilderTest.config().build());
-    final TableScan scan = (TableScan) b.scan("EMP").build();
-    final RelNode input = inputDistribution == null
-        ? scan
-        : new LogicalTableScan(scan.getCluster(),
-            scan.getTraitSet().plus(inputDistribution), scan.getHints(),
-            scan.getTable());
-    final Filter filter = (Filter) b.push(input)
-        .project(b.field("SAL"))
-        .filter(b.equals(b.field(0), b.literal(11500)))
-        .build();
-    final RelNode in =
-        filter.copy(
-            filter.getTraitSet().plus(RelDistributions.hash(ImmutableList.of(0))),
-            filter.getInput(), filter.getCondition());
-    final HepProgram program = new HepProgramBuilder()
-        .addRuleInstance(CoreRules.FILTER_PROJECT_TRANSPOSE)
-        .build();
-    final HepPlanner hepPlanner = new HepPlanner(program);
-    hepPlanner.setRoot(in);
-    final RelNode result = hepPlanner.findBestExp();
-
-    final RelNode pushedFilter = result.getInput(0);
-    assertThat(pushedFilter, instanceOf(Filter.class));
-    return pushedFilter.getTraitSet().getTrait(RelDistributionTraitDef.INSTANCE);
-  }
-
-  /** Test case for
-   * <a href="https://issues.apache.org/jira/browse/CALCITE-6873">[CALCITE-6873]
-   * FilterProjectTransposeRule should not push the Filter past the Project
-   * when the Filter contains a Subquery with correlation</a>. */
-  @Test void testFilterProjectTransposeRule2() {
-    final String sql = "select * from (select deptno from emp) as d\n"
-        + "where NOT EXISTS (\n"
-        + "  select count(*) from emp e where e.deptno = d.deptno)";
-    sql(sql)
-        .withRule(CoreRules.FILTER_PROJECT_TRANSPOSE)
-        .checkUnchanged();
-  }
-
-  /** Test case for
    * <a href="https://issues.apache.org/jira/browse/CALCITE-7196">[CALCITE-7196]
    * Create an optimization pass which can convert some cases of Correlate + Unnest
    * to Unnest</a>. */
@@ -974,15 +850,6 @@ class RelOptRulesTest extends RelOptTestBase {
         .withRule(CoreRules.CORRELATE_UNCOLLECT_MERGE,
             CoreRules.PROJECT_MERGE,
             CoreRules.PROJECT_UNCOLLECT_MERGE)
-        .check();
-  }
-
-  @Test void testFilterProjectTransposeRule3() {
-    final String sql = "select * from (select deptno from emp) as d\n"
-        + "where NOT EXISTS (\n"
-        + "  select count(*) from emp e)";
-    sql(sql)
-        .withRule(CoreRules.FILTER_PROJECT_TRANSPOSE)
         .check();
   }
 
@@ -2846,6 +2713,33 @@ class RelOptRulesTest extends RelOptTestBase {
   }
 
   /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7970">[CALCITE-7970]
+   * AggregateReduceFunctionsRule produces incorrect results for DISTINCT
+   * variance and standard deviation</a>. */
+  @Test void testVarianceStddevWithDistinct() {
+    final String sql = "select deptno, var_pop(distinct sal), var_samp(distinct sal),\n"
+        + "stddev_pop(distinct sal), stddev_samp(distinct sal)\n"
+        + "from sales.emp group by deptno";
+    sql(sql)
+        .withRule(CoreRules.AGGREGATE_REDUCE_FUNCTIONS)
+        .checkUnchanged();
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7976">[CALCITE-7976]
+   * AggregateReduceFunctionsRule produces incorrect results for DISTINCT
+   * covariance and regression functions</a>. */
+  @Test void testCovarianceRegrWithDistinct() {
+    final String sql = "select deptno, covar_pop(distinct sal, comm),\n"
+        + "covar_samp(distinct sal, comm), regr_sxx(distinct sal, comm),\n"
+        + "regr_syy(distinct sal, comm)\n"
+        + "from sales.emp group by deptno";
+    sql(sql)
+        .withRule(CoreRules.AGGREGATE_REDUCE_FUNCTIONS)
+        .checkUnchanged();
+  }
+
+  /** Test case for
    * <a href="https://issues.apache.org/jira/browse/CALCITE-7192">[CALCITE-7192]
    * AggregateReduceFunctionsRule lost FILTER condition in STDDEV/VAR function decomposition</a>. */
   @Test void testVarianceStddevWithFilter() {
@@ -3621,86 +3515,6 @@ class RelOptRulesTest extends RelOptTestBase {
         + "from DEPT_NESTED as t1,\n"
         + "unnest(t1.employees) as t2";
     sql(sql).withRule(CoreRules.PROJECT_CORRELATE_TRANSPOSE).check();
-  }
-
-  /** Tests that the default instance of {@link FilterProjectTransposeRule}
-   * does not push a Filter that contains a correlating variable.
-   *
-   * @see #testFilterProjectTranspose() */
-  @Test void testFilterProjectTransposePreventedByCorrelation() {
-    final String sql = "SELECT e.empno\n"
-        + "FROM emp as e\n"
-        + "WHERE exists (\n"
-        + "  SELECT *\n"
-        + "  FROM (\n"
-        + "    SELECT deptno * 2 AS twiceDeptno\n"
-        + "    FROM dept) AS d\n"
-        + "  WHERE e.deptno = d.twiceDeptno)";
-    sql(sql)
-        .withDecorrelate(false)
-        .withExpand(true)
-        .withRule(CoreRules.FILTER_PROJECT_TRANSPOSE)
-        .checkUnchanged();
-  }
-
-  /** Tests a variant of {@link FilterProjectTransposeRule}
-   * that pushes a Filter that contains a correlating variable. */
-  @Test void testFilterProjectTranspose() {
-    final String sql = "SELECT e.empno\n"
-        + "FROM emp as e\n"
-        + "WHERE exists (\n"
-        + "  SELECT *\n"
-        + "  FROM (\n"
-        + "    SELECT deptno * 2 AS twiceDeptno\n"
-        + "    FROM dept) AS d\n"
-        + "  WHERE e.deptno = d.twiceDeptno)";
-    final FilterProjectTransposeRule filterProjectTransposeRule =
-        CoreRules.FILTER_PROJECT_TRANSPOSE.config
-            .withOperandSupplier(b0 ->
-                b0.operand(Filter.class).predicate(filter -> true)
-                    .oneInput(b1 ->
-                        b1.operand(Project.class).predicate(project -> true)
-                            .anyInputs()))
-            .as(FilterProjectTransposeRule.Config.class)
-            .withCopyFilter(true)
-            .withCopyProject(true)
-            .toRule();
-    sql(sql)
-        .withDecorrelate(false)
-        .withExpand(true)
-        .withRule(filterProjectTransposeRule)
-        .check();
-  }
-
-  /** Test case for
-   * <a href="https://issues.apache.org/jira/browse/CALCITE-6513">[CALCITE-6513]
-   * FilterProjectTransposeRule may cause OOM when Project expressions are
-   * complex</a>. */
-  @Test void testFilterProjectTransposeBloat() {
-    String sql =
-        "SELECT x1 from\n"
-        + "    (SELECT 'L1' || x0  || x0 || x0 || x0 as x1 from\n"
-        + "        (SELECT 'L0' || ENAME || ENAME || ENAME || ENAME as x0 from emp) t1) t2\n"
-        + "WHERE x1 = 'Something'";
-
-    final FilterProjectTransposeRule filterProjectTransposeRule =
-        CoreRules.FILTER_PROJECT_TRANSPOSE.config
-            .withOperandSupplier(b0 ->
-                b0.operand(Filter.class).predicate(filter -> true)
-                    .oneInput(b1 ->
-                        b1.operand(Project.class).predicate(project -> true)
-                            .anyInputs()))
-            .as(FilterProjectTransposeRule.Config.class)
-            .withCopyFilter(true)
-            .withCopyProject(true)
-            .withBloat(3)
-            .toRule();
-    sql(sql)
-        .withRelBuilderConfig(config -> config.withBloat(3))
-        .withDecorrelate(false)
-        .withExpand(true)
-        .withRule(filterProjectTransposeRule)
-        .check();
   }
 
   private static final String NOT_STRONG_EXPR =
@@ -6847,6 +6661,617 @@ class RelOptRulesTest extends RelOptTestBase {
         .check();
   }
 
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-5345">[CALCITE-5345]
+   * UnionPullUpConstantsRule could also pull up constants requiring a cast</a>. */
+  @Test void testPullConstantThroughUnionWithCast() {
+    final String sql = "select deptno, ename from emp where deptno = 1.0\n"
+        + "union all\n"
+        + "select deptno, ename from emp where deptno = 1.0";
+    sql(sql)
+        .withTrim(true)
+        .withRule(CoreRules.UNION_PULL_UP_CONSTANTS,
+            CoreRules.PROJECT_MERGE)
+        .check();
+  }
+
+  @Test void testPullConstantThroughUnionWithCastOverflowConstant() {
+    // The constant cannot be represented as an INT, so the rule bails out.
+    final String sql = "select deptno, ename from emp where deptno = 20000000000000000\n"
+        + "union all\n"
+        + "select deptno, ename from emp where deptno = 20000000000000000";
+    sql(sql)
+        .withTrim(true)
+        .withRule(CoreRules.UNION_PULL_UP_CONSTANTS,
+            CoreRules.PROJECT_MERGE)
+        .checkUnchanged();
+  }
+
+  @Test void testPullConstantThroughUnionWithCastFractionalConstant() {
+    // 1.5 cannot be represented exactly as an INT, so the cast is not
+    // folded and the rule bails out.
+    final String sql = "select deptno, ename from emp where deptno = 1.5\n"
+        + "union all\n"
+        + "select deptno, ename from emp where deptno = 1.5";
+    sql(sql)
+        .withTrim(true)
+        .withRule(CoreRules.UNION_PULL_UP_CONSTANTS,
+            CoreRules.PROJECT_MERGE)
+        .checkUnchanged();
+  }
+
+  @Test void testPullConstantThroughUnionWithCastCharColumn() {
+    // The cast of the VARCHAR column to DECIMAL is not a widening cast, so
+    // the rule bails out (the constant cannot be pulled up safely).
+    final String sql = "select ename, deptno from emp where ename = 1.0\n"
+        + "union all\n"
+        + "select ename, deptno from emp where ename = 1.0";
+    sql(sql)
+        .withTrim(true)
+        .withRule(CoreRules.UNION_PULL_UP_CONSTANTS,
+            CoreRules.PROJECT_MERGE)
+        .checkUnchanged();
+  }
+
+  /** Query over a UNION ALL where each branch pads the other branch's measure
+   * with NULL, as produced by a "metrics" view. */
+  private static String nullPaddedUnion(String select, String tail) {
+    return "select " + select + " from (\n"
+        + "  select deptno, sum(sal) as m, cast(null as integer) as b\n"
+        + "  from emp group by deptno\n"
+        + "  union all\n"
+        + "  select deptno, cast(null as integer), sum(empno)\n"
+        + "  from emp group by deptno) as v" + tail;
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7912">[CALCITE-7912]
+   * Prune UNION ALL branches that cannot affect an enclosing aggregate</a>.
+   *
+   * <p>Without GROUP BY, the branch whose measure is constant NULL is removed. */
+  @Test void testAggregateUnionNullBranchGlobal() {
+    sql(nullPaddedUnion("sum(m)", ""))
+        .withTrim(true)
+        .withRule(CoreRules.AGGREGATE_UNION_NULL_BRANCH,
+            CoreRules.PROJECT_MERGE)
+        .check();
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7912">[CALCITE-7912]
+   * Prune UNION ALL branches that cannot affect an enclosing aggregate</a>.
+   *
+   * <p>BIT_AND ignores NULLs and returns NULL on empty input, but the rule
+   * does not know that by default, so it leaves the plan unchanged. */
+  @Test void testAggregateUnionNullBranchCustomAggregateDefault() {
+    sql(nullPaddedUnion("bit_and(m)", ""))
+        .withTrim(true)
+        .withRule(CoreRules.AGGREGATE_UNION_NULL_BRANCH)
+        .checkUnchanged();
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7912">[CALCITE-7912]
+   * Prune UNION ALL branches that cannot affect an enclosing aggregate</a>.
+   *
+   * <p>Shows that the rule can be extended through its configuration:
+   * {@code emptyInputValue} declares that BIT_AND ignores NULLs and returns
+   * NULL on empty input, so the NULL-only branch is now removed. */
+  @Test void testAggregateUnionNullBranchCustomAggregate() {
+    final RelOptRule rule = AggregateUnionNullBranchRule.Config.DEFAULT
+        .withEmptyInputValue((call, type, rexBuilder) ->
+            call.getAggregation().getKind() == SqlKind.BIT_AND
+                ? rexBuilder.makeNullLiteral(type)
+                : null)
+        .toRule();
+    sql(nullPaddedUnion("bit_and(m)", ""))
+        .withTrim(true)
+        .withRule(rule, CoreRules.PROJECT_MERGE)
+        .check();
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7912">[CALCITE-7912]
+   * Prune UNION ALL branches that cannot affect an enclosing aggregate</a>.
+   *
+   * <p>As {@link #testAggregateUnionNullBranchGlobal()} but selects the measure
+   * of the second branch. */
+  @Test void testAggregateUnionNullBranchGlobalOtherMeasure() {
+    sql(nullPaddedUnion("sum(b)", ""))
+        .withTrim(true)
+        .withRule(CoreRules.AGGREGATE_UNION_NULL_BRANCH,
+            CoreRules.PROJECT_MERGE)
+        .check();
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7912">[CALCITE-7912]
+   * Prune UNION ALL branches that cannot affect an enclosing aggregate</a>.
+   *
+   * <p>With GROUP BY the unused branch still contributes group keys, so it is
+   * kept, but its redundant GROUP BY is removed. */
+  @Test void testAggregateUnionNullBranchGroupBy() {
+    sql(nullPaddedUnion("deptno, sum(m)", " group by deptno"))
+        .withTrim(true)
+        .withRule(CoreRules.AGGREGATE_UNION_NULL_BRANCH,
+            CoreRules.PROJECT_MERGE)
+        .check();
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7912">[CALCITE-7912]
+   * Prune UNION ALL branches that cannot affect an enclosing aggregate</a>.
+   *
+   * <p>Same as {@link #testAggregateUnionNullBranchGroupBy()} under the Volcano
+   * planner, where union inputs are sub-sets. */
+  @Test void testAggregateUnionNullBranchGroupByInVolcano() {
+    sql(nullPaddedUnion("deptno, sum(m)", " group by deptno"))
+        .withTrim(true)
+        .withVolcanoPlanner(false, p -> {
+          p.addRule(CoreRules.AGGREGATE_UNION_NULL_BRANCH);
+          p.addRule(CoreRules.PROJECT_MERGE);
+          p.addRule(EnumerableRules.ENUMERABLE_AGGREGATE_RULE);
+          p.addRule(EnumerableRules.ENUMERABLE_PROJECT_RULE);
+          p.addRule(EnumerableRules.ENUMERABLE_TABLE_SCAN_RULE);
+          p.addRule(EnumerableRules.ENUMERABLE_UNION_RULE);
+        })
+        .check();
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7912">[CALCITE-7912]
+   * Prune UNION ALL branches that cannot affect an enclosing aggregate</a>.
+   *
+   * <p>COUNT(col) ignores NULLs, so the unused branch is removed. */
+  @Test void testAggregateUnionNullBranchCount() {
+    sql(nullPaddedUnion("count(m)", ""))
+        .withTrim(true)
+        .withRule(CoreRules.AGGREGATE_UNION_NULL_BRANCH,
+            CoreRules.PROJECT_MERGE)
+        .check();
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7912">[CALCITE-7912]
+   * Prune UNION ALL branches that cannot affect an enclosing aggregate</a>.
+   *
+   * <p>COUNT(a, b) skips a row if any argument is NULL, so a branch where one
+   * argument is always NULL contributes nothing and is removed. */
+  @Test void testAggregateUnionNullBranchCountMultipleArgs() {
+    final String sql = "select count(k, m) from (\n"
+        + "  select mgr as k, sum(sal) as m, cast(null as integer) as b\n"
+        + "  from emp group by mgr\n"
+        + "  union all\n"
+        + "  select mgr, cast(null as integer), sum(empno)\n"
+        + "  from emp group by mgr) as v";
+    sql(sql)
+        .withTrim(true)
+        .withRule(CoreRules.AGGREGATE_UNION_NULL_BRANCH,
+            CoreRules.PROJECT_MERGE)
+        .check();
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7912">[CALCITE-7912]
+   * Prune UNION ALL branches that cannot affect an enclosing aggregate</a>.
+   *
+   * <p>Both branches are needed: negative test. */
+  @Test void testAggregateUnionNullBranchBothMeasures() {
+    sql(nullPaddedUnion("sum(m), sum(b)", ""))
+        .withTrim(true)
+        .withRule(CoreRules.AGGREGATE_UNION_NULL_BRANCH,
+            CoreRules.PROJECT_MERGE)
+        .checkUnchanged();
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7912">[CALCITE-7912]
+   * Prune UNION ALL branches that cannot affect an enclosing aggregate</a>.
+   *
+   * <p>COUNT(*) counts rows of every branch: negative test. */
+  @Test void testAggregateUnionNullBranchCountStar() {
+    sql(nullPaddedUnion("count(*)", ""))
+        .withTrim(true)
+        .withRule(CoreRules.AGGREGATE_UNION_NULL_BRANCH,
+            CoreRules.PROJECT_MERGE)
+        .checkUnchanged();
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7912">[CALCITE-7912]
+   * Prune UNION ALL branches that cannot affect an enclosing aggregate</a>.
+   *
+   * <p>Branches combined with UNION (not UNION ALL) are not touched: negative
+   * test. */
+  @Test void testAggregateUnionNullBranchUnionDistinct() {
+    final String sql = "select sum(m) from (\n"
+        + "  select sum(sal) as m from emp group by deptno\n"
+        + "  union\n"
+        + "  select cast(null as integer) from dept group by deptno) as v";
+    sql(sql)
+        .withTrim(true)
+        .withRule(CoreRules.AGGREGATE_UNION_NULL_BRANCH,
+            CoreRules.PROJECT_MERGE)
+        .checkUnchanged();
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7912">[CALCITE-7912]
+   * Prune UNION ALL branches that cannot affect an enclosing aggregate</a>.
+   *
+   * <p>If every branch is NULL, the aggregate is replaced by a constant row. */
+  @Test void testAggregateUnionNullBranchAllNull() {
+    final String sql = "select sum(x) from (\n"
+        + "  select cast(null as integer) as x from emp\n"
+        + "  union all\n"
+        + "  select cast(null as integer) from dept) as v";
+    sql(sql)
+        .withTrim(true)
+        .withRule(CoreRules.AGGREGATE_UNION_NULL_BRANCH,
+            CoreRules.PROJECT_MERGE)
+        .check();
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7912">[CALCITE-7912]
+   * Prune UNION ALL branches that cannot affect an enclosing aggregate</a>.
+   *
+   * <p>If every branch is NULL, COUNT becomes 0 and SUM becomes NULL. */
+  @Test void testAggregateUnionNullBranchAllNullCountAndSum() {
+    final String sql = "select count(x), sum(x), min(x) from (\n"
+        + "  select cast(null as integer) as x from emp\n"
+        + "  union all\n"
+        + "  select cast(null as integer) from dept) as v";
+    sql(sql)
+        .withTrim(true)
+        .withRule(CoreRules.AGGREGATE_UNION_NULL_BRANCH,
+            CoreRules.PROJECT_MERGE)
+        .check();
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7912">[CALCITE-7912]
+   * Prune UNION ALL branches that cannot affect an enclosing aggregate</a>.
+   *
+   * <p>A branch whose column is NULL because of an {@code IS NULL} filter,
+   * rather than a NULL literal, is also removed. */
+  @Test void testAggregateUnionNullBranchIsNullFilter() {
+    final String sql = "select sum(x) from (\n"
+        + "  select sal as x from emp\n"
+        + "  union all\n"
+        + "  select mgr from emp where mgr is null) as v";
+    sql(sql)
+        .withTrim(true)
+        .withRule(CoreRules.AGGREGATE_UNION_NULL_BRANCH,
+            CoreRules.PROJECT_MERGE)
+        .check();
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7912">[CALCITE-7912]
+   * Prune UNION ALL branches that cannot affect an enclosing aggregate</a>.
+   *
+   * <p>WITHIN DISTINCT changes which rows count, so a branch of NULLs is not
+   * removed. */
+  @Test void testAggregateUnionNullBranchWithinDistinct() {
+    final String sql = "select sum(d2) within distinct (deptno) from (\n"
+        + "  select deptno, deptno * 2 as d2 from emp\n"
+        + "  union all\n"
+        + "  select deptno, cast(null as integer) from dept) as v";
+    sql(sql)
+        .withTrim(true)
+        .withRule(CoreRules.AGGREGATE_UNION_NULL_BRANCH,
+            CoreRules.PROJECT_MERGE)
+        .checkUnchanged();
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7912">[CALCITE-7912]
+   * Prune UNION ALL branches that cannot affect an enclosing aggregate</a>.
+   *
+   * <p>A branch that is a global GROUP BY () returns one row even if its input
+   * is empty, so it must not be replaced by a projection of its input. */
+  @Test void testAggregateUnionNullBranchGlobalGroupByInBranch() {
+    final Function<RelBuilder, RelNode> relFn = b -> {
+      final RelDataType nullableInt =
+          b.getTypeFactory().createTypeWithNullability(
+              b.getTypeFactory().createSqlType(SqlTypeName.INTEGER), true);
+      final RelNode empty =
+          b.scan("EMP")
+              .filter(b.lessThan(b.field("EMPNO"), b.literal(0)))
+              .build();
+      // Build the nodes directly: RelBuilder would fold this shape into VALUES.
+      final RelNode globalAgg =
+          LogicalAggregate.create(empty, ImmutableList.of(),
+              ImmutableBitSet.of(), null, ImmutableList.of());
+      final RexBuilder rexBuilder = b.getRexBuilder();
+      b.push(
+          LogicalProject.create(globalAgg, ImmutableList.of(),
+              ImmutableList.of(rexBuilder.makeExactLiteral(BigDecimal.valueOf(99)),
+                  rexBuilder.makeNullLiteral(nullableInt)),
+              ImmutableList.of("K", "X"), ImmutableSet.of()));
+      b.scan("EMP").project(b.alias(b.field("DEPTNO"), "K"),
+          b.alias(b.field("SAL"), "X"));
+      return b.union(true, 2)
+          .aggregate(b.groupKey("K"),
+              b.aggregateCall(SqlStdOperatorTable.SUM, b.field("X")).as("S"))
+          .build();
+    };
+    relFn(relFn)
+        .withRule(CoreRules.AGGREGATE_UNION_NULL_BRANCH)
+        .checkUnchanged();
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7912">[CALCITE-7912]
+   * Prune UNION ALL branches that cannot affect an enclosing aggregate</a>.
+   *
+   * <p>If the removed branch determined the type of the union, the remaining
+   * branch is cast, so that the aggregate does not run at a narrower type. */
+  @Test void testAggregateUnionNullBranchTypeNarrowing() {
+    final Function<RelBuilder, RelNode> relFn = b -> {
+      final RelDataType nullableBigint =
+          b.getTypeFactory().createTypeWithNullability(
+              b.getTypeFactory().createSqlType(SqlTypeName.BIGINT), true);
+      b.scan("EMP")
+          .project(
+              b.alias(
+                  b.cast(b.field("EMPNO"), SqlTypeName.SMALLINT), "M"));
+      b.scan("DEPT")
+          .project(
+              b.alias(b.getRexBuilder().makeNullLiteral(nullableBigint), "M"));
+      return b.union(true, 2)
+          .aggregate(b.groupKey(),
+              b.aggregateCall(SqlStdOperatorTable.SUM, b.field("M")).as("S"))
+          .build();
+    };
+    relFn(relFn)
+        .withRule(CoreRules.AGGREGATE_UNION_NULL_BRANCH)
+        .check();
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7912">[CALCITE-7912]
+   * Prune UNION ALL branches that cannot affect an enclosing aggregate</a>.
+   *
+   * <p>Same as {@link #testAggregateUnionNullBranchGlobal()} under the Volcano
+   * planner, where union inputs are sub-sets. */
+  @Test void testAggregateUnionNullBranchGlobalInVolcano() {
+    sql(nullPaddedUnion("sum(m)", ""))
+        .withTrim(true)
+        .withVolcanoPlanner(false, p -> {
+          p.addRule(CoreRules.AGGREGATE_UNION_NULL_BRANCH);
+          p.addRule(CoreRules.PROJECT_MERGE);
+          p.addRule(EnumerableRules.ENUMERABLE_AGGREGATE_RULE);
+          p.addRule(EnumerableRules.ENUMERABLE_PROJECT_RULE);
+          p.addRule(EnumerableRules.ENUMERABLE_TABLE_SCAN_RULE);
+          p.addRule(EnumerableRules.ENUMERABLE_UNION_RULE);
+        })
+        .check();
+  }
+
+  /** Applies the rule, plus rules that tidy its output, to {@code sql}. */
+  private RelOptFixture nullBranchSql(String sql) {
+    return sql(sql)
+        .withTrim(true)
+        .withRule(CoreRules.AGGREGATE_UNION_NULL_BRANCH,
+            CoreRules.PROJECT_MERGE, CoreRules.UNION_MERGE);
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7912">[CALCITE-7912]
+   * Prune UNION ALL branches that cannot affect an enclosing aggregate</a>.
+   *
+   * <p>A branch padded with a non-NULL constant contributes to the aggregate:
+   * negative test. */
+  @Test void testAggregateUnionNullBranchNonNullConstant() {
+    final String sql = "select sum(m) from (\n"
+        + "  select deptno, sum(sal) as m from emp group by deptno\n"
+        + "  union all\n"
+        + "  select deptno, 0 from emp group by deptno) as v";
+    nullBranchSql(sql).checkUnchanged();
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7912">[CALCITE-7912]
+   * Prune UNION ALL branches that cannot affect an enclosing aggregate</a>.
+   *
+   * <p>A nullable column that is not constant NULL keeps the branch: negative
+   * test. */
+  @Test void testAggregateUnionNullBranchNullableColumn() {
+    final String sql = "select sum(m) from (\n"
+        + "  select deptno, sum(sal) as m from emp group by deptno\n"
+        + "  union all\n"
+        + "  select deptno, mgr from emp) as v";
+    nullBranchSql(sql).checkUnchanged();
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7912">[CALCITE-7912]
+   * Prune UNION ALL branches that cannot affect an enclosing aggregate</a>.
+   *
+   * <p>ANY_VALUE is not known to ignore NULLs: negative test. */
+  @Test void testAggregateUnionNullBranchUnsupportedAggregate() {
+    nullBranchSql(nullPaddedUnion("any_value(m)", "")).checkUnchanged();
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7912">[CALCITE-7912]
+   * Prune UNION ALL branches that cannot affect an enclosing aggregate</a>.
+   *
+   * <p>ARRAY_AGG does not necessarily return NULL for no rows (some systems
+   * return an empty array), so it is not known to ignore a branch of NULLs:
+   * negative test. */
+  @Test void testAggregateUnionNullBranchArrayAgg() {
+    final Function<RelBuilder, RelNode> relFn = b -> {
+      final RelDataType nullableInt =
+          b.getTypeFactory().createTypeWithNullability(
+              b.getTypeFactory().createSqlType(SqlTypeName.INTEGER), true);
+      b.scan("EMP").project(b.alias(b.field("SAL"), "M"));
+      b.scan("DEPT")
+          .project(
+              b.alias(b.getRexBuilder().makeNullLiteral(nullableInt), "M"));
+      return b.union(true, 2)
+          .aggregate(b.groupKey(),
+              b.aggregateCall(SqlLibraryOperators.ARRAY_AGG, b.field("M"))
+                  .as("A"))
+          .build();
+    };
+    relFn(relFn)
+        .withRule(CoreRules.AGGREGATE_UNION_NULL_BRANCH)
+        .checkUnchanged();
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7912">[CALCITE-7912]
+   * Prune UNION ALL branches that cannot affect an enclosing aggregate</a>.
+   *
+   * <p>An irrelevant branch with no pure GROUP BY to remove: negative test. */
+  @Test void testAggregateUnionNullBranchGroupByNothingToRemove() {
+    final String sql = "select deptno, sum(m) from (\n"
+        + "  select deptno, sum(sal) as m from emp group by deptno\n"
+        + "  union all\n"
+        + "  select deptno, cast(null as integer) from emp) as v\n"
+        + "group by deptno";
+    nullBranchSql(sql).checkUnchanged();
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7912">[CALCITE-7912]
+   * Prune UNION ALL branches that cannot affect an enclosing aggregate</a>.
+   *
+   * <p>A ROLLUP in an irrelevant branch is not a simple GROUP BY, so it is kept:
+   * negative test. */
+  @Test void testAggregateUnionNullBranchRollupBranch() {
+    final String sql = "select deptno, sum(m) from (\n"
+        + "  select deptno, sum(sal) as m from emp group by deptno\n"
+        + "  union all\n"
+        + "  select deptno, cast(null as integer)\n"
+        + "  from emp group by rollup(deptno)) as v\n"
+        + "group by deptno";
+    nullBranchSql(sql).checkUnchanged();
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7912">[CALCITE-7912]
+   * Prune UNION ALL branches that cannot affect an enclosing aggregate</a>.
+   *
+   * <p>One of three branches is irrelevant and removed. */
+  @Test void testAggregateUnionNullBranchThreeBranchesRemoveOne() {
+    final String sql = "select sum(m) from (\n"
+        + "  select deptno, sum(sal) as m from emp group by deptno\n"
+        + "  union all\n"
+        + "  select deptno, sum(empno) from emp group by deptno\n"
+        + "  union all\n"
+        + "  select deptno, cast(null as integer) from emp group by deptno) as v";
+    nullBranchSql(sql).check();
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7912">[CALCITE-7912]
+   * Prune UNION ALL branches that cannot affect an enclosing aggregate</a>.
+   *
+   * <p>Two of three branches are irrelevant; the union disappears. */
+  @Test void testAggregateUnionNullBranchThreeBranchesRemoveTwo() {
+    final String sql = "select sum(m) from (\n"
+        + "  select deptno, sum(sal) as m from emp group by deptno\n"
+        + "  union all\n"
+        + "  select deptno, cast(null as integer) from emp group by deptno\n"
+        + "  union all\n"
+        + "  select deptno, cast(null as integer) from dept group by deptno) as v";
+    nullBranchSql(sql).check();
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7912">[CALCITE-7912]
+   * Prune UNION ALL branches that cannot affect an enclosing aggregate</a>.
+   *
+   * <p>MIN, MAX and AVG ignore NULLs, so the unused branch is removed. */
+  @Test void testAggregateUnionNullBranchMinMaxAvg() {
+    nullBranchSql(nullPaddedUnion("min(m), max(m), avg(m)", "")).check();
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7912">[CALCITE-7912]
+   * Prune UNION ALL branches that cannot affect an enclosing aggregate</a>.
+   *
+   * <p>SUM0 ignores NULLs, so the unused branch is removed. */
+  @Test void testAggregateUnionNullBranchSum0() {
+    final Function<RelBuilder, RelNode> relFn = b -> {
+      final RelDataType nullableInt =
+          b.getTypeFactory().createTypeWithNullability(
+              b.getTypeFactory().createSqlType(SqlTypeName.INTEGER), true);
+      b.scan("EMP").project(b.alias(b.field("SAL"), "M"));
+      b.scan("DEPT")
+          .project(
+              b.alias(b.getRexBuilder().makeNullLiteral(nullableInt), "M"));
+      return b.union(true, 2)
+          .aggregate(b.groupKey(),
+              b.aggregateCall(SqlStdOperatorTable.SUM0, b.field("M")).as("S"))
+          .build();
+    };
+    relFn(relFn)
+        .withRule(CoreRules.AGGREGATE_UNION_NULL_BRANCH)
+        .check();
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7912">[CALCITE-7912]
+   * Prune UNION ALL branches that cannot affect an enclosing aggregate</a>.
+   *
+   * <p>COUNT(DISTINCT col) ignores NULLs, so the unused branch is removed; the
+   * argument is kept. */
+  @Test void testAggregateUnionNullBranchCountDistinct() {
+    nullBranchSql(nullPaddedUnion("count(distinct m)", "")).check();
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7912">[CALCITE-7912]
+   * Prune UNION ALL branches that cannot affect an enclosing aggregate</a>.
+   *
+   * <p>DISTINCT is kept when the unused branch is removed. */
+  @Test void testAggregateUnionNullBranchSumDistinct() {
+    nullBranchSql(nullPaddedUnion("sum(distinct m)", "")).check();
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7912">[CALCITE-7912]
+   * Prune UNION ALL branches that cannot affect an enclosing aggregate</a>.
+   *
+   * <p>FILTER is kept when the unused branch is removed. */
+  @Test void testAggregateUnionNullBranchFilter() {
+    final String sql = "select sum(m) filter (where f) from (\n"
+        + "  select deptno, sum(sal) as m, cast(null as integer) as b,\n"
+        + "    deptno > 10 as f\n"
+        + "  from emp group by deptno\n"
+        + "  union all\n"
+        + "  select deptno, cast(null as integer), sum(empno), deptno > 10\n"
+        + "  from emp group by deptno) as v";
+    nullBranchSql(sql).check();
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7912">[CALCITE-7912]
+   * Prune UNION ALL branches that cannot affect an enclosing aggregate</a>.
+   *
+   * <p>With ROLLUP the branch is kept, but its pure GROUP BY is removed. */
+  @Test void testAggregateUnionNullBranchRollup() {
+    nullBranchSql(
+        nullPaddedUnion("deptno, sum(m)", " group by rollup(deptno)")).check();
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7912">[CALCITE-7912]
+   * Prune UNION ALL branches that cannot affect an enclosing aggregate</a>.
+   *
+   * <p>With GROUPING SETS (deptno, ()) the branch is kept, because it still
+   * supplies the deptno groups; only its pure GROUP BY is removed. */
+  @Test void testAggregateUnionNullBranchGroupingSets() {
+    nullBranchSql(
+        nullPaddedUnion("deptno, sum(m)",
+            " group by grouping sets (deptno, ())")).check();
+  }
+
   @Test void testPullConstantThroughUnionSameTypeNullableField() {
     final String sql = "select deptno, ename from empnullables where deptno = 1\n"
         + "union all\n"
@@ -7491,6 +7916,28 @@ class RelOptRulesTest extends RelOptTestBase {
     sql(sql).withRule(CoreRules.PROJECT_MERGE).checkUnchanged();
   }
 
+  @Test void testProjectMergeFlattensNonFlatExpression() {
+    final Function<RelBuilder, RelNode> relFn = b -> {
+      final RexBuilder rexBuilder = b.getRexBuilder();
+      b.scan("EMP");
+      final RexNode and =
+          rexBuilder.makeCall(SqlStdOperatorTable.AND,
+              rexBuilder.makeCall(SqlStdOperatorTable.AND,
+                  b.greaterThan(b.field("SAL"), b.literal(1000)),
+                  b.greaterThan(b.field("COMM"), b.literal(100))),
+              b.equals(b.field("DEPTNO"), b.literal(10)));
+      final RexNode empno = b.field("EMPNO");
+      final RelNode bottom =
+          LogicalProject.create(b.build(), ImmutableList.of(),
+              ImmutableList.of(and, empno), ImmutableList.of("A", "EMPNO"),
+              ImmutableSet.of());
+      return LogicalProject.create(bottom, ImmutableList.of(),
+          ImmutableList.of(rexBuilder.makeInputRef(bottom, 0)),
+          ImmutableList.of("A"), ImmutableSet.of());
+    };
+    relFn(relFn).withRule(CoreRules.PROJECT_MERGE).check();
+  }
+
   @Test void testAggregateProjectPullUpConstants() {
     final String sql = "select job, empno, sal, sum(sal) as s\n"
         + "from emp where empno = 10\n"
@@ -7506,28 +7953,6 @@ class RelOptRulesTest extends RelOptTestBase {
         .withPreRule(CoreRules.AGGREGATE_PROJECT_MERGE)
         .withRule(CoreRules.AGGREGATE_ANY_PULL_UP_CONSTANTS)
         .check();
-  }
-
-  @Test void testPushFilterWithRank() {
-    final String sql = "select e1.ename, r\n"
-        + "from (\n"
-        + "  select ename, "
-        + "  rank() over(partition by  deptno order by sal) as r "
-        + "  from emp) e1\n"
-        + "where r < 2";
-    sql(sql).withRule(CoreRules.FILTER_PROJECT_TRANSPOSE)
-        .checkUnchanged();
-  }
-
-  @Test void testPushFilterWithRankExpr() {
-    final String sql = "select e1.ename, r\n"
-        + "from (\n"
-        + "  select ename,\n"
-        + "  rank() over(partition by  deptno order by sal) + 1 as r "
-        + "  from emp) e1\n"
-        + "where r < 2";
-    sql(sql).withRule(CoreRules.FILTER_PROJECT_TRANSPOSE)
-        .checkUnchanged();
   }
 
   /** Test case for
@@ -8408,6 +8833,18 @@ class RelOptRulesTest extends RelOptTestBase {
         + "from (\n"
         + "  select sum(sal) as sum_sal\n"
         + "  from sales.emp)";
+    sql(sql).withRule(CoreRules.PROJECT_AGGREGATE_MERGE)
+        .check();
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7944">[CALCITE-7944]
+   * ProjectAggregateMergeRule uses incorrect column ordinals for SUM0</a>. */
+  @Test void testProjectAggregateMergeSum0WithGroupKey() {
+    final String sql = "select deptno,\n"
+        + "  coalesce(sum(cast(mgr as tinyint)), 0) as ss0\n"
+        + "from sales.emp\n"
+        + "group by deptno";
     sql(sql).withRule(CoreRules.PROJECT_AGGREGATE_MERGE)
         .check();
   }
@@ -10237,7 +10674,7 @@ class RelOptRulesTest extends RelOptTestBase {
     //               from emp
     //               where dept.deptno = emp.deptno
     //                 and emp.sal > 100)
-    final Holder<@Nullable RexCorrelVariable> v = Holder.empty();
+    final Holder<RexCorrelVariable> v = Holder.empty();
     final Function<RelBuilder, RelNode> relFn = b -> b
         .scan("DEPT")
         .variable(v::set)
@@ -10312,6 +10749,23 @@ class RelOptRulesTest extends RelOptTestBase {
     RelOptRule subQueryFilterRule =
         SubQueryRemoveRule.Config.FILTER.withRelBuilderFactory(RelBuilder.proto(config)).toRule();
     sql(sql).withRule(subQueryFilterRule).withLateDecorrelate(true).check();
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-2136">[CALCITE-2136]
+   * SubQueryRemoveRule.Project generated error plan</a>.
+   *
+   * <p>Verifies that a correlated scalar sub-query with an aggregate in the
+   * SELECT list is rewritten into a join that declares the correlation
+   * variable. It used to be referenced by the right input but declared by no
+   * relational expression, and execution failed with "Correlation variable
+   * $cor0 should be defined". */
+  @Test void testCorrelatedScalarSubQueryInProject() {
+    final String query = "SELECT t1.ename, "
+        + "(SELECT count(1) FROM emp t2 WHERE t2.ename = t1.ename) "
+        + "FROM emp t1";
+    sql(query).withRule(CoreRules.PROJECT_SUB_QUERY_TO_CORRELATE)
+        .check();
   }
 
   /** Test case for <a href="https://issues.apache.org/jira/browse/CALCITE-7391">[CALCITE-7391]

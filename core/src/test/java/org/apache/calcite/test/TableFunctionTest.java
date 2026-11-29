@@ -39,7 +39,7 @@ import org.apache.calcite.util.TestUtil;
 
 import com.google.common.collect.ImmutableList;
 
-import org.checkerframework.checker.nullness.qual.Nullable;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
@@ -767,6 +767,41 @@ class TableFunctionTest {
             SqlConformanceEnum.LENIENT)
         .query(sql)
         .returnsUnordered("C=4; N=null");
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-4611">[CALCITE-4611]
+   * Ambiguous column exception occurred when a table function has same column
+   * name in its input and output column list</a>.
+   *
+   * <p>The argument {@code n} refers to the left item's column N; it must not
+   * be resolved against the table function's own output columns, which are
+   * also named N via the alias. */
+  @Test void testLateralTableFunctionWithSameColumnNameInInputAndOutput()
+      throws SQLException {
+    try (Connection connection = DriverManager.getConnection("jdbc:calcite:")) {
+      CalciteConnection calciteConnection =
+          connection.unwrap(CalciteConnection.class);
+      SchemaPlus rootSchema = calciteConnection.getRootSchema();
+      SchemaPlus schema = rootSchema.add("s", new AbstractSchema());
+      final TableFunction table =
+          TableFunctionImpl.create(Smalls.GENERATE_STRINGS_METHOD);
+      schema.add("GenerateStrings", table);
+
+      final String sql = "select t.*\n"
+          + "from (values 5, 3) as d(n),\n"
+          + "  lateral table(\"s\".\"GenerateStrings\"(n)) as t(n, c)";
+      ResultSet resultSet = connection.createStatement().executeQuery(sql);
+      final String expected = "N=0; C=\n"
+          + "N=1; C=a\n"
+          + "N=2; C=ab\n"
+          + "N=3; C=abc\n"
+          + "N=4; C=abcd\n"
+          + "N=0; C=\n"
+          + "N=1; C=a\n"
+          + "N=2; C=ab\n";
+      assertThat(CalciteAssert.toString(resultSet), equalTo(expected));
+    }
   }
 
   /** Test case for

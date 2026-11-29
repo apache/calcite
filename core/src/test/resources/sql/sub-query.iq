@@ -3362,6 +3362,60 @@ from "scott".emp emp1;
 
 !ok
 
+# [CALCITE-7943] SubQueryRemoveRule gives wrong results for "<> SOME" and
+# "= ALL" when another sub-query comes first
+select empno, sal > all (select sal from emp where deptno = 10) as x,
+  comm <> some (select comm from emp where empno = 7499) as y
+from emp where deptno = 30;
++-------+-------+-------+
+| EMPNO | X     | Y     |
++-------+-------+-------+
+|  7499 | false | false |
+|  7521 | false | true  |
+|  7654 | false | true  |
+|  7698 | false |       |
+|  7844 | false | true  |
+|  7900 | false |       |
++-------+-------+-------+
+(6 rows)
+
+!ok
+
+# "= ALL" after an IN sub-query
+select empno, comm in (select comm from emp where deptno = 30) as s,
+  comm = all (select comm from emp where empno = 7499) as a
+from emp where deptno = 30;
++-------+------+-------+
+| EMPNO | S    | A     |
++-------+------+-------+
+|  7499 | true | true  |
+|  7521 | true | false |
+|  7654 | true | false |
+|  7698 |      |       |
+|  7844 | true | false |
+|  7900 |      |       |
++-------+------+-------+
+(6 rows)
+
+!ok
+
+# Correlated "<> SOME" after another sub-query
+select dname, 1000 > all (select comm from emp where emp.deptno = dept.deptno) as x,
+  300 <> some (select comm from emp
+               where emp.deptno = dept.deptno and emp.comm = 300) as y
+from dept;
++------------+-------+-------+
+| DNAME      | X     | Y     |
++------------+-------+-------+
+| ACCOUNTING |       | false |
+| OPERATIONS | true  | false |
+| RESEARCH   |       | false |
+| SALES      | false | false |
++------------+-------+-------+
+(4 rows)
+
+!ok
+
 WITH tb as (select array(SELECT * FROM (VALUES (TRUE), (NULL)) as x(a)) as a)
 SELECT TRUE = ALL (
     SELECT b
@@ -11243,6 +11297,34 @@ order by e.ename;
 
 !ok
 
+# [CALCITE-2136] SubQueryRemoveRule.Project generated error plan
+# This sql program was validated in PostgreSQL
+select t1.ename as name,
+  (select count(1) from emp t2 where t2.ename = t1.ename) as c
+from emp t1
+order by t1.ename;
++--------+---+
+| NAME   | C |
++--------+---+
+| ADAMS  | 1 |
+| ALLEN  | 1 |
+| BLAKE  | 1 |
+| CLARK  | 1 |
+| FORD   | 1 |
+| JAMES  | 1 |
+| JONES  | 1 |
+| KING   | 1 |
+| MARTIN | 1 |
+| MILLER | 1 |
+| SCOTT  | 1 |
+| SMITH  | 1 |
+| TURNER | 1 |
+| WARD   | 1 |
++--------+---+
+(14 rows)
+
+!ok
+
 # [CALCITE-7930] Correlated sub-query with ROLLUP or GROUPING SETS loses the
 # () group when the sub-query input is empty
 # The next 4 queries belong to CALCITE-7930: 2 queries, each run with
@@ -11420,6 +11502,126 @@ from dept;
 |     30 | 7 | true  |
 |     40 | 7 | false |
 +--------+---+-------+
+(4 rows)
+
+!ok
+
+# [CALCITE-7894] Quantified comparisons with SOME and ALL compare only the first column of a row
+# The result of this query was validated using Postgres.
+with t(x, y) as (values (1, 1), (1, 3)),
+     s(a, b) as (values (1, 2))
+select t.x, t.y,
+  (t.x, t.y) < some (select a, b from s) as lt_some,
+  (t.x, t.y) <> some (select a, b from s) as ne_some,
+  (t.x, t.y) = all (select a, b from s) as eq_all,
+  (t.x, t.y) >= all (select a, b from s) as ge_all
+from t;
++---+---+---------+---------+--------+--------+
+| X | Y | LT_SOME | NE_SOME | EQ_ALL | GE_ALL |
++---+---+---------+---------+--------+--------+
+| 1 | 1 | true    | true    | false  | false  |
+| 1 | 3 | false   | true    | false  | true   |
++---+---+---------+---------+--------+--------+
+(2 rows)
+
+!ok
+
+# [CALCITE-7894] Quantified comparisons with SOME and ALL compare only the first column of a row
+# With correlated sub-queries.
+# The result of this query was validated using Postgres.
+with t(x, y) as (values (1, 1), (1, 3)),
+     s(a, b) as (values (1, 2))
+select t.x, t.y,
+  (t.x, t.y) < some (select a, b from s where s.a = t.x) as lt_some,
+  (t.x, t.y) <> some (select a, b from s where s.a = t.x) as ne_some,
+  (t.x, t.y) >= all (select a, b from s where s.a = t.x) as ge_all
+from t;
++---+---+---------+---------+--------+
+| X | Y | LT_SOME | NE_SOME | GE_ALL |
++---+---+---------+---------+--------+
+| 1 | 1 | true    | true    | false  |
+| 1 | 3 | false   | true    | true   |
++---+---+---------+---------+--------+
+(2 rows)
+
+!ok
+
+# [CALCITE-7894] Quantified comparisons with SOME and ALL compare only the first column of a row
+# With NULL values. The first column that is not equal decides
+# a row comparison: (1, NULL) < (2, 0) is TRUE, (2, 1) < (2, NULL) is UNKNOWN,
+# and (NULL, 1) <> (2, 0) is TRUE.
+# The result of this query was validated using Postgres.
+with t(x, y) as (values (1, cast(null as int)), (2, 1), (cast(null as int), 1)),
+     s(a, b) as (values (2, 0), (2, cast(null as int)))
+select t.x, t.y,
+  (t.x, t.y) < some (select a, b from s) as lt_some,
+  (t.x, t.y) <> some (select a, b from s) as ne_some,
+  (t.x, t.y) >= all (select a, b from s) as ge_all
+from t;
++---+---+---------+---------+--------+
+| X | Y | LT_SOME | NE_SOME | GE_ALL |
++---+---+---------+---------+--------+
+| 1 |   | true    | true    | false  |
+| 2 | 1 |         | true    |        |
+|   | 1 |         | true    |        |
++---+---+---------+---------+--------+
+(3 rows)
+
+!ok
+
+# [CALCITE-7894] Quantified comparisons with SOME and ALL compare only the first column of a row
+# With three columns. (1, 2, 3) < SOME is TRUE only because
+# of (1, 2, 4), where the third column decides.
+# The result of this query was validated using Postgres.
+with t(x, y, z) as (values (1, 2, 3), (1, 3, 0), (2, 0, 0)),
+     s(a, b, c) as (values (1, 2, 4), (0, 9, 9))
+select t.x, t.y, t.z,
+  (t.x, t.y, t.z) < some (select a, b, c from s) as lt_some,
+  (t.x, t.y, t.z) <= all (select a, b, c from s) as le_all,
+  (t.x, t.y, t.z) > some (select a, b, c from s) as gt_some
+from t;
++---+---+---+---------+--------+---------+
+| X | Y | Z | LT_SOME | LE_ALL | GT_SOME |
++---+---+---+---------+--------+---------+
+| 1 | 2 | 3 | true    | false  | true    |
+| 1 | 3 | 0 | false   | false  | true    |
+| 2 | 0 | 0 | false   | false  | true    |
++---+---+---+---------+--------+---------+
+(3 rows)
+
+!ok
+
+# [CALCITE-7894] Quantified comparisons with SOME and ALL compare only the first column of a row
+select "c", "d", "d" <> some (select 4) as ne_some
+from (values (1, 2), (3, 4)) as v("c", "d");
++---+---+---------+
+| c | d | NE_SOME |
++---+---+---------+
+| 1 | 2 | true    |
+| 3 | 4 | false   |
++---+---+---------+
+(2 rows)
+
+!ok
+
+# [CALCITE-7931] RelDecorrelator gives wrong results for a correlated
+# sub-query with GROUPING SETS that contain a constant key
+# Each department with employees has 2 groups, ('a') and (). DEPT 40 has
+# no employees, so only the () group remains. PostgreSQL 14 gives the same
+# result (with 'a'::text).
+select deptno,
+  (select count(*) from
+     (select count(*) as n from emp where emp.deptno = dept.deptno
+      group by grouping sets (('a'), ())) as t) as g
+from dept;
++--------+---+
+| DEPTNO | G |
++--------+---+
+|     10 | 2 |
+|     20 | 2 |
+|     30 | 2 |
+|     40 | 1 |
++--------+---+
 (4 rows)
 
 !ok

@@ -65,7 +65,7 @@ import org.apache.calcite.util.Util;
 
 import com.google.common.collect.ImmutableList;
 
-import org.checkerframework.checker.nullness.qual.Nullable;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
@@ -380,6 +380,22 @@ class SqlToRelConverterTest extends SqlToRelTestBase {
         .withFactory(c ->
             c.withOperatorTable(t -> SqlValidatorTest.operatorTableFor(SqlLibrary.SPARK)))
         .withSql(sql)
+        .ok();
+  }
+
+  /** Test case for <a href="https://issues.apache.org/jira/browse/CALCITE-7933">[CALCITE-7933]
+   * Correlated subqueries with lambdas that capture columns are incorrectly
+   * compiled</a>. */
+  @Test void testLambdaInSubQueryReadsEnclosingColumn() {
+    final String sql = "select t.x,\n"
+        + "  (select count(*) from (values (5, array[1, 5])) as s(y, b)\n"
+        + "   where \"EXISTS\"(s.b, e -> e = t.x)) as c\n"
+        + "from (values (1), (7)) as t(x)";
+    fixture()
+        .withFactory(c ->
+            c.withOperatorTable(t -> SqlValidatorTest.operatorTableFor(SqlLibrary.SPARK)))
+        .withSql(sql)
+        .withDecorrelate(false)
         .ok();
   }
 
@@ -2182,6 +2198,15 @@ class SqlToRelConverterTest extends SqlToRelTestBase {
    * field</a>. */
   @Test void testCollectionTableWithLateral3() {
     sql("select * from dept, lateral table(DEDUP(dept.deptno, dept.name))").ok();
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-4611">[CALCITE-4611]
+   * Ambiguous column exception occurred when a table function has same column
+   * name in its input and output column list</a>. */
+  @Test void testCollectionTableWithLateral4() {
+    sql("select T.* from dept, lateral table(DEDUP(deptno, name)) AS T(name)")
+        .ok();
   }
 
   /** Test case for

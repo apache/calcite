@@ -29,7 +29,7 @@ import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.Iterables;
 import com.google.common.collect.Sets;
 
-import org.checkerframework.checker.nullness.qual.Nullable;
+import org.jspecify.annotations.Nullable;
 
 import java.math.BigDecimal;
 import java.sql.Types;
@@ -600,18 +600,6 @@ public enum SqlTypeName {
           getNumericLimit(10, precision, sign, limit, beyond);
       if (decimal == null) {
         return null;
-      }
-
-      switch (limit) {
-      case OVERFLOW:
-        final BigDecimal other =
-            (BigDecimal) BIGINT.getLimit(sign, limit, beyond, -1, -1);
-        if (other != null && decimal.compareTo(other) == (sign ? 1 : -1)) {
-          decimal = other;
-        }
-        break;
-      default:
-        break;
       }
 
       // Apply scale.

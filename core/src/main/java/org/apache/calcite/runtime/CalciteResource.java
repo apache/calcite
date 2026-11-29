@@ -18,7 +18,7 @@ package org.apache.calcite.runtime;
 
 import org.apache.calcite.sql.validate.SqlValidatorException;
 
-import org.checkerframework.checker.nullness.qual.Nullable;
+import org.jspecify.annotations.Nullable;
 
 import static org.apache.calcite.runtime.Resources.BaseMessage;
 import static org.apache.calcite.runtime.Resources.ExInst;
@@ -284,6 +284,18 @@ public interface CalciteResource {
 
   @BaseMessage("Duplicate lambda parameter ''{0}''")
   ExInst<SqlValidatorException> duplicateLambdaParameter(String paramName);
+
+  @BaseMessage("Sub-query is illegal in lambda expression")
+  ExInst<SqlValidatorException> subQueryIllegalInLambda();
+
+  @BaseMessage("Aggregate expression is illegal in lambda expression")
+  ExInst<SqlValidatorException> aggregateIllegalInLambda();
+
+  @BaseMessage("Windowed aggregate expression is illegal in lambda expression")
+  ExInst<SqlValidatorException> windowedAggregateIllegalInLambda();
+
+  @BaseMessage("Lambda expression in ORDER BY clause can read only lambda parameters")
+  ExInst<SqlValidatorException> lambdaInOrderByCanReadOnlyParameters();
 
   @BaseMessage("Operand {0} must be a query")
   ExInst<SqlValidatorException> needQueryOp(String a0);

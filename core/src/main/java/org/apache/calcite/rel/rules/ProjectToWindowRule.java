@@ -32,6 +32,7 @@ import org.apache.calcite.rex.RexBiVisitorImpl;
 import org.apache.calcite.rex.RexCall;
 import org.apache.calcite.rex.RexDynamicParam;
 import org.apache.calcite.rex.RexFieldAccess;
+import org.apache.calcite.rex.RexLambda;
 import org.apache.calcite.rex.RexLiteral;
 import org.apache.calcite.rex.RexLocalRef;
 import org.apache.calcite.rex.RexNode;
@@ -51,6 +52,7 @@ import org.apache.calcite.util.graph.TopologicalOrderIterator;
 import com.google.common.collect.ImmutableList;
 
 import org.immutables.value.Value;
+import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -256,6 +258,10 @@ public abstract class ProjectToWindowRule
             return call instanceof RexOver;
           }
 
+          @Override protected boolean canImplement(RexLambda lambda) {
+            return false;
+          }
+
           @Override protected boolean supportsCondition() {
             return false;
           }
@@ -381,7 +387,7 @@ public abstract class ProjectToWindowRule
         graph.addVertex(i);
       }
 
-      new RexBiVisitorImpl<Void, Integer>(true) {
+      new RexBiVisitorImpl<@Nullable Void, Integer>(true) {
         @Override public Void visitLocalRef(RexLocalRef localRef, Integer i) {
           graph.addEdge(localRef.getIndex(), i);
           return null;

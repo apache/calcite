@@ -3052,6 +3052,31 @@ SYY DOUBLE(15)
 
 !ok
 
+# [CALCITE-7976] AggregateReduceFunctionsRule produces incorrect results for
+# DISTINCT covariance and regression functions
+# The FILTER keeps the pairs (0, 1), (2, 3) and (NULL, 5). The functions
+# ignore (NULL, 5), because X is NULL. Before the fix, each filtered column
+# had the value of the unfiltered column next to it.
+# Result validated with DuckDB 2.0 and PostgreSQL 14 (the same up to rounding).
+select covar_pop(x, y) as cp,
+  covar_pop(x, y) filter (where y = x + 1 or x is null) as cpf,
+  covar_samp(x, y) as cs,
+  covar_samp(x, y) filter (where y = x + 1 or x is null) as csf,
+  regr_sxx(x, y) as sxx,
+  regr_sxx(x, y) filter (where y = x + 1 or x is null) as sxxf,
+  regr_syy(x, y) as syy,
+  regr_syy(x, y) filter (where y = x + 1 or x is null) as syyf
+from (values (cast(0 as double), cast(0 as double)),
+  (0, 1), (2, 1), (2, 3), (null, 5)) as t(x, y);
++------+-----+-----+-----+------+------+-----+------+
+| CP   | CPF | CS  | CSF | SXX  | SXXF | SYY | SYYF |
++------+-----+-----+-----+------+------+-----+------+
+| 0.75 | 1.0 | 1.0 | 2.0 | 4.75 |  2.0 | 4.0 |  2.0 |
++------+-----+-----+-----+------+------+-----+------+
+(1 row)
+
+!ok
+
 # [CALCITE-1776, CALCITE-2402] REGR_COUNT with group by
 SELECT SAL, regr_count(COMM, SAL) as "REGR_COUNT(COMM, SAL)",
    regr_count(EMPNO, SAL) as "REGR_COUNT(EMPNO, SAL)"
@@ -4176,6 +4201,57 @@ EnumerableAggregate(group=[{}], agg#0=[$SUM0($0)])
   EnumerableCalc(expr#0..7=[{inputs}], expr#8=[CAST($t3):INTEGER], $f0=[$t8])
     EnumerableTableScan(table=[[scott, EMP]])
 !plan
+
+# [CALCITE-7944] ProjectAggregateMergeRule uses incorrect column ordinals for SUM0
+# ProjectAggregateMergeRule rewrites coalesce(sum(cast(mgr as int)), 0) to $SUM0 during the Volcano phase
+select deptno, coalesce(sum(cast(mgr as int)), 0) as m
+from emp
+group by deptno
+order by deptno;
++--------+-------+
+| DEPTNO | M     |
++--------+-------+
+|     10 | 15621 |
+|     20 | 38661 |
+|     30 | 46329 |
++--------+-------+
+(3 rows)
+
+!ok
+
+EnumerableSort(sort0=[$0], dir0=[ASC])
+  EnumerableAggregate(group=[{0}], agg#0=[$SUM0($1)])
+    EnumerableCalc(expr#0..7=[{inputs}], expr#8=[CAST($t3):INTEGER], DEPTNO=[$t7], $f1=[$t8])
+      EnumerableTableScan(table=[[scott, EMP]])
+!plan
+
+# The query returns the same rows with ProjectAggregateMergeRule disabled.
+!set planner-rules "
+-PROJECT_AGGREGATE_MERGE"
+
+select deptno, coalesce(sum(cast(mgr as int)), 0) as m
+from emp
+group by deptno
+order by deptno;
++--------+-------+
+| DEPTNO | M     |
++--------+-------+
+|     10 | 15621 |
+|     20 | 38661 |
+|     30 | 46329 |
++--------+-------+
+(3 rows)
+
+!ok
+
+EnumerableSort(sort0=[$0], dir0=[ASC])
+  EnumerableCalc(expr#0..1=[{inputs}], expr#2=[IS NOT NULL($t1)], expr#3=[CAST($t1):INTEGER NOT NULL], expr#4=[0], expr#5=[CASE($t2, $t3, $t4)], DEPTNO=[$t0], M=[$t5])
+    EnumerableAggregate(group=[{0}], agg#0=[SUM($1)])
+      EnumerableCalc(expr#0..7=[{inputs}], expr#8=[CAST($t3):INTEGER], DEPTNO=[$t7], $f1=[$t8])
+        EnumerableTableScan(table=[[scott, EMP]])
+!plan
+
+!set planner-rules original
 
 # sum(mgr) return INTEGER, coalesce(sum(mgr),0) return BIGINT, so need CAST
 select coalesce(sum(cast(mgr as int)),cast(0 as bigint)) as m

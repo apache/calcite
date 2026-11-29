@@ -24,7 +24,7 @@ import org.apache.calcite.sql.fun.SqlStdOperatorTable;
 import org.apache.calcite.util.Litmus;
 import org.apache.calcite.util.Pair;
 
-import org.checkerframework.checker.nullness.qual.Nullable;
+import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -66,7 +66,6 @@ public class RexProgramBuilder {
   /**
    * Creates a program-builder.
    */
-  @SuppressWarnings("method.invocation.invalid")
   private RexProgramBuilder(RelDataType inputRowType, RexBuilder rexBuilder,
       @Nullable RexSimplify unusedSimplify) {
     this.inputRowType = requireNonNull(inputRowType, "inputRowType");
@@ -94,7 +93,6 @@ public class RexProgramBuilder {
    * @param normalize      Whether to normalize
    * @param simplify       Simplifier, or null to not simplify
    */
-  @SuppressWarnings("method.invocation.invalid")
   private RexProgramBuilder(
       RexBuilder rexBuilder,
       final RelDataType inputRowType,
@@ -166,8 +164,8 @@ public class RexProgramBuilder {
   }
 
   private void validate(final RexNode expr, final int fieldOrdinal) {
-    final RexVisitor<Void> validator =
-        new RexVisitorImpl<Void>(true) {
+    final RexVisitor<@Nullable Void> validator =
+        new RexVisitorImpl<@Nullable Void>(true) {
           @Override public Void visitInputRef(RexInputRef input) {
             final int index = input.getIndex();
             final List<RelDataTypeField> fields =
@@ -910,9 +908,27 @@ public class RexProgramBuilder {
     }
 
     @Override public RexNode visitLambda(RexLambda lambda) {
-      // Lambda body references are at a different scope level.
-      // Do not validate or register lambda body indices against this program's input.
-      return lambda;
+      // The body reads the lambda parameters, thus it stays in the lambda.
+      final RegisterShuttle outer = this;
+      final RexNode body =
+          lambda.getExpression().accept(new RexShuttle() {
+            // A reference to an external value is rewritten:
+            // "e -> e = x" becomes "(E) -> =(E, $t0)".
+            @Override public RexNode visitInputRef(RexInputRef inputRef) {
+              return outer.visitInputRef(inputRef);
+            }
+
+            @Override public RexNode visitLocalRef(RexLocalRef localRef) {
+              return outer.visitLocalRef(localRef);
+            }
+
+            // A window aggregate cannot read the parameters, thus it is
+            // computed outside the lambda.
+            @Override public RexNode visitOver(RexOver over) {
+              return outer.visitOver(over);
+            }
+          });
+      return registerInternal(new RexLambda(lambda.getParameters(), body));
     }
   }
 

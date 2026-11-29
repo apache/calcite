@@ -45,8 +45,8 @@ import org.apache.calcite.util.Util;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
 
-import org.checkerframework.checker.nullness.qual.Nullable;
 import org.immutables.value.Value;
+import org.jspecify.annotations.Nullable;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -107,6 +107,12 @@ public class AggregateReduceFunctionsRule
     extends RelRule<AggregateReduceFunctionsRule.Config>
     implements TransformationRule {
   //~ Static fields/initializers ---------------------------------------------
+
+  /** Functions whose reduction keeps DISTINCT on the original argument;
+   * for example AVG(DISTINCT x) becomes
+   * SUM(DISTINCT x) / COUNT(DISTINCT x). */
+  private static final Set<SqlKind> DISTINCT_SAFE_FUNCTIONS =
+      ImmutableSet.of(SqlKind.AVG, SqlKind.SUM);
 
   private static void validateFunction(SqlKind function) {
     if (!isValid(function)) {
@@ -181,7 +187,15 @@ public class AggregateReduceFunctionsRule
 
   /** Returns whether this rule can reduce a given aggregate function call. */
   public boolean canReduce(AggregateCall call) {
-    return functionsToReduce.contains(call.getAggregation().getKind())
+    final SqlKind kind = call.getAggregation().getKind();
+    // Other reductions apply DISTINCT to new arguments, not to the original
+    // ones: SUM(DISTINCT x * x) counts the squares of x and -x only once, and
+    // SUM(DISTINCT x) for COVAR_POP(DISTINCT x, y) ignores y. Expand DISTINCT
+    // first.
+    if (call.isDistinct() && !DISTINCT_SAFE_FUNCTIONS.contains(kind)) {
+      return false;
+    }
+    return functionsToReduce.contains(kind)
         && config.extraCondition().test(call);
   }
 
@@ -480,7 +494,7 @@ public class AggregateReduceFunctionsRule
             oldCall.distinctKeys,
             oldCall.collation,
             oldAggRel.hasEmptyGroup(),
-            oldAggRel,
+            oldAggRel.getInput(),
             null,
             null);
 
@@ -598,7 +612,7 @@ public class AggregateReduceFunctionsRule
             oldCall.distinctKeys,
             oldCall.collation,
             oldAggRel.hasEmptyGroup(),
-            oldAggRel,
+            oldAggRel.getInput(),
             null,
             null);
 
@@ -733,7 +747,7 @@ public class AggregateReduceFunctionsRule
             oldCall.distinctKeys,
             oldCall.collation,
             oldAggRel.hasEmptyGroup(),
-            oldAggRel,
+            oldAggRel.getInput(),
             null,
             null);
 
@@ -742,6 +756,18 @@ public class AggregateReduceFunctionsRule
         newCalls,
         aggCallMapping,
         oldAggRel.getInput()::fieldIsNullable);
+  }
+
+  /** Returns {@code notNullFilter}, AND the FILTER of {@code oldCall} if it
+   * has one. */
+  private static RexNode withCallFilter(RexBuilder rexBuilder,
+      SqlParserPos pos, AggregateCall oldCall, List<RexNode> inputExprs,
+      RexNode notNullFilter) {
+    if (!oldCall.hasFilter()) {
+      return notNullFilter;
+    }
+    return rexBuilder.makeCall(pos, SqlStdOperatorTable.AND,
+        inputExprs.get(oldCall.filterArg), notNullFilter);
   }
 
   private static RexNode reduceRegrSzz(
@@ -786,7 +812,9 @@ public class AggregateReduceFunctionsRule
                 rexBuilder.makeCall(pos, SqlStdOperatorTable.IS_NOT_NULL, argY)),
         rexBuilder.makeCall(pos, SqlStdOperatorTable.IS_NOT_NULL, argNullFilter));
     final int argXAndYNotNullFilterOrdinal =
-        lookupOrAdd(inputExprs, argXAndYNotNullFilter);
+        lookupOrAdd(inputExprs,
+            withCallFilter(rexBuilder, pos, oldCall, inputExprs,
+                argXAndYNotNullFilter));
     final RexNode sumXY =
         getSumAggregatedRexNodeWithBinding(oldAggRel, oldCall, newCalls,
             aggCallMapping, argXArgY.getType(),
@@ -859,7 +887,9 @@ public class AggregateReduceFunctionsRule
             rexBuilder.makeCall(pos, SqlStdOperatorTable.IS_NOT_NULL, argX),
             rexBuilder.makeCall(pos, SqlStdOperatorTable.IS_NOT_NULL, argY));
     final int argXAndYNotNullFilterOrdinal =
-        lookupOrAdd(inputExprs, argXAndYNotNullFilter);
+        lookupOrAdd(inputExprs,
+            withCallFilter(rexBuilder, pos, oldCall, inputExprs,
+                argXAndYNotNullFilter));
     final RexNode argXY =
         rexBuilder.makeCall(pos, SqlStdOperatorTable.MULTIPLY, argX, argY);
     final int argXYOrdinal = lookupOrAdd(inputExprs, argXY);

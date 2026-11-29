@@ -72,6 +72,7 @@ import org.apache.calcite.rel.type.RelDataType;
 import org.apache.calcite.rel.type.RelDataTypeFactory;
 import org.apache.calcite.rel.type.RelDataTypeField;
 import org.apache.calcite.rel.type.RelDataTypeFieldImpl;
+import org.apache.calcite.rel.type.RelRecordType;
 import org.apache.calcite.rex.RexBuilder;
 import org.apache.calcite.rex.RexCall;
 import org.apache.calcite.rex.RexCallBinding;
@@ -137,8 +138,8 @@ import com.google.common.collect.Lists;
 import com.google.common.collect.Multiset;
 import com.google.common.collect.Sets;
 
-import org.checkerframework.checker.nullness.qual.Nullable;
 import org.immutables.value.Value;
+import org.jspecify.annotations.Nullable;
 
 import java.math.BigDecimal;
 import java.util.AbstractList;
@@ -244,8 +245,9 @@ public class RelBuilder {
    */
   private static RelOptTable.ViewExpander getViewExpander(RelOptCluster cluster,
       Context context) {
-    return context.maybeUnwrap(RelOptTable.ViewExpander.class)
-        .orElseGet(() -> ViewExpanders.simpleContext(cluster));
+    return requireNonNull(
+        context.maybeUnwrap(RelOptTable.ViewExpander.class)
+            .orElseGet(() -> ViewExpanders.simpleContext(cluster)));
   }
 
   /** Derives the Config to be used for this RelBuilder.
@@ -742,8 +744,29 @@ public class RelBuilder {
   /** Returns references to fields identified by name. */
   public ImmutableList<RexNode> fields(Iterable<String> fieldNames) {
     final ImmutableList.Builder<RexNode> builder = ImmutableList.builder();
+    RelDataType rowType = null;
+    int count = 0;
     for (String fieldName : fieldNames) {
-      builder.add(field(fieldName));
+      // From the third name, if the input has its row type's field names,
+      // look names up in the row type, which has a map from name to field if
+      // it is wide. The check reads every field, so skip it for 1 or 2 names.
+      if (++count == 3) {
+        final Frame frame = peek_(1, 0);
+        if (frame.rel.getRowType() instanceof RelRecordType
+            && Pair.left(frame.fields())
+                .equals(frame.rel.getRowType().getFieldNames())) {
+          rowType = frame.rel.getRowType();
+        }
+      }
+      final RelDataTypeField field =
+          rowType == null ? null : rowType.getField(fieldName, true, false);
+      // For an unknown name, getField may return index -1 or the dynamic star
+      builder.add(
+          field != null
+              && field.getIndex() >= 0
+              && field.getName().equals(fieldName)
+              ? field(1, 0, field.getIndex())
+              : field(fieldName));
     }
     return builder.build();
   }
@@ -1966,6 +1989,7 @@ public class RelBuilder {
       for (RexNode predicate : predicates) {
         RexNode simple = simplifier.removeNullabilityCast(predicate);
         simple = RexSimplify.simplifyComparisonWithNull(simple, getRexBuilder());
+        simple = flattenDeep(getRexBuilder(), simple);
         simplified.add(simple);
       }
       conjunctionPredicates =
@@ -1985,6 +2009,18 @@ public class RelBuilder {
             conjunctionPredicates, ImmutableSet.copyOf(variablesSet));
     stack.push(new Frame(filter, frame.fields));
     return this;
+  }
+
+  /** Flattens nested AND/OR calls at any depth. */
+  private static RexNode flattenDeep(RexBuilder rexBuilder, RexNode node) {
+    if (RexUtil.isFlat(node)) {
+      return node;
+    }
+    return node.accept(new RexShuttle() {
+      @Override public RexNode visitCall(RexCall call) {
+        return RexUtil.flatten(rexBuilder, super.visitCall(call));
+      }
+    });
   }
 
   /** Creates a {@link Project} of the given
@@ -3653,8 +3689,9 @@ public class RelBuilder {
     final ImmutableList<ImmutableList<RexLiteral>> tupleList =
         tupleList(fieldNames.length, values);
     assert tupleList.size() == rowCount;
+    // Explicit type arguments work around https://github.com/uber/NullAway/issues/2179
     final List<String> fieldNameList =
-        Util.transformIndexed(Arrays.asList(fieldNames), (name, i) ->
+        Util.<@Nullable String, String>transformIndexed(Arrays.asList(fieldNames), (name, i) ->
             name != null ? name : SqlUtil.deriveAliasFromOrdinal(i));
     return values(tupleList, fieldNameList);
   }
@@ -3879,11 +3916,11 @@ public class RelBuilder {
    */
   public RelBuilder sortLimit(Number offset, Number fetch,
       Iterable<? extends RexNode> nodes) {
-    final @Nullable RexNode offsetNode =
+    final RexNode offsetNode =
         new BigDecimal(offset.toString()).compareTo(BigDecimal.ZERO) <= 0
             ? null
             : literal(offset);
-    final @Nullable RexNode fetchNode =
+    final RexNode fetchNode =
         new BigDecimal(fetch.toString()).compareTo(BigDecimal.ZERO) < 0
             ? null
             : literal(fetch);
@@ -4751,7 +4788,7 @@ public class RelBuilder {
       if (this.filter != null && !this.aggFunction.allowsFilter()) {
         throw new IllegalArgumentException("FILTER not allowed");
       }
-      final @Nullable ImmutableBitSet distinctKeys =
+      final ImmutableBitSet distinctKeys =
           this.distinctKeys == null
               ? null
               : ImmutableBitSet.of(
@@ -4814,7 +4851,7 @@ public class RelBuilder {
     }
 
     @Override public AggCall unique(@Nullable Iterable<RexNode> distinctKeys) {
-      final @Nullable ImmutableList<RexNode> distinctKeyList =
+      final ImmutableList<RexNode> distinctKeyList =
           distinctKeys == null ? null : ImmutableList.copyOf(distinctKeys);
       return Objects.equals(distinctKeyList, this.distinctKeys)
           ? this
@@ -5437,7 +5474,7 @@ public class RelBuilder {
     }
 
     @Override public boolean offer(Frame frame) {
-      checkEmptyRowType(castNonNull(config), frame.rel);
+      checkEmptyRowType(config, frame.rel);
       deque.push(frame);
       return true;
     }

@@ -1319,6 +1319,908 @@ LogicalAggregate(group=[{7}])
 ]]>
     </Resource>
   </TestCase>
+  <TestCase name="testAggregateUnionNullBranchAllNull">
+    <Resource name="sql">
+      <![CDATA[select sum(x) from (
+  select cast(null as integer) as x from emp
+  union all
+  select cast(null as integer) from dept) as v]]>
+    </Resource>
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalAggregate(group=[{}], EXPR$0=[SUM($0)])
+  LogicalUnion(all=[true])
+    LogicalProject(X=[null:INTEGER])
+      LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+    LogicalProject(EXPR$0=[null:INTEGER])
+      LogicalTableScan(table=[[CATALOG, SALES, DEPT]])
+]]>
+    </Resource>
+    <Resource name="planAfter">
+      <![CDATA[
+LogicalValues(tuples=[[{ null }]])
+]]>
+    </Resource>
+  </TestCase>
+  <TestCase name="testAggregateUnionNullBranchAllNullCountAndSum">
+    <Resource name="sql">
+      <![CDATA[select count(x), sum(x), min(x) from (
+  select cast(null as integer) as x from emp
+  union all
+  select cast(null as integer) from dept) as v]]>
+    </Resource>
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalAggregate(group=[{}], EXPR$0=[COUNT($0)], EXPR$1=[SUM($0)], EXPR$2=[MIN($0)])
+  LogicalUnion(all=[true])
+    LogicalProject(X=[null:INTEGER])
+      LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+    LogicalProject(EXPR$0=[null:INTEGER])
+      LogicalTableScan(table=[[CATALOG, SALES, DEPT]])
+]]>
+    </Resource>
+    <Resource name="planAfter">
+      <![CDATA[
+LogicalValues(tuples=[[{ 0, null, null }]])
+]]>
+    </Resource>
+  </TestCase>
+  <TestCase name="testAggregateUnionNullBranchArrayAgg">
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalAggregate(group=[{}], A=[ARRAY_AGG($0)])
+  LogicalUnion(all=[true])
+    LogicalProject(M=[$5])
+      LogicalTableScan(table=[[scott, EMP]])
+    LogicalProject(M=[null:INTEGER])
+      LogicalTableScan(table=[[scott, DEPT]])
+]]>
+    </Resource>
+  </TestCase>
+  <TestCase name="testAggregateUnionNullBranchBothMeasures">
+    <Resource name="sql">
+      <![CDATA[select sum(m), sum(b) from (
+  select deptno, sum(sal) as m, cast(null as integer) as b
+  from emp group by deptno
+  union all
+  select deptno, cast(null as integer), sum(empno)
+  from emp group by deptno) as v]]>
+    </Resource>
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalAggregate(group=[{}], EXPR$0=[SUM($0)], EXPR$1=[SUM($1)])
+  LogicalUnion(all=[true])
+    LogicalProject(M=[$1], B=[null:INTEGER])
+      LogicalAggregate(group=[{0}], M=[SUM($1)])
+        LogicalProject(DEPTNO=[$7], SAL=[$5])
+          LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+    LogicalProject(EXPR$1=[null:INTEGER], EXPR$2=[$1])
+      LogicalAggregate(group=[{0}], EXPR$2=[SUM($1)])
+        LogicalProject(DEPTNO=[$7], EMPNO=[$0])
+          LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+  </TestCase>
+  <TestCase name="testAggregateUnionNullBranchCount">
+    <Resource name="sql">
+      <![CDATA[select count(m) from (
+  select deptno, sum(sal) as m, cast(null as integer) as b
+  from emp group by deptno
+  union all
+  select deptno, cast(null as integer), sum(empno)
+  from emp group by deptno) as v]]>
+    </Resource>
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalAggregate(group=[{}], EXPR$0=[COUNT($0)])
+  LogicalUnion(all=[true])
+    LogicalProject(M=[$1])
+      LogicalAggregate(group=[{0}], M=[SUM($1)])
+        LogicalProject(DEPTNO=[$7], SAL=[$5])
+          LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+    LogicalProject(EXPR$1=[null:INTEGER])
+      LogicalAggregate(group=[{0}])
+        LogicalProject(DEPTNO=[$7])
+          LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+    <Resource name="planAfter">
+      <![CDATA[
+LogicalAggregate(group=[{}], EXPR$0=[COUNT()])
+  LogicalProject(M=[$1])
+    LogicalAggregate(group=[{0}], M=[SUM($1)])
+      LogicalProject(DEPTNO=[$7], SAL=[$5])
+        LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+  </TestCase>
+  <TestCase name="testAggregateUnionNullBranchCountDistinct">
+    <Resource name="sql">
+      <![CDATA[select count(distinct m) from (
+  select deptno, sum(sal) as m, cast(null as integer) as b
+  from emp group by deptno
+  union all
+  select deptno, cast(null as integer), sum(empno)
+  from emp group by deptno) as v]]>
+    </Resource>
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalAggregate(group=[{}], EXPR$0=[COUNT(DISTINCT $0)])
+  LogicalUnion(all=[true])
+    LogicalProject(M=[$1])
+      LogicalAggregate(group=[{0}], M=[SUM($1)])
+        LogicalProject(DEPTNO=[$7], SAL=[$5])
+          LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+    LogicalProject(EXPR$1=[null:INTEGER])
+      LogicalAggregate(group=[{0}])
+        LogicalProject(DEPTNO=[$7])
+          LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+    <Resource name="planAfter">
+      <![CDATA[
+LogicalAggregate(group=[{}], EXPR$0=[COUNT(DISTINCT $0)])
+  LogicalProject(M=[$1])
+    LogicalAggregate(group=[{0}], M=[SUM($1)])
+      LogicalProject(DEPTNO=[$7], SAL=[$5])
+        LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+  </TestCase>
+  <TestCase name="testAggregateUnionNullBranchCountMultipleArgs">
+    <Resource name="sql">
+      <![CDATA[select count(k, m) from (
+  select mgr as k, sum(sal) as m, cast(null as integer) as b
+  from emp group by mgr
+  union all
+  select mgr, cast(null as integer), sum(empno)
+  from emp group by mgr) as v]]>
+    </Resource>
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalAggregate(group=[{}], EXPR$0=[COUNT($0, $1)])
+  LogicalUnion(all=[true])
+    LogicalAggregate(group=[{0}], M=[SUM($1)])
+      LogicalProject(K=[$3], SAL=[$5])
+        LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+    LogicalProject(MGR=[$0], EXPR$1=[null:INTEGER])
+      LogicalAggregate(group=[{0}])
+        LogicalProject(MGR=[$3])
+          LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+    <Resource name="planAfter">
+      <![CDATA[
+LogicalAggregate(group=[{}], EXPR$0=[COUNT($0)])
+  LogicalAggregate(group=[{0}], M=[SUM($1)])
+    LogicalProject(K=[$3], SAL=[$5])
+      LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+  </TestCase>
+  <TestCase name="testAggregateUnionNullBranchCountStar">
+    <Resource name="sql">
+      <![CDATA[select count(*) from (
+  select deptno, sum(sal) as m, cast(null as integer) as b
+  from emp group by deptno
+  union all
+  select deptno, cast(null as integer), sum(empno)
+  from emp group by deptno) as v]]>
+    </Resource>
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalAggregate(group=[{}], EXPR$0=[COUNT()])
+  LogicalUnion(all=[true])
+    LogicalProject(B=[null:INTEGER])
+      LogicalAggregate(group=[{0}])
+        LogicalProject(DEPTNO=[$7])
+          LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+    LogicalProject(EXPR$2=[$1])
+      LogicalAggregate(group=[{0}], EXPR$2=[SUM($1)])
+        LogicalProject(DEPTNO=[$7], EMPNO=[$0])
+          LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+  </TestCase>
+  <TestCase name="testAggregateUnionNullBranchCustomAggregate">
+    <Resource name="sql">
+      <![CDATA[select bit_and(m) from (
+  select deptno, sum(sal) as m, cast(null as integer) as b
+  from emp group by deptno
+  union all
+  select deptno, cast(null as integer), sum(empno)
+  from emp group by deptno) as v]]>
+    </Resource>
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalAggregate(group=[{}], EXPR$0=[BIT_AND($0)])
+  LogicalUnion(all=[true])
+    LogicalProject(M=[$1])
+      LogicalAggregate(group=[{0}], M=[SUM($1)])
+        LogicalProject(DEPTNO=[$7], SAL=[$5])
+          LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+    LogicalProject(EXPR$1=[null:INTEGER])
+      LogicalAggregate(group=[{0}])
+        LogicalProject(DEPTNO=[$7])
+          LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+    <Resource name="planAfter">
+      <![CDATA[
+LogicalAggregate(group=[{}], EXPR$0=[BIT_AND($0)])
+  LogicalProject(M=[$1])
+    LogicalAggregate(group=[{0}], M=[SUM($1)])
+      LogicalProject(DEPTNO=[$7], SAL=[$5])
+        LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+  </TestCase>
+  <TestCase name="testAggregateUnionNullBranchCustomAggregateDefault">
+    <Resource name="sql">
+      <![CDATA[select bit_and(m) from (
+  select deptno, sum(sal) as m, cast(null as integer) as b
+  from emp group by deptno
+  union all
+  select deptno, cast(null as integer), sum(empno)
+  from emp group by deptno) as v]]>
+    </Resource>
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalAggregate(group=[{}], EXPR$0=[BIT_AND($0)])
+  LogicalUnion(all=[true])
+    LogicalProject(M=[$1])
+      LogicalAggregate(group=[{0}], M=[SUM($1)])
+        LogicalProject(DEPTNO=[$7], SAL=[$5])
+          LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+    LogicalProject(EXPR$1=[null:INTEGER])
+      LogicalAggregate(group=[{0}])
+        LogicalProject(DEPTNO=[$7])
+          LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+  </TestCase>
+  <TestCase name="testAggregateUnionNullBranchFilter">
+    <Resource name="sql">
+      <![CDATA[select sum(m) filter (where f) from (
+  select deptno, sum(sal) as m, cast(null as integer) as b,
+    deptno > 10 as f
+  from emp group by deptno
+  union all
+  select deptno, cast(null as integer), sum(empno), deptno > 10
+  from emp group by deptno) as v]]>
+    </Resource>
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalAggregate(group=[{}], EXPR$0=[SUM($0) FILTER $1])
+  LogicalUnion(all=[true])
+    LogicalProject(M=[$1], F=[>($0, 10)])
+      LogicalAggregate(group=[{0}], M=[SUM($1)])
+        LogicalProject(DEPTNO=[$7], SAL=[$5])
+          LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+    LogicalProject(EXPR$1=[null:INTEGER], EXPR$3=[>($0, 10)])
+      LogicalAggregate(group=[{0}])
+        LogicalProject(DEPTNO=[$7])
+          LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+    <Resource name="planAfter">
+      <![CDATA[
+LogicalAggregate(group=[{}], EXPR$0=[SUM($0) FILTER $1])
+  LogicalProject(M=[$1], F=[>($0, 10)])
+    LogicalAggregate(group=[{0}], M=[SUM($1)])
+      LogicalProject(DEPTNO=[$7], SAL=[$5])
+        LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+  </TestCase>
+  <TestCase name="testAggregateUnionNullBranchGlobal">
+    <Resource name="sql">
+      <![CDATA[select sum(m) from (
+  select deptno, sum(sal) as m, cast(null as integer) as b
+  from emp group by deptno
+  union all
+  select deptno, cast(null as integer), sum(empno)
+  from emp group by deptno) as v]]>
+    </Resource>
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalAggregate(group=[{}], EXPR$0=[SUM($0)])
+  LogicalUnion(all=[true])
+    LogicalProject(M=[$1])
+      LogicalAggregate(group=[{0}], M=[SUM($1)])
+        LogicalProject(DEPTNO=[$7], SAL=[$5])
+          LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+    LogicalProject(EXPR$1=[null:INTEGER])
+      LogicalAggregate(group=[{0}])
+        LogicalProject(DEPTNO=[$7])
+          LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+    <Resource name="planAfter">
+      <![CDATA[
+LogicalAggregate(group=[{}], EXPR$0=[SUM($0)])
+  LogicalProject(M=[$1])
+    LogicalAggregate(group=[{0}], M=[SUM($1)])
+      LogicalProject(DEPTNO=[$7], SAL=[$5])
+        LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+  </TestCase>
+  <TestCase name="testAggregateUnionNullBranchGlobalGroupByInBranch">
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalAggregate(group=[{0}], S=[SUM($1)])
+  LogicalUnion(all=[true])
+    LogicalProject(K=[99], X=[null:INTEGER])
+      LogicalAggregate(group=[{}])
+        LogicalFilter(condition=[<($0, 0)])
+          LogicalTableScan(table=[[scott, EMP]])
+    LogicalProject(K=[$7], X=[$5])
+      LogicalTableScan(table=[[scott, EMP]])
+]]>
+    </Resource>
+  </TestCase>
+  <TestCase name="testAggregateUnionNullBranchGlobalInVolcano">
+    <Resource name="sql">
+      <![CDATA[select sum(m) from (
+  select deptno, sum(sal) as m, cast(null as integer) as b
+  from emp group by deptno
+  union all
+  select deptno, cast(null as integer), sum(empno)
+  from emp group by deptno) as v]]>
+    </Resource>
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalAggregate(group=[{}], EXPR$0=[SUM($0)])
+  LogicalUnion(all=[true])
+    LogicalProject(M=[$1])
+      LogicalAggregate(group=[{0}], M=[SUM($1)])
+        LogicalProject(DEPTNO=[$7], SAL=[$5])
+          LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+    LogicalProject(EXPR$1=[null:INTEGER])
+      LogicalAggregate(group=[{0}])
+        LogicalProject(DEPTNO=[$7])
+          LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+    <Resource name="planAfter">
+      <![CDATA[
+EnumerableAggregate(group=[{}], EXPR$0=[SUM($0)])
+  EnumerableProject(M=[$1])
+    EnumerableAggregate(group=[{0}], M=[SUM($1)])
+      EnumerableProject(DEPTNO=[$7], SAL=[$5])
+        EnumerableTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+  </TestCase>
+  <TestCase name="testAggregateUnionNullBranchGlobalOtherMeasure">
+    <Resource name="sql">
+      <![CDATA[select sum(b) from (
+  select deptno, sum(sal) as m, cast(null as integer) as b
+  from emp group by deptno
+  union all
+  select deptno, cast(null as integer), sum(empno)
+  from emp group by deptno) as v]]>
+    </Resource>
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalAggregate(group=[{}], EXPR$0=[SUM($0)])
+  LogicalUnion(all=[true])
+    LogicalProject(B=[null:INTEGER])
+      LogicalAggregate(group=[{0}])
+        LogicalProject(DEPTNO=[$7])
+          LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+    LogicalProject(EXPR$2=[$1])
+      LogicalAggregate(group=[{0}], EXPR$2=[SUM($1)])
+        LogicalProject(DEPTNO=[$7], EMPNO=[$0])
+          LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+    <Resource name="planAfter">
+      <![CDATA[
+LogicalAggregate(group=[{}], EXPR$0=[SUM($0)])
+  LogicalProject(EXPR$2=[$1])
+    LogicalAggregate(group=[{0}], EXPR$2=[SUM($1)])
+      LogicalProject(DEPTNO=[$7], EMPNO=[$0])
+        LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+  </TestCase>
+  <TestCase name="testAggregateUnionNullBranchGroupBy">
+    <Resource name="sql">
+      <![CDATA[select deptno, sum(m) from (
+  select deptno, sum(sal) as m, cast(null as integer) as b
+  from emp group by deptno
+  union all
+  select deptno, cast(null as integer), sum(empno)
+  from emp group by deptno) as v group by deptno]]>
+    </Resource>
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalAggregate(group=[{0}], EXPR$1=[SUM($1)])
+  LogicalUnion(all=[true])
+    LogicalAggregate(group=[{0}], M=[SUM($1)])
+      LogicalProject(DEPTNO=[$7], SAL=[$5])
+        LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+    LogicalProject(DEPTNO=[$0], EXPR$1=[null:INTEGER])
+      LogicalAggregate(group=[{0}])
+        LogicalProject(DEPTNO=[$7])
+          LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+    <Resource name="planAfter">
+      <![CDATA[
+LogicalAggregate(group=[{0}], EXPR$1=[SUM($1)])
+  LogicalUnion(all=[true])
+    LogicalAggregate(group=[{0}], M=[SUM($1)])
+      LogicalProject(DEPTNO=[$7], SAL=[$5])
+        LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+    LogicalProject(DEPTNO=[$7], EXPR$1=[null:INTEGER])
+      LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+  </TestCase>
+  <TestCase name="testAggregateUnionNullBranchGroupByInVolcano">
+    <Resource name="sql">
+      <![CDATA[select deptno, sum(m) from (
+  select deptno, sum(sal) as m, cast(null as integer) as b
+  from emp group by deptno
+  union all
+  select deptno, cast(null as integer), sum(empno)
+  from emp group by deptno) as v group by deptno]]>
+    </Resource>
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalAggregate(group=[{0}], EXPR$1=[SUM($1)])
+  LogicalUnion(all=[true])
+    LogicalAggregate(group=[{0}], M=[SUM($1)])
+      LogicalProject(DEPTNO=[$7], SAL=[$5])
+        LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+    LogicalProject(DEPTNO=[$0], EXPR$1=[null:INTEGER])
+      LogicalAggregate(group=[{0}])
+        LogicalProject(DEPTNO=[$7])
+          LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+    <Resource name="planAfter">
+      <![CDATA[
+EnumerableAggregate(group=[{0}], EXPR$1=[SUM($1)])
+  EnumerableUnion(all=[true])
+    EnumerableAggregate(group=[{0}], M=[SUM($1)])
+      EnumerableProject(DEPTNO=[$7], SAL=[$5])
+        EnumerableTableScan(table=[[CATALOG, SALES, EMP]])
+    EnumerableProject(DEPTNO=[$7], EXPR$1=[null:INTEGER])
+      EnumerableTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+  </TestCase>
+  <TestCase name="testAggregateUnionNullBranchGroupByNothingToRemove">
+    <Resource name="sql">
+      <![CDATA[select deptno, sum(m) from (
+  select deptno, sum(sal) as m from emp group by deptno
+  union all
+  select deptno, cast(null as integer) from emp) as v
+group by deptno]]>
+    </Resource>
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalAggregate(group=[{0}], EXPR$1=[SUM($1)])
+  LogicalUnion(all=[true])
+    LogicalAggregate(group=[{0}], M=[SUM($1)])
+      LogicalProject(DEPTNO=[$7], SAL=[$5])
+        LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+    LogicalProject(DEPTNO=[$7], EXPR$1=[null:INTEGER])
+      LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+  </TestCase>
+  <TestCase name="testAggregateUnionNullBranchGroupingSets">
+    <Resource name="sql">
+      <![CDATA[select deptno, sum(m) from (
+  select deptno, sum(sal) as m, cast(null as integer) as b
+  from emp group by deptno
+  union all
+  select deptno, cast(null as integer), sum(empno)
+  from emp group by deptno) as v group by grouping sets (deptno, ())]]>
+    </Resource>
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalAggregate(group=[{0}], groups=[[{0}, {}]], EXPR$1=[SUM($1)])
+  LogicalUnion(all=[true])
+    LogicalAggregate(group=[{0}], M=[SUM($1)])
+      LogicalProject(DEPTNO=[$7], SAL=[$5])
+        LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+    LogicalProject(DEPTNO=[$0], EXPR$1=[null:INTEGER])
+      LogicalAggregate(group=[{0}])
+        LogicalProject(DEPTNO=[$7])
+          LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+    <Resource name="planAfter">
+      <![CDATA[
+LogicalAggregate(group=[{0}], groups=[[{0}, {}]], EXPR$1=[SUM($1)])
+  LogicalUnion(all=[true])
+    LogicalAggregate(group=[{0}], M=[SUM($1)])
+      LogicalProject(DEPTNO=[$7], SAL=[$5])
+        LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+    LogicalProject(DEPTNO=[$7], EXPR$1=[null:INTEGER])
+      LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+  </TestCase>
+  <TestCase name="testAggregateUnionNullBranchIsNullFilter">
+    <Resource name="sql">
+      <![CDATA[select sum(x) from (
+  select sal as x from emp
+  union all
+  select mgr from emp where mgr is null) as v]]>
+    </Resource>
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalAggregate(group=[{}], EXPR$0=[SUM($0)])
+  LogicalUnion(all=[true])
+    LogicalProject(X=[$5])
+      LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+    LogicalFilter(condition=[IS NULL($0)])
+      LogicalProject(MGR=[$3])
+        LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+    <Resource name="planAfter">
+      <![CDATA[
+LogicalAggregate(group=[{}], EXPR$0=[SUM($0)])
+  LogicalProject(X=[$5])
+    LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+  </TestCase>
+  <TestCase name="testAggregateUnionNullBranchMinMaxAvg">
+    <Resource name="sql">
+      <![CDATA[select min(m), max(m), avg(m) from (
+  select deptno, sum(sal) as m, cast(null as integer) as b
+  from emp group by deptno
+  union all
+  select deptno, cast(null as integer), sum(empno)
+  from emp group by deptno) as v]]>
+    </Resource>
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalAggregate(group=[{}], EXPR$0=[MIN($0)], EXPR$1=[MAX($0)], EXPR$2=[AVG($0)])
+  LogicalUnion(all=[true])
+    LogicalProject(M=[$1])
+      LogicalAggregate(group=[{0}], M=[SUM($1)])
+        LogicalProject(DEPTNO=[$7], SAL=[$5])
+          LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+    LogicalProject(EXPR$1=[null:INTEGER])
+      LogicalAggregate(group=[{0}])
+        LogicalProject(DEPTNO=[$7])
+          LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+    <Resource name="planAfter">
+      <![CDATA[
+LogicalAggregate(group=[{}], EXPR$0=[MIN($0)], EXPR$1=[MAX($0)], EXPR$2=[AVG($0)])
+  LogicalProject(M=[$1])
+    LogicalAggregate(group=[{0}], M=[SUM($1)])
+      LogicalProject(DEPTNO=[$7], SAL=[$5])
+        LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+  </TestCase>
+  <TestCase name="testAggregateUnionNullBranchNonNullConstant">
+    <Resource name="sql">
+      <![CDATA[select sum(m) from (
+  select deptno, sum(sal) as m from emp group by deptno
+  union all
+  select deptno, 0 from emp group by deptno) as v]]>
+    </Resource>
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalAggregate(group=[{}], EXPR$0=[SUM($0)])
+  LogicalUnion(all=[true])
+    LogicalProject(M=[$1])
+      LogicalAggregate(group=[{0}], M=[SUM($1)])
+        LogicalProject(DEPTNO=[$7], SAL=[$5])
+          LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+    LogicalProject(EXPR$1=[0])
+      LogicalAggregate(group=[{0}])
+        LogicalProject(DEPTNO=[$7])
+          LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+  </TestCase>
+  <TestCase name="testAggregateUnionNullBranchNullableColumn">
+    <Resource name="sql">
+      <![CDATA[select sum(m) from (
+  select deptno, sum(sal) as m from emp group by deptno
+  union all
+  select deptno, mgr from emp) as v]]>
+    </Resource>
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalAggregate(group=[{}], EXPR$0=[SUM($0)])
+  LogicalUnion(all=[true])
+    LogicalProject(M=[$1])
+      LogicalAggregate(group=[{0}], M=[SUM($1)])
+        LogicalProject(DEPTNO=[$7], SAL=[$5])
+          LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+    LogicalProject(MGR=[$3])
+      LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+  </TestCase>
+  <TestCase name="testAggregateUnionNullBranchRollup">
+    <Resource name="sql">
+      <![CDATA[select deptno, sum(m) from (
+  select deptno, sum(sal) as m, cast(null as integer) as b
+  from emp group by deptno
+  union all
+  select deptno, cast(null as integer), sum(empno)
+  from emp group by deptno) as v group by rollup(deptno)]]>
+    </Resource>
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalAggregate(group=[{0}], groups=[[{0}, {}]], EXPR$1=[SUM($1)])
+  LogicalUnion(all=[true])
+    LogicalAggregate(group=[{0}], M=[SUM($1)])
+      LogicalProject(DEPTNO=[$7], SAL=[$5])
+        LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+    LogicalProject(DEPTNO=[$0], EXPR$1=[null:INTEGER])
+      LogicalAggregate(group=[{0}])
+        LogicalProject(DEPTNO=[$7])
+          LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+    <Resource name="planAfter">
+      <![CDATA[
+LogicalAggregate(group=[{0}], groups=[[{0}, {}]], EXPR$1=[SUM($1)])
+  LogicalUnion(all=[true])
+    LogicalAggregate(group=[{0}], M=[SUM($1)])
+      LogicalProject(DEPTNO=[$7], SAL=[$5])
+        LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+    LogicalProject(DEPTNO=[$7], EXPR$1=[null:INTEGER])
+      LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+  </TestCase>
+  <TestCase name="testAggregateUnionNullBranchRollupBranch">
+    <Resource name="sql">
+      <![CDATA[select deptno, sum(m) from (
+  select deptno, sum(sal) as m from emp group by deptno
+  union all
+  select deptno, cast(null as integer)
+  from emp group by rollup(deptno)) as v
+group by deptno]]>
+    </Resource>
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalAggregate(group=[{0}], EXPR$1=[SUM($1)])
+  LogicalUnion(all=[true])
+    LogicalAggregate(group=[{0}], M=[SUM($1)])
+      LogicalProject(DEPTNO=[$7], SAL=[$5])
+        LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+    LogicalProject(DEPTNO=[$0], EXPR$1=[null:INTEGER])
+      LogicalAggregate(group=[{0}], groups=[[{0}, {}]])
+        LogicalProject(DEPTNO=[$7])
+          LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+  </TestCase>
+  <TestCase name="testAggregateUnionNullBranchSum0">
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalAggregate(group=[{}], S=[$SUM0($0)])
+  LogicalUnion(all=[true])
+    LogicalProject(M=[$5])
+      LogicalTableScan(table=[[scott, EMP]])
+    LogicalProject(M=[null:INTEGER])
+      LogicalTableScan(table=[[scott, DEPT]])
+]]>
+    </Resource>
+    <Resource name="planAfter">
+      <![CDATA[
+LogicalAggregate(group=[{}], S=[$SUM0($0)])
+  LogicalProject(M=[CAST($0):DECIMAL(12, 2)])
+    LogicalProject(M=[$5])
+      LogicalTableScan(table=[[scott, EMP]])
+]]>
+    </Resource>
+  </TestCase>
+  <TestCase name="testAggregateUnionNullBranchSumDistinct">
+    <Resource name="sql">
+      <![CDATA[select sum(distinct m) from (
+  select deptno, sum(sal) as m, cast(null as integer) as b
+  from emp group by deptno
+  union all
+  select deptno, cast(null as integer), sum(empno)
+  from emp group by deptno) as v]]>
+    </Resource>
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalAggregate(group=[{}], EXPR$0=[SUM(DISTINCT $0)])
+  LogicalUnion(all=[true])
+    LogicalProject(M=[$1])
+      LogicalAggregate(group=[{0}], M=[SUM($1)])
+        LogicalProject(DEPTNO=[$7], SAL=[$5])
+          LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+    LogicalProject(EXPR$1=[null:INTEGER])
+      LogicalAggregate(group=[{0}])
+        LogicalProject(DEPTNO=[$7])
+          LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+    <Resource name="planAfter">
+      <![CDATA[
+LogicalAggregate(group=[{}], EXPR$0=[SUM(DISTINCT $0)])
+  LogicalProject(M=[$1])
+    LogicalAggregate(group=[{0}], M=[SUM($1)])
+      LogicalProject(DEPTNO=[$7], SAL=[$5])
+        LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+  </TestCase>
+  <TestCase name="testAggregateUnionNullBranchThreeBranchesRemoveOne">
+    <Resource name="sql">
+      <![CDATA[select sum(m) from (
+  select deptno, sum(sal) as m from emp group by deptno
+  union all
+  select deptno, sum(empno) from emp group by deptno
+  union all
+  select deptno, cast(null as integer) from emp group by deptno) as v]]>
+    </Resource>
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalAggregate(group=[{}], EXPR$0=[SUM($0)])
+  LogicalUnion(all=[true])
+    LogicalUnion(all=[true])
+      LogicalProject(M=[$1])
+        LogicalAggregate(group=[{0}], M=[SUM($1)])
+          LogicalProject(DEPTNO=[$7], SAL=[$5])
+            LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+      LogicalProject(EXPR$1=[$1])
+        LogicalAggregate(group=[{0}], EXPR$1=[SUM($1)])
+          LogicalProject(DEPTNO=[$7], EMPNO=[$0])
+            LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+    LogicalProject(EXPR$1=[null:INTEGER])
+      LogicalAggregate(group=[{0}])
+        LogicalProject(DEPTNO=[$7])
+          LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+    <Resource name="planAfter">
+      <![CDATA[
+LogicalAggregate(group=[{}], EXPR$0=[SUM($0)])
+  LogicalUnion(all=[true])
+    LogicalProject(M=[$1])
+      LogicalAggregate(group=[{0}], M=[SUM($1)])
+        LogicalProject(DEPTNO=[$7], SAL=[$5])
+          LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+    LogicalProject(EXPR$1=[$1])
+      LogicalAggregate(group=[{0}], EXPR$1=[SUM($1)])
+        LogicalProject(DEPTNO=[$7], EMPNO=[$0])
+          LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+  </TestCase>
+  <TestCase name="testAggregateUnionNullBranchThreeBranchesRemoveTwo">
+    <Resource name="sql">
+      <![CDATA[select sum(m) from (
+  select deptno, sum(sal) as m from emp group by deptno
+  union all
+  select deptno, cast(null as integer) from emp group by deptno
+  union all
+  select deptno, cast(null as integer) from dept group by deptno) as v]]>
+    </Resource>
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalAggregate(group=[{}], EXPR$0=[SUM($0)])
+  LogicalUnion(all=[true])
+    LogicalUnion(all=[true])
+      LogicalProject(M=[$1])
+        LogicalAggregate(group=[{0}], M=[SUM($1)])
+          LogicalProject(DEPTNO=[$7], SAL=[$5])
+            LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+      LogicalProject(EXPR$1=[null:INTEGER])
+        LogicalAggregate(group=[{0}])
+          LogicalProject(DEPTNO=[$7])
+            LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+    LogicalProject(EXPR$1=[null:INTEGER])
+      LogicalTableScan(table=[[CATALOG, SALES, DEPT]])
+]]>
+    </Resource>
+    <Resource name="planAfter">
+      <![CDATA[
+LogicalAggregate(group=[{}], EXPR$0=[SUM($0)])
+  LogicalProject(M=[$1])
+    LogicalAggregate(group=[{0}], M=[SUM($1)])
+      LogicalProject(DEPTNO=[$7], SAL=[$5])
+        LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+  </TestCase>
+  <TestCase name="testAggregateUnionNullBranchTypeNarrowing">
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalAggregate(group=[{}], S=[SUM($0)])
+  LogicalUnion(all=[true])
+    LogicalProject(M=[$0])
+      LogicalTableScan(table=[[scott, EMP]])
+    LogicalProject(M=[null:BIGINT])
+      LogicalTableScan(table=[[scott, DEPT]])
+]]>
+    </Resource>
+    <Resource name="planAfter">
+      <![CDATA[
+LogicalAggregate(group=[{}], S=[SUM($0)])
+  LogicalProject(M=[CAST($0):BIGINT NOT NULL])
+    LogicalProject(M=[$0])
+      LogicalTableScan(table=[[scott, EMP]])
+]]>
+    </Resource>
+  </TestCase>
+  <TestCase name="testAggregateUnionNullBranchUnionDistinct">
+    <Resource name="sql">
+      <![CDATA[select sum(m) from (
+  select sum(sal) as m from emp group by deptno
+  union
+  select cast(null as integer) from dept group by deptno) as v]]>
+    </Resource>
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalAggregate(group=[{}], EXPR$0=[SUM($0)])
+  LogicalUnion(all=[false])
+    LogicalProject(M=[$1])
+      LogicalAggregate(group=[{0}], M=[SUM($1)])
+        LogicalProject(DEPTNO=[$7], SAL=[$5])
+          LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+    LogicalProject(EXPR$0=[null:INTEGER])
+      LogicalTableScan(table=[[CATALOG, SALES, DEPT]])
+]]>
+    </Resource>
+  </TestCase>
+  <TestCase name="testAggregateUnionNullBranchUnsupportedAggregate">
+    <Resource name="sql">
+      <![CDATA[select any_value(m) from (
+  select deptno, sum(sal) as m, cast(null as integer) as b
+  from emp group by deptno
+  union all
+  select deptno, cast(null as integer), sum(empno)
+  from emp group by deptno) as v]]>
+    </Resource>
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalAggregate(group=[{}], EXPR$0=[ANY_VALUE($0)])
+  LogicalUnion(all=[true])
+    LogicalProject(M=[$1])
+      LogicalAggregate(group=[{0}], M=[SUM($1)])
+        LogicalProject(DEPTNO=[$7], SAL=[$5])
+          LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+    LogicalProject(EXPR$1=[null:INTEGER])
+      LogicalAggregate(group=[{0}])
+        LogicalProject(DEPTNO=[$7])
+          LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+  </TestCase>
+  <TestCase name="testAggregateUnionNullBranchWithinDistinct">
+    <Resource name="sql">
+      <![CDATA[select sum(d2) within distinct (deptno) from (
+  select deptno, deptno * 2 as d2 from emp
+  union all
+  select deptno, cast(null as integer) from dept) as v]]>
+    </Resource>
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalAggregate(group=[{}], EXPR$0=[SUM($0) WITHIN DISTINCT ($1)])
+  LogicalProject(D2=[$1], DEPTNO=[$0])
+    LogicalUnion(all=[true])
+      LogicalProject(DEPTNO=[$7], D2=[*($7, 2)])
+        LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+      LogicalProject(DEPTNO=[$0], EXPR$1=[null:INTEGER])
+        LogicalTableScan(table=[[CATALOG, SALES, DEPT]])
+]]>
+    </Resource>
+  </TestCase>
   <TestCase name="testAggregateUnionTransposeWithAllInputsUnique">
     <Resource name="sql">
       <![CDATA[select deptno, SUM(t) from (
@@ -2649,6 +3551,33 @@ LogicalProject(DEPTNO=[$0], DNAME=[$1], LOC=[$2])
 ]]>
     </Resource>
   </TestCase>
+  <TestCase name="testCorrelatedScalarSubQueryInProject">
+    <Resource name="sql">
+      <![CDATA[SELECT t1.ename, (SELECT count(1) FROM emp t2 WHERE t2.ename = t1.ename) FROM emp t1]]>
+    </Resource>
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalProject(variablesSet=[[$cor0]], ENAME=[$1], EXPR$1=[$SCALAR_QUERY({
+LogicalAggregate(group=[{}], EXPR$0=[COUNT()])
+  LogicalProject($f0=[1])
+    LogicalFilter(condition=[=($1, $cor0.ENAME)])
+      LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+})])
+  LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+    <Resource name="planAfter">
+      <![CDATA[
+LogicalProject(ENAME=[$1], EXPR$1=[$9])
+  LogicalCorrelate(correlation=[$cor0], joinType=[left], requiredColumns=[{1}])
+    LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+    LogicalAggregate(group=[{}], EXPR$0=[COUNT()])
+      LogicalProject($f0=[1])
+        LogicalFilter(condition=[=($1, $cor0.ENAME)])
+          LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+  </TestCase>
   <TestCase name="testCorrelatedVariableAtSecondLevel">
     <Resource name="sql">
       <![CDATA[SELECT d1.name, d1.deptno +(
@@ -2738,6 +3667,21 @@ LogicalProject(EMPNO=[$0])
     LogicalAggregate(group=[{0}], EXPR$0=[AVG($1)])
       LogicalProject(EMPNO=[$0], SAL=[$5])
         LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+  </TestCase>
+  <TestCase name="testCovarianceRegrWithDistinct">
+    <Resource name="sql">
+      <![CDATA[select deptno, covar_pop(distinct sal, comm),
+covar_samp(distinct sal, comm), regr_sxx(distinct sal, comm),
+regr_syy(distinct sal, comm)
+from sales.emp group by deptno]]>
+    </Resource>
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalAggregate(group=[{0}], EXPR$1=[COVAR_POP(DISTINCT $1, $2)], EXPR$2=[COVAR_SAMP(DISTINCT $1, $2)], EXPR$3=[REGR_SXX(DISTINCT $1, $2)], EXPR$4=[REGR_SYY(DISTINCT $1, $2)])
+  LogicalProject(DEPTNO=[$7], SAL=[$5], COMM=[$6])
+    LogicalTableScan(table=[[CATALOG, SALES, EMP]])
 ]]>
     </Resource>
   </TestCase>
@@ -6445,146 +7389,6 @@ LogicalProject(EMPNO=[$0], ENAME=[$1], JOB=[$2], MGR=[$3], HIREDATE=[$4], SAL=[$
     LogicalJoin(condition=[=($0, $9)], joinType=[inner])
       LogicalTableScan(table=[[CATALOG, SALES, EMP]])
       LogicalTableScan(table=[[CATALOG, SALES, DEPT]])
-]]>
-    </Resource>
-  </TestCase>
-  <TestCase name="testFilterProjectTranspose">
-    <Resource name="sql">
-      <![CDATA[SELECT e.empno
-FROM emp as e
-WHERE exists (
-  SELECT *
-  FROM (
-    SELECT deptno * 2 AS twiceDeptno
-    FROM dept) AS d
-  WHERE e.deptno = d.twiceDeptno)]]>
-    </Resource>
-    <Resource name="planBefore">
-      <![CDATA[
-LogicalProject(EMPNO=[$0])
-  LogicalFilter(condition=[IS NOT NULL($9)])
-    LogicalCorrelate(correlation=[$cor0], joinType=[left], requiredColumns=[{7}])
-      LogicalTableScan(table=[[CATALOG, SALES, EMP]])
-      LogicalAggregate(group=[{}], agg#0=[MIN($0)])
-        LogicalProject($f0=[true])
-          LogicalFilter(condition=[=($cor0.DEPTNO, $0)])
-            LogicalProject(TWICEDEPTNO=[*($0, 2)])
-              LogicalTableScan(table=[[CATALOG, SALES, DEPT]])
-]]>
-    </Resource>
-    <Resource name="planAfter">
-      <![CDATA[
-LogicalProject(EMPNO=[$0])
-  LogicalFilter(condition=[IS NOT NULL($9)])
-    LogicalCorrelate(correlation=[$cor0], joinType=[left], requiredColumns=[{7}])
-      LogicalTableScan(table=[[CATALOG, SALES, EMP]])
-      LogicalAggregate(group=[{}], agg#0=[MIN($0)])
-        LogicalProject($f0=[true])
-          LogicalProject(TWICEDEPTNO=[*($0, 2)])
-            LogicalFilter(condition=[=($cor0.DEPTNO, *($0, 2))])
-              LogicalTableScan(table=[[CATALOG, SALES, DEPT]])
-]]>
-    </Resource>
-  </TestCase>
-  <TestCase name="testFilterProjectTransposeBloat">
-    <Resource name="sql">
-      <![CDATA[SELECT x1 from
-    (SELECT 'L1' || x0  || x0 || x0 || x0 as x1 from
-        (SELECT 'L0' || ENAME || ENAME || ENAME || ENAME as x0 from emp) t1) t2
-WHERE x1 = 'Something']]>
-    </Resource>
-    <Resource name="planBefore">
-      <![CDATA[
-LogicalProject(X1=[$0])
-  LogicalFilter(condition=[=($0, 'Something')])
-    LogicalProject(X1=[||(||(||(||('L1', $0), $0), $0), $0)])
-      LogicalProject(X0=[||(||(||(||('L0', $1), $1), $1), $1)])
-        LogicalTableScan(table=[[CATALOG, SALES, EMP]])
-]]>
-    </Resource>
-    <Resource name="planAfter">
-      <![CDATA[
-LogicalProject(X1=[$0])
-  LogicalProject(X1=[||(||(||(||('L1', $0), $0), $0), $0)])
-    LogicalFilter(condition=[=(||(||(||(||('L1', $0), $0), $0), $0), 'Something')])
-      LogicalProject(X0=[||(||(||(||('L0', $1), $1), $1), $1)])
-        LogicalTableScan(table=[[CATALOG, SALES, EMP]])
-]]>
-    </Resource>
-  </TestCase>
-  <TestCase name="testFilterProjectTransposePreventedByCorrelation">
-    <Resource name="sql">
-      <![CDATA[SELECT e.empno
-FROM emp as e
-WHERE exists (
-  SELECT *
-  FROM (
-    SELECT deptno * 2 AS twiceDeptno
-    FROM dept) AS d
-  WHERE e.deptno = d.twiceDeptno)]]>
-    </Resource>
-    <Resource name="planBefore">
-      <![CDATA[
-LogicalProject(EMPNO=[$0])
-  LogicalFilter(condition=[IS NOT NULL($9)])
-    LogicalCorrelate(correlation=[$cor0], joinType=[left], requiredColumns=[{7}])
-      LogicalTableScan(table=[[CATALOG, SALES, EMP]])
-      LogicalAggregate(group=[{}], agg#0=[MIN($0)])
-        LogicalProject($f0=[true])
-          LogicalFilter(condition=[=($cor0.DEPTNO, $0)])
-            LogicalProject(TWICEDEPTNO=[*($0, 2)])
-              LogicalTableScan(table=[[CATALOG, SALES, DEPT]])
-]]>
-    </Resource>
-  </TestCase>
-  <TestCase name="testFilterProjectTransposeRule2">
-    <Resource name="sql">
-      <![CDATA[select * from (select deptno from emp) as d
-where NOT EXISTS (
-  select count(*) from emp e where e.deptno = d.deptno)]]>
-    </Resource>
-    <Resource name="planBefore">
-      <![CDATA[
-LogicalProject(DEPTNO=[$0])
-  LogicalFilter(condition=[NOT(EXISTS({
-LogicalAggregate(group=[{}], EXPR$0=[COUNT()])
-  LogicalProject($f0=[0])
-    LogicalFilter(condition=[=($7, $cor0.DEPTNO)])
-      LogicalTableScan(table=[[CATALOG, SALES, EMP]])
-}))], variablesSet=[[$cor0]])
-    LogicalProject(DEPTNO=[$7])
-      LogicalTableScan(table=[[CATALOG, SALES, EMP]])
-]]>
-    </Resource>
-  </TestCase>
-  <TestCase name="testFilterProjectTransposeRule3">
-    <Resource name="sql">
-      <![CDATA[select * from (select deptno from emp) as d
-where NOT EXISTS (
-  select count(*) from emp e)]]>
-    </Resource>
-    <Resource name="planBefore">
-      <![CDATA[
-LogicalProject(DEPTNO=[$0])
-  LogicalFilter(condition=[NOT(EXISTS({
-LogicalAggregate(group=[{}], EXPR$0=[COUNT()])
-  LogicalProject($f0=[0])
-    LogicalTableScan(table=[[CATALOG, SALES, EMP]])
-}))])
-    LogicalProject(DEPTNO=[$7])
-      LogicalTableScan(table=[[CATALOG, SALES, EMP]])
-]]>
-    </Resource>
-    <Resource name="planAfter">
-      <![CDATA[
-LogicalProject(DEPTNO=[$0])
-  LogicalProject(DEPTNO=[$7])
-    LogicalFilter(condition=[NOT(EXISTS({
-LogicalAggregate(group=[{}], EXPR$0=[COUNT()])
-  LogicalProject($f0=[0])
-    LogicalTableScan(table=[[CATALOG, SALES, EMP]])
-}))])
-      LogicalTableScan(table=[[CATALOG, SALES, EMP]])
 ]]>
     </Resource>
   </TestCase>
@@ -12398,6 +13202,30 @@ LogicalProject(EXPR$0=[*($0, 2)], SS0=[$1])
 ]]>
     </Resource>
   </TestCase>
+  <TestCase name="testProjectAggregateMergeSum0WithGroupKey">
+    <Resource name="sql">
+      <![CDATA[select deptno,
+  coalesce(sum(cast(mgr as tinyint)), 0) as ss0
+from sales.emp
+group by deptno]]>
+    </Resource>
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalProject(DEPTNO=[$0], SS0=[CASE(IS NOT NULL($1), CAST($1):INTEGER NOT NULL, 0)])
+  LogicalAggregate(group=[{0}], agg#0=[SUM($1)])
+    LogicalProject(DEPTNO=[$7], $f1=[CAST($3):TINYINT])
+      LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+    <Resource name="planAfter">
+      <![CDATA[
+LogicalProject(DEPTNO=[$0], SS0=[CAST($1):INTEGER NOT NULL])
+  LogicalAggregate(group=[{0}], agg#0=[$SUM0($1)])
+    LogicalProject(DEPTNO=[$7], $f1=[CAST($3):TINYINT])
+      LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+  </TestCase>
   <TestCase name="testProjectCalcMergeRule">
     <Resource name="sql">
       <![CDATA[select exists (select deptno from sales.emp)
@@ -12986,6 +13814,21 @@ LogicalJoin(condition=[true], joinType=[inner])
     LogicalValues(tuples=[[{ 0 }]])
   LogicalProject
     LogicalValues(tuples=[[{  }]])
+]]>
+    </Resource>
+  </TestCase>
+  <TestCase name="testProjectMergeFlattensNonFlatExpression">
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalProject(A=[$0])
+  LogicalProject(A=[AND(AND(>($5, 1000), >($6, 100)), =($7, 10))], EMPNO=[$0])
+    LogicalTableScan(table=[[scott, EMP]])
+]]>
+    </Resource>
+    <Resource name="planAfter">
+      <![CDATA[
+LogicalProject(A=[AND(>($5, 1000), >($6, 100), =($7, 10))])
+  LogicalTableScan(table=[[scott, EMP]])
 ]]>
     </Resource>
   </TestCase>
@@ -13896,6 +14739,98 @@ LogicalProject(DEPTNO=[CAST(1):INTEGER], ENAME=[$0])
       LogicalFilter(condition=[=($1, 1)])
         LogicalProject(ENAME=[$1], DEPTNO=[$7])
           LogicalTableScan(table=[[CATALOG, SALES, EMPNULLABLES]])
+]]>
+    </Resource>
+  </TestCase>
+  <TestCase name="testPullConstantThroughUnionWithCast">
+    <Resource name="sql">
+      <![CDATA[select deptno, ename from emp where deptno = 1.0
+union all
+select deptno, ename from emp where deptno = 1.0]]>
+    </Resource>
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalUnion(all=[true])
+  LogicalProject(DEPTNO=[$1], ENAME=[$0])
+    LogicalFilter(condition=[=(CAST($1):DECIMAL(11, 1) NOT NULL, 1.0)])
+      LogicalProject(ENAME=[$1], DEPTNO=[$7])
+        LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+  LogicalProject(DEPTNO=[$1], ENAME=[$0])
+    LogicalFilter(condition=[=(CAST($1):DECIMAL(11, 1) NOT NULL, 1.0)])
+      LogicalProject(ENAME=[$1], DEPTNO=[$7])
+        LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+    <Resource name="planAfter">
+      <![CDATA[
+LogicalProject(DEPTNO=[1], ENAME=[$0])
+  LogicalUnion(all=[true])
+    LogicalProject(ENAME=[$0])
+      LogicalFilter(condition=[=(CAST($1):DECIMAL(11, 1) NOT NULL, 1.0)])
+        LogicalProject(ENAME=[$1], DEPTNO=[$7])
+          LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+    LogicalProject(ENAME=[$0])
+      LogicalFilter(condition=[=(CAST($1):DECIMAL(11, 1) NOT NULL, 1.0)])
+        LogicalProject(ENAME=[$1], DEPTNO=[$7])
+          LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+  </TestCase>
+  <TestCase name="testPullConstantThroughUnionWithCastCharColumn">
+    <Resource name="sql">
+      <![CDATA[select ename, deptno from emp where ename = 1.0
+union all
+select ename, deptno from emp where ename = 1.0]]>
+    </Resource>
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalUnion(all=[true])
+  LogicalFilter(condition=[=(CAST($0):DECIMAL(19, 9) NOT NULL, 1.000000000)])
+    LogicalProject(ENAME=[$1], DEPTNO=[$7])
+      LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+  LogicalFilter(condition=[=(CAST($0):DECIMAL(19, 9) NOT NULL, 1.000000000)])
+    LogicalProject(ENAME=[$1], DEPTNO=[$7])
+      LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+  </TestCase>
+  <TestCase name="testPullConstantThroughUnionWithCastFractionalConstant">
+    <Resource name="sql">
+      <![CDATA[select deptno, ename from emp where deptno = 1.5
+union all
+select deptno, ename from emp where deptno = 1.5]]>
+    </Resource>
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalUnion(all=[true])
+  LogicalProject(DEPTNO=[$1], ENAME=[$0])
+    LogicalFilter(condition=[=(CAST($1):DECIMAL(11, 1) NOT NULL, 1.5)])
+      LogicalProject(ENAME=[$1], DEPTNO=[$7])
+        LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+  LogicalProject(DEPTNO=[$1], ENAME=[$0])
+    LogicalFilter(condition=[=(CAST($1):DECIMAL(11, 1) NOT NULL, 1.5)])
+      LogicalProject(ENAME=[$1], DEPTNO=[$7])
+        LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+  </TestCase>
+  <TestCase name="testPullConstantThroughUnionWithCastOverflowConstant">
+    <Resource name="sql">
+      <![CDATA[select deptno, ename from emp where deptno = 20000000000000000
+union all
+select deptno, ename from emp where deptno = 20000000000000000]]>
+    </Resource>
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalUnion(all=[true])
+  LogicalProject(DEPTNO=[$1], ENAME=[$0])
+    LogicalFilter(condition=[=(CAST($1):BIGINT NOT NULL, 20000000000000000)])
+      LogicalProject(ENAME=[$1], DEPTNO=[$7])
+        LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+  LogicalProject(DEPTNO=[$1], ENAME=[$0])
+    LogicalFilter(condition=[=(CAST($1):BIGINT NOT NULL, 20000000000000000)])
+      LogicalProject(ENAME=[$1], DEPTNO=[$7])
+        LogicalTableScan(table=[[CATALOG, SALES, EMP]])
 ]]>
     </Resource>
   </TestCase>
@@ -15701,39 +16636,6 @@ LogicalProject(EMPNO=[$0], ENAME=[$1], JOB=[$2], MGR=[$3], HIREDATE=[$4], SAL=[$
   LogicalJoin(condition=[AND(=($7, $16), IS NOT DISTINCT FROM($1, $10))], joinType=[inner])
     LogicalTableScan(table=[[CATALOG, SALES, EMP]])
     LogicalTableScan(table=[[CATALOG, SALES, EMP]])
-]]>
-    </Resource>
-  </TestCase>
-  <TestCase name="testPushFilterWithRank">
-    <Resource name="sql">
-      <![CDATA[select e1.ename, r
-from (
-  select ename,   rank() over(partition by  deptno order by sal) as r   from emp) e1
-where r < 2]]>
-    </Resource>
-    <Resource name="planBefore">
-      <![CDATA[
-LogicalProject(ENAME=[$0], R=[$1])
-  LogicalFilter(condition=[<($1, 2)])
-    LogicalProject(ENAME=[$1], R=[RANK() OVER (PARTITION BY $7 ORDER BY $5)])
-      LogicalTableScan(table=[[CATALOG, SALES, EMP]])
-]]>
-    </Resource>
-  </TestCase>
-  <TestCase name="testPushFilterWithRankExpr">
-    <Resource name="sql">
-      <![CDATA[select e1.ename, r
-from (
-  select ename,
-  rank() over(partition by  deptno order by sal) + 1 as r   from emp) e1
-where r < 2]]>
-    </Resource>
-    <Resource name="planBefore">
-      <![CDATA[
-LogicalProject(ENAME=[$0], R=[$1])
-  LogicalFilter(condition=[<($1, 2)])
-    LogicalProject(ENAME=[$1], R=[+(RANK() OVER (PARTITION BY $7 ORDER BY $5), 1)])
-      LogicalTableScan(table=[[CATALOG, SALES, EMP]])
 ]]>
     </Resource>
   </TestCase>
@@ -23645,6 +24547,20 @@ LogicalProject(EMPNO=[$0])
         LogicalWindow(window#0=[window(partition {7} aggs [SUM($5), COUNT($5)])])
           LogicalFilter(condition=[=($7, $cor0.DEPTNO)])
             LogicalTableScan(table=[[CATALOG, SALES, EMP_B]])
+]]>
+    </Resource>
+  </TestCase>
+  <TestCase name="testVarianceStddevWithDistinct">
+    <Resource name="sql">
+      <![CDATA[select deptno, var_pop(distinct sal), var_samp(distinct sal),
+stddev_pop(distinct sal), stddev_samp(distinct sal)
+from sales.emp group by deptno]]>
+    </Resource>
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalAggregate(group=[{0}], EXPR$1=[VAR_POP(DISTINCT $1)], EXPR$2=[VAR_SAMP(DISTINCT $1)], EXPR$3=[STDDEV_POP(DISTINCT $1)], EXPR$4=[STDDEV_SAMP(DISTINCT $1)])
+  LogicalProject(DEPTNO=[$7], SAL=[$5])
+    LogicalTableScan(table=[[CATALOG, SALES, EMP]])
 ]]>
     </Resource>
   </TestCase>
