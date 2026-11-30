@@ -1990,6 +1990,41 @@ public class RelMetadataTest {
         .assertThatUniqueKeysAre(); // no unique keys
   }
 
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7979">[CALCITE-7979]
+   * RelMdUniqueKeys can report an invalid combined key for FULL JOIN</a>. */
+  @Test void testFullJoinUniqueKeys() {
+    sql("select l.k, r.k from (values (cast(null as integer)), (1)) as l(k)\n"
+        + "full join (values (cast(null as integer)), (2)) as r(k) on l.k = r.k")
+        .assertThatAreColumnsUnique(bitSetOf(0, 1), is(false))
+        .assertThatUniqueKeysAre()
+        .assertThatUniqueKeysAre(true, bitSetOf(0, 1));
+
+    sql("select l.k, r.k from (values (1), (2)) as l(k)\n"
+        + "full join (values (1), (3)) as r(k) on l.k = r.k")
+        .assertThatUniqueKeysAre(bitSetOf(0, 1));
+
+    // A non-nullable key column on either input suffices.
+    sql("select l.k, r.k from (values (cast(null as integer)), (1)) as l(k)\n"
+        + "full join (values (1), (3)) as r(k) on l.k = r.k")
+        .assertThatUniqueKeysAre(bitSetOf(0, 1));
+  }
+
+  @Test void testFullJoinUniqueKeysWithEmptyInputKeys() {
+    sql("select l.k, r.k from (values (1)) as l(k)\n"
+        + "full join (values (2)) as r(k) on l.k = r.k")
+        .assertThatAreColumnsUnique(bitSetOf(), is(false))
+        .assertThatUniqueKeysAre()
+        .assertThatUniqueKeysAre(true);
+
+    // Only the left input has the empty key.
+    sql("select l.k, r.k from (values (1)) as l(k)\n"
+        + "full join (values (2), (3)) as r(k) on l.k = r.k")
+        .assertThatAreColumnsUnique(bitSetOf(0), is(false))
+        .assertThatUniqueKeysAre(bitSetOf(1))
+        .assertThatUniqueKeysAre(true, bitSetOf(1));
+  }
+
   @Test void testCorrelateUniqueKeys() {
     final String sql = "select *\n"
         + "from (select distinct deptno from emp) as e,\n"
