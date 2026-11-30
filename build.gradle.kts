@@ -279,42 +279,51 @@ reporting {
     }
 }
 
+fun Javadoc.setAggregateSources(sourceSets: List<Provider<SourceSet>>) {
+    setSource(sourceSets.map { set ->
+        set.map { it.allJava.matching { exclude("**/package-info.java") } }
+    })
+    // Split packages must have only one annotation declaration in aggregate Javadoc.
+    // Prefer main-source documentation over test-source documentation.
+    source(provider {
+        val packageInfos = linkedMapOf<String, File>()
+        sourceSets.sortedBy { it.get().name != SourceSet.MAIN_SOURCE_SET_NAME }
+            .forEach { set ->
+                set.get().allJava.matching { include("**/package-info.java") }.visit {
+                    if (!isDirectory) {
+                        packageInfos.putIfAbsent(relativePath.pathString, file)
+                    }
+                }
+            }
+        packageInfos.values
+    })
+}
+
 val javadocAggregate by tasks.registering(Javadoc::class) {
     group = JavaBasePlugin.DOCUMENTATION_GROUP
     description = "Generates aggregate javadoc for all the artifacts"
-    dependsOn(subprojects.map { project ->
-        project.tasks.matching { it.name == "processJandexIndex" }
-    })
 
     val sourceSets = subprojects
         .mapNotNull { it.extensions.findByType<SourceSetContainer>() }
         .filter { it.names.contains("main") }
         .map { it.named("main") }
 
-    classpath = files(sourceSets.map { set -> set.map { it.output + it.compileClasspath } })
-    setSource(sourceSets.map { set -> set.map { it.allJava } })
-    (options as StandardJavadocDocletOptions).addStringOption("sourcepath",
-        files(sourceSets.map { set -> set.map { it.allJava.srcDirs } }).asPath)
+    classpath = files(sourceSets.map { set -> set.map { it.output.classesDirs + it.compileClasspath } })
+    setAggregateSources(sourceSets)
     setDestinationDir(file(layout.buildDirectory.get().file("docs/javadocAggregate")))
 }
 
-/** Similar to {@link #javadocAggregate} but includes tests.
- * CI uses this target to validate javadoc (e.g. checking for broken links). */
+/** Generates aggregate Javadoc for main and test sources. */
 val javadocAggregateIncludingTests by tasks.registering(Javadoc::class) {
-    description = "Generates aggregate javadoc for all the artifacts"
-    dependsOn(subprojects.map { project ->
-        project.tasks.matching { it.name == "processJandexIndex" }
-    })
+    description = "Generates aggregate javadoc including test sources"
 
     val sourceSets = subprojects
         .filter { it.name != "bom" }
         .mapNotNull { it.extensions.findByType<SourceSetContainer>() }
         .flatMap { listOf(it.named("main"), it.named("test")) }
 
-    classpath = files(sourceSets.map { set -> set.map { it.output + it.compileClasspath } })
-    setSource(sourceSets.map { set -> set.map { it.allJava } })
-    (options as StandardJavadocDocletOptions).addStringOption("sourcepath",
-        files(sourceSets.map { set -> set.map { it.allJava.srcDirs } }).asPath)
+    classpath = files(sourceSets.map { set -> set.map { it.output.classesDirs + it.compileClasspath } })
+    setAggregateSources(sourceSets)
     setDestinationDir(file(layout.buildDirectory.get().file("docs/javadocAggregateIncludingTests")))
 }
 
