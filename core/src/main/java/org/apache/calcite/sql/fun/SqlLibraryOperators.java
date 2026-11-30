@@ -4390,7 +4390,7 @@ public abstract class SqlLibraryOperators {
           SqlKind.OTHER_FUNCTION,
           ReturnTypes.INTEGER,
           null,
-          OperandTypes.STRING,
+          OperandTypes.STRING_OPTIONAL_STRING,
           SqlFunctionCategory.SYSTEM);
 
   @LibraryOperator(libraries = {MSSQL})
