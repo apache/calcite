@@ -28,6 +28,7 @@ import org.apache.calcite.rel.core.Filter;
 import org.apache.calcite.rel.core.Intersect;
 import org.apache.calcite.rel.core.Join;
 import org.apache.calcite.rel.core.JoinInfo;
+import org.apache.calcite.rel.core.JoinRelType;
 import org.apache.calcite.rel.core.Minus;
 import org.apache.calcite.rel.core.Project;
 import org.apache.calcite.rel.core.Sort;
@@ -35,10 +36,12 @@ import org.apache.calcite.rel.core.TableModify;
 import org.apache.calcite.rel.core.TableScan;
 import org.apache.calcite.rel.core.Union;
 import org.apache.calcite.rel.core.Values;
+import org.apache.calcite.rel.type.RelDataTypeField;
 import org.apache.calcite.rex.RexInputRef;
 import org.apache.calcite.rex.RexLiteral;
 import org.apache.calcite.rex.RexNode;
 import org.apache.calcite.rex.RexProgram;
+import org.apache.calcite.util.CompositeList;
 import org.apache.calcite.util.ImmutableBitSet;
 import org.apache.calcite.util.ImmutableIntList;
 import org.apache.calcite.util.Util;
@@ -261,9 +264,26 @@ public class RelMdUniqueKeys
       }
 
       if (leftSet != null) {
+        ImmutableBitSet distinguishingColumns = ImmutableBitSet.of();
+        if (rel.getJoinType() == JoinRelType.FULL) {
+          // Keep a full join key if it contains a non-nullable input column.
+          // With ignoreNulls, keep any non-empty key.
+          final List<RelDataTypeField> fields =
+              CompositeList.of(left.getRowType().getFieldList(), right.getRowType().getFieldList());
+          final ImmutableBitSet.Builder columns = ImmutableBitSet.builder();
+          for (int i = 0; i < fields.size(); i++) {
+            if (ignoreNulls || !fields.get(i).getType().isNullable()) {
+              columns.set(i);
+            }
+          }
+          distinguishingColumns = columns.build();
+        }
         for (ImmutableBitSet colMaskRight : rightSet) {
           for (ImmutableBitSet colMaskLeft : leftSet) {
-            retSet.add(colMaskLeft.union(colMaskRight));
+            final ImmutableBitSet key = colMaskLeft.union(colMaskRight);
+            if (rel.getJoinType() != JoinRelType.FULL || key.intersects(distinguishingColumns)) {
+              retSet.add(key);
+            }
           }
         }
       }

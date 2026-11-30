@@ -1976,6 +1976,22 @@ public class RelMetadataTest {
         .assertThatUniqueKeysAre(); // no unique keys
   }
 
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7979">[CALCITE-7979]
+   * RelMdUniqueKeys can report an invalid combined key for FULL JOIN</a>. */
+  @Test void testFullJoinUniqueKeys() {
+    sql("select l.k, r.k from (values (cast(null as integer)), (1)) as l(k)\n"
+        + "full join (values (cast(null as integer)), (2)) as r(k) on l.k = r.k")
+        .assertThatUniqueKeysAre();
+  }
+
+  @Test void testFullJoinUniqueKeysWithEmptyInputKeys() {
+    sql("select l.k, r.k from (values (1)) as l(k)\n"
+        + "full join (values (2)) as r(k) on l.k = r.k")
+        .assertThatUniqueKeysAre()
+        .assertThatUniqueKeysAre(true);
+  }
+
   @Test void testCorrelateUniqueKeys() {
     final String sql = "select *\n"
         + "from (select distinct deptno from emp) as e,\n"
