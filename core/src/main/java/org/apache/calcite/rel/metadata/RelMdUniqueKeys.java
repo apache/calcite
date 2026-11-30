@@ -28,6 +28,7 @@ import org.apache.calcite.rel.core.Filter;
 import org.apache.calcite.rel.core.Intersect;
 import org.apache.calcite.rel.core.Join;
 import org.apache.calcite.rel.core.JoinInfo;
+import org.apache.calcite.rel.core.JoinRelType;
 import org.apache.calcite.rel.core.Minus;
 import org.apache.calcite.rel.core.Project;
 import org.apache.calcite.rel.core.Sort;
@@ -60,6 +61,7 @@ import java.util.stream.Collectors;
 import static com.google.common.base.Preconditions.checkArgument;
 
 import static org.apache.calcite.rel.metadata.RelMdColumnUniqueness.PASSTHROUGH_AGGREGATIONS;
+import static org.apache.calcite.rel.metadata.RelMdColumnUniqueness.canCombineFullJoinKeys;
 import static org.apache.calcite.rel.metadata.RelMdColumnUniqueness.canPassThroughKey;
 import static org.apache.calcite.rel.metadata.RelMdColumnUniqueness.getConstantColumnSet;
 
@@ -246,26 +248,15 @@ public class RelMdUniqueKeys
 
     final Set<ImmutableBitSet> retSet = new HashSet<>();
     final Set<ImmutableBitSet> leftSet = mq.getUniqueKeys(left, ignoreNulls);
-    Set<ImmutableBitSet> rightSet = null;
-
-    final Set<ImmutableBitSet> tmpRightSet = mq.getUniqueKeys(right, ignoreNulls);
-    int nFieldsOnLeft = left.getRowType().getFieldCount();
-
-    if (tmpRightSet != null) {
-      rightSet = new HashSet<>();
-      for (ImmutableBitSet colMask : tmpRightSet) {
-        ImmutableBitSet.Builder tmpMask = ImmutableBitSet.builder();
-        for (int bit : colMask) {
-          tmpMask.set(bit + nFieldsOnLeft);
-        }
-        rightSet.add(tmpMask.build());
-      }
-
-      if (leftSet != null) {
-        for (ImmutableBitSet colMaskRight : rightSet) {
-          for (ImmutableBitSet colMaskLeft : leftSet) {
-            retSet.add(colMaskLeft.union(colMaskRight));
-          }
+    final Set<ImmutableBitSet> rightSet = new HashSet<>();
+    final int nFieldsOnLeft = left.getRowType().getFieldCount();
+    for (ImmutableBitSet rightKey : Util.orEmpty(mq.getUniqueKeys(right, ignoreNulls))) {
+      final ImmutableBitSet shiftedRightKey = rightKey.shift(nFieldsOnLeft);
+      rightSet.add(shiftedRightKey);
+      for (ImmutableBitSet leftKey : Util.orEmpty(leftSet)) {
+        if (rel.getJoinType() != JoinRelType.FULL
+            || canCombineFullJoinKeys(rel, leftKey, rightKey, ignoreNulls)) {
+          retSet.add(leftKey.union(shiftedRightKey));
         }
       }
     }
@@ -299,7 +290,7 @@ public class RelMdUniqueKeys
     // same as above except left and right are reversed
     if ((leftUnique != null)
         && leftUnique
-        && (rightSet != null)
+        && !rightSet.isEmpty()
         && !rel.getJoinType().generatesNullsOnRight()) {
       // rightSet uses join output positions, where the left input columns come first.
       ImmutableBitSet rightConstants = rel.getJoinType().isOuterJoin()

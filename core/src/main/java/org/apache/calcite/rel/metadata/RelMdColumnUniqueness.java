@@ -311,10 +311,8 @@ public class RelMdColumnUniqueness
     ImmutableBitSet leftColumns = leftAndRightColumns.left;
     ImmutableBitSet rightColumns = leftAndRightColumns.right;
 
-    // for FULL OUTER JOIN if columns contain column from both inputs it is not
-    // guaranteed that the result will be unique
-    if (!ignoreNulls && rel.getJoinType() == JoinRelType.FULL
-        && leftColumns.cardinality() > 0 && rightColumns.cardinality() > 0) {
+    final boolean fullJoin = rel.getJoinType() == JoinRelType.FULL;
+    if (fullJoin && !canCombineFullJoinKeys(rel, leftColumns, rightColumns, ignoreNulls)) {
       return false;
     }
 
@@ -331,13 +329,11 @@ public class RelMdColumnUniqueness
       }
     }
 
-    // If the original column mask contains columns from both the left and
-    // right hand side, then the columns are unique if (but not only if) they're
-    // unique for their respective join inputs
+    // Check whether the columns form a key on each input. For a full join,
+    // one input may contribute the empty key if it has at most one row.
     Boolean leftUnique = mq.areColumnsUnique(left, leftColumns, ignoreNulls);
     Boolean rightUnique = mq.areColumnsUnique(right, rightColumns, ignoreNulls);
-    if ((leftColumns.cardinality() > 0)
-        && (rightColumns.cardinality() > 0)) {
+    if (fullJoin || (!leftColumns.isEmpty() && !rightColumns.isEmpty())) {
       if ((leftUnique == null) || (rightUnique == null)) {
         return null;
       } else if (leftUnique && rightUnique) {
@@ -385,6 +381,19 @@ public class RelMdColumnUniqueness
     }
 
     return false;
+  }
+
+  /** Returns whether two input keys can form a key of a full join.
+   * Unmatched rows from opposite sides can both have an all-null key
+   * unless some key column is non-nullable before the join.
+   * When ignoring nulls, only the empty key still causes a collision. */
+  static boolean canCombineFullJoinKeys(Join rel, ImmutableBitSet leftKey,
+      ImmutableBitSet rightKey, boolean ignoreNulls) {
+    if (ignoreNulls) {
+      return !leftKey.isEmpty() || !rightKey.isEmpty();
+    }
+    return leftKey.anyMatch(i -> !rel.getLeft().fieldIsNullable(i))
+        || rightKey.anyMatch(i -> !rel.getRight().fieldIsNullable(i));
   }
 
   public @Nullable Boolean areColumnsUnique(Aggregate rel, RelMetadataQuery mq,
