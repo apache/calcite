@@ -102,7 +102,7 @@ Cannot find a Java installation on your machine (...) matching: {languageVersion
 
 * `-PjdkBuildVersion=N` (integer, default `25`) selects the major version of
   the JDK that compiles the code.
-  CI runs Error Prone and NullAway (`-PenableErrorprone`) with the default, `25`.
+  CI runs Error Prone and NullAway with the default, `25`.
 * `-Porg.gradle.java.installations.auto-download=false`, also accepted in
   `gradle.properties`, makes the build fail instead of downloading a JDK.
   The error then ends with `Toolchain auto-provisioning is not enabled.`
@@ -156,10 +156,16 @@ $ ./gradlew check # verify code style, execute tests
 $ ./gradlew test # execute tests
 $ ./gradlew style # update code formatting (for auto-correctable cases) and verify style
 $ ./gradlew autostyleCheck checkstyleAll # report code style violations
-$ ./gradlew -PenableErrorprone classes jmhClasses # verify Java code with Error Prone and NullAway
+$ ./gradlew -PenableErrorprone=false test # compile without Error Prone and NullAway, execute tests
 {% endhighlight %}
 
 You can use `./gradlew assemble` to build the artifacts and skip all tests and verifications.
+
+Error Prone and NullAway check the main and `jmh` sources whenever Gradle compiles them,
+and a nullness error fails the build. They do not check test sources.
+`-PenableErrorprone=false` turns both off.
+They are off by default when `jdkBuildVersion` is below 21, because Error Prone needs JDK 21 or later.
+Switching the property recompiles every module once, because it changes the `javac` arguments.
 
 There are other options that control which tests are run, and in what
 environment, as follows.

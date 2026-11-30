@@ -31,6 +31,7 @@ import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 import net.ltgt.gradle.errorprone.errorprone
 import org.apache.calcite.buildtools.asmchecker.AsmCheckerTask
+import org.apache.calcite.buildtools.buildext.ImmutablesIncrementalArgument
 import org.apache.calcite.buildtools.buildext.dsl.ParenthesisBalancer
 import org.gradle.api.artifacts.transform.CacheableTransform
 import org.gradle.api.artifacts.transform.InputArtifact
@@ -150,7 +151,6 @@ val lastEditYear by extra(lastEditYear())
 
 // Do not enable spotbugs by default. Execute it only when -Pspotbugs is present
 val enableSpotBugs = props.bool("spotbugs")
-val enableErrorprone by props()
 val enableDependencyAnalysis by props()
 val enableJacoco by props()
 val skipJandex by props()
@@ -162,6 +162,8 @@ val enableGradleMetadata by props()
 val werror by props(true) // treat javac warnings as errors
 // JDK that compiles the code; the bytecode still targets Java 8 via --release 8
 val jdkBuildVersion = props.int("jdkBuildVersion", 25)
+// Error Prone runs only on JDK 21 or later
+val enableErrorprone = props.bool("enableErrorprone", default = jdkBuildVersion >= 21)
 // Inherited from stage-vote-release-plugin: skipSign, useGpgCmd
 // Inherited from gradle-extensions-plugin: slowSuiteLogThreshold=0L, slowTestLogThreshold=2000L
 
@@ -929,7 +931,11 @@ allprojects {
                         "UnusedMethod",
                         "UnusedVariable"
                     )
-                    if (mainCode) {
+                    if (!mainCode) {
+                        // Error Prone checks production code only, so compiling tests takes no
+                        // longer than in a build without it
+                        enabled.set(false)
+                    } else {
                         // Nullness errors must fail the build, so the annotations stay trustworthy
                         error("NullAway")
                         // OnlyNullMarked skips a package that forgets @NullMarked rather than
@@ -971,10 +977,6 @@ allprojects {
                             "NullAway:CustomGeneratedCodeAnnotations",
                             "org.immutables.value.Generated"
                         )
-                    } else {
-                        // Nullness is verified in a dedicated CI job only, so a nullness problem
-                        // fails that job alone and leaves the test jobs reporting test failures
-                        disable("NullAway")
                     }
                 }
             }
@@ -1018,6 +1020,7 @@ allprojects {
                 // JDK 1.8 is deprecated https://bugs.openjdk.org/browse/JDK-8173605
                 // and now it requires -Xlint:-options to mute warnings about its deprecation
                 options.compilerArgs.add("-Xlint:-options")
+                options.compilerArgumentProviders.add(ImmutablesIncrementalArgument(options))
                 if (werror) {
                     options.compilerArgs.add("-Werror")
                 }
