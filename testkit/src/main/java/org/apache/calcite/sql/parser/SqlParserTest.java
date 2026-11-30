@@ -4064,6 +4064,30 @@ public class SqlParserTest {
     sql(sql5).ok(expected5);
   }
 
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-3767">[CALCITE-3767]
+   * AssertionError when SqlBinaryStringLiteral appears in tablesample
+   * substitute</a>. */
+  @Test void testTableSampleSubstituteBinaryString() {
+    // The sample name must be a character string
+    sql("select * from emp tablesample substitute(^x''^)")
+        .fails("(?s)Encountered \"x\\\\'\\\\'\" at line 1, column 42\\.\n"
+            + "Was expecting one of:.*<QUOTED_STRING>.*");
+    sql("select * from emp tablesample substitute(^x'ab'^ 'cd')")
+        .fails("(?s)Encountered \"x\\\\'ab\\\\'\" at line 1, column 42\\.\n"
+            + "Was expecting one of:.*<QUOTED_STRING>.*");
+    // Every kind of character string is a valid sample name
+    sql("select * from emp tablesample substitute(_latin1'medium')")
+        .ok("SELECT *\n"
+            + "FROM `EMP` TABLESAMPLE SUBSTITUTE('MEDIUM')");
+    sql("select * from emp tablesample substitute(u&'med\\0069um')")
+        .ok("SELECT *\n"
+            + "FROM `EMP` TABLESAMPLE SUBSTITUTE('MEDIUM')");
+    sql("select * from emp tablesample substitute(e'medium')")
+        .ok("SELECT *\n"
+            + "FROM `EMP` TABLESAMPLE SUBSTITUTE('MEDIUM')");
+  }
+
   @Test void testLiteral() {
     expr("'foo'").same();
     expr("100").same();
