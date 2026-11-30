@@ -16335,4 +16335,28 @@ class RelToSqlConverterDMTest {
     assertThat(sqlNodes, hasSize(1));
     assertThat(((SqlWithItem) sqlNodes.get(0)).name.toString(), is("R"));
   }
+
+  @Test public void testForAllOperator() {
+    final RelBuilder builder = relBuilder();
+    final RelNode subQuery = builder
+        .scan("EMP")
+        .project(builder.field(0), builder.field(2))
+        .build();
+    final RexNode allCondition =
+        RexSubQuery.all(
+            subQuery, ImmutableList.of(builder.literal(1),
+                builder.literal(2)),
+            SqlStdOperatorTable.ALL_GT);
+    final RelNode root = builder
+        .scan("EMP")
+        .filter(allCondition)
+        .project(builder.field(1))
+        .build();
+
+    final String expectedSql = "SELECT \"ENAME\""
+        + "\nFROM \"scott\".\"EMP\""
+        + "\nWHERE (1, 2) > ALL (SELECT \"EMPNO\", \"JOB\""
+        + "\nFROM \"scott\".\"EMP\")";
+    assertThat(toSql(root, DatabaseProduct.CALCITE.getDialect()), isLinux(expectedSql));
+  }
 }
