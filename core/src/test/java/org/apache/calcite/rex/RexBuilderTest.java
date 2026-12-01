@@ -1544,4 +1544,34 @@ class RexBuilderTest {
             literal, literal, flag),
         notNullValue());
   }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7982">[CALCITE-7982]
+   * Wrong results when nested lambda uses outer lambda parameter</a>.
+   * Builds the inner lambda of "x -&gt; EXISTS(b, y -&gt; y &gt; x)". */
+  @Test void testNestedLambdaParameterIndex() {
+    final RelDataTypeFactory typeFactory =
+        new SqlTypeFactoryImpl(RelDataTypeSystem.DEFAULT);
+    final RexBuilder builder = new RexBuilder(typeFactory);
+    final RelDataType intType = typeFactory.createSqlType(SqlTypeName.INTEGER);
+    final RexLambdaRef x = new RexLambdaRef(0, "X", intType);
+    final RexLambdaRef y1 = new RexLambdaRef(1, "Y", intType);
+    final RexLambdaRef y0 = new RexLambdaRef(0, "Y", intType);
+
+    // Y has index 1 and X has index 0: valid
+    final RexNode lambda =
+        builder.makeLambdaCall(
+            builder.makeCall(SqlStdOperatorTable.GREATER_THAN, y1, x),
+            ImmutableList.of(y1));
+    assertThat(lambda, hasToString("(Y) -> >(Y, X)"));
+
+    // X has index 0, the index of Y: the body could not tell X from Y
+    final AssertionError e =
+        assertThrows(AssertionError.class, () ->
+            builder.makeLambdaCall(
+                builder.makeCall(SqlStdOperatorTable.GREATER_THAN, y0, x),
+                ImmutableList.of(y0)));
+    assertThat(e.getMessage(),
+        is("Lambda reads X, which has the index 0 of its parameter Y"));
+  }
 }

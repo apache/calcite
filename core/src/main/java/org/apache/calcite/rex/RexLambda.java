@@ -19,6 +19,7 @@ package org.apache.calcite.rex;
 import org.apache.calcite.linq4j.Ord;
 import org.apache.calcite.rel.type.RelDataType;
 import org.apache.calcite.sql.SqlKind;
+import org.apache.calcite.util.Litmus;
 
 import com.google.common.collect.ImmutableList;
 
@@ -40,9 +41,27 @@ public class RexLambda extends RexNode {
 
   //~ Constructors -----------------------------------------------------------
 
+  /** Checks that each reference in {@code expression} that has the index of
+   * a parameter is that parameter; see {@link RexLambdaRef}. */
+  private static void checkParameterIndexes(List<RexLambdaRef> parameters,
+      RexNode expression) {
+    expression.accept(new RexVisitorImpl<@Nullable Void>(true) {
+      @Override public @Nullable Void visitLambdaRef(RexLambdaRef ref) {
+        for (RexLambdaRef parameter : parameters) {
+          Litmus.THROW.check(ref.getIndex() != parameter.getIndex()
+                  || ref.getName().equals(parameter.getName()),
+              "Lambda reads {}, which has the index {} of its parameter {}",
+              ref.getName(), ref.getIndex(), parameter.getName());
+        }
+        return null;
+      }
+    });
+  }
+
   RexLambda(List<RexLambdaRef> parameters, RexNode expression) {
     this.parameters = ImmutableList.copyOf(parameters);
     this.expression = requireNonNull(expression, "expression");
+    checkParameterIndexes(this.parameters, expression);
   }
 
   //~ Methods ----------------------------------------------------------------

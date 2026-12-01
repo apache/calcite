@@ -165,6 +165,25 @@ class SqlToRelConverterTest extends SqlToRelTestBase {
   }
 
   /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7982">[CALCITE-7982]
+   * Wrong results when nested lambda uses outer lambda parameter</a>.
+   * C1 and C2 differ only in the inner lambda body, thus the plan has two
+   * filters. C3 is C1 with other parameter names, thus it uses the filter
+   * of C1. */
+  @Test void testNestedLambdaReadsOuterParameter() {
+    final String sql = "select\n"
+        + "  count(*) filter (where \"EXISTS\"(a, x -> \"EXISTS\"(b, y -> y > x))) as c1,\n"
+        + "  count(*) filter (where \"EXISTS\"(a, x -> \"EXISTS\"(b, y -> y > y))) as c2,\n"
+        + "  count(*) filter (where \"EXISTS\"(a, p -> \"EXISTS\"(b, q -> q > p))) as c3\n"
+        + "from (values (array[1, 5], array[3])) as t(a, b)";
+    fixture()
+        .withFactory(c ->
+            c.withOperatorTable(t -> SqlValidatorTest.operatorTableFor(SqlLibrary.SPARK)))
+        .withSql(sql)
+        .ok();
+  }
+
+  /** Test case for
    * <a href="https://issues.apache.org/jira/browse/CALCITE-7718">[CALCITE-7718]
    * Lambda capturing ROW field crashes at compilation with assertion
    * failure</a>. */
