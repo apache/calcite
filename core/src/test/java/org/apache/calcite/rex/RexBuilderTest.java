@@ -1656,4 +1656,71 @@ class RexBuilderTest {
             literal, literal, flag),
         notNullValue());
   }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7982">[CALCITE-7982]
+   * Wrong results when nested lambda uses outer lambda parameter</a>.
+   * Builds "x -&gt; EXISTS(b, y -&gt; y &gt; x)", whose references have de
+   * Bruijn indexes. */
+  @Test void testNestedLambdaParameterIndex() {
+    final RelDataTypeFactory typeFactory =
+        new SqlTypeFactoryImpl(RelDataTypeSystem.DEFAULT);
+    final RexBuilder builder = new RexBuilder(typeFactory);
+    final RelDataType intType = typeFactory.createSqlType(SqlTypeName.INTEGER);
+    final RelDataType arrayType = typeFactory.createArrayType(intType, -1);
+    final RexNode b = builder.makeInputRef(arrayType, 0);
+    // In the body of the outer lambda, X has index 0
+    final RexLambdaRef x0 = new RexLambdaRef(0, "X", intType);
+    // In the body of the inner lambda, Y has index 0 and X has index 1
+    final RexLambdaRef y0 = new RexLambdaRef(0, "Y", intType);
+    final RexLambdaRef x1 = new RexLambdaRef(1, "X", intType);
+
+    final RexNode inner =
+        builder.makeLambdaCall(
+            builder.makeCall(SqlStdOperatorTable.GREATER_THAN, y0, x1),
+            ImmutableList.of(y0));
+    final RexNode outer =
+        builder.makeLambdaCall(
+            builder.makeCall(SqlLibraryOperators.EXISTS, b, inner),
+            ImmutableList.of(x0));
+    assertThat(outer, hasToString("(X) -> EXISTS($0, (Y) -> >(Y, X))"));
+
+    // A rule moves "z -> z > 1" into the body of "x -> x > 0 and ...".
+    // Z and X both have index 0: valid, because in the body of the moved
+    // lambda, index 0 refers to Z
+    final RexLambdaRef z0 = new RexLambdaRef(0, "Z", intType);
+    final RexNode moved =
+        builder.makeLambdaCall(
+            builder.makeCall(SqlStdOperatorTable.GREATER_THAN, z0,
+                builder.makeExactLiteral(BigDecimal.ONE, intType)),
+            ImmutableList.of(z0));
+    final RexNode withMoved =
+        builder.makeLambdaCall(
+            builder.makeCall(SqlStdOperatorTable.AND,
+                builder.makeCall(SqlStdOperatorTable.GREATER_THAN, x0,
+                    builder.makeExactLiteral(BigDecimal.ZERO, intType)),
+                builder.makeCall(SqlLibraryOperators.EXISTS, b, moved)),
+            ImmutableList.of(x0));
+    assertThat(withMoved,
+        hasToString("(X) -> AND(>(X, 0), EXISTS($0, (Z) -> >(Z, 1)))"));
+
+    // In the body of the inner lambda, X has index 0, the index of Y:
+    // the body could not tell X from Y
+    final AssertionError e =
+        assertThrows(AssertionError.class, () ->
+            builder.makeLambdaCall(
+                builder.makeCall(SqlStdOperatorTable.GREATER_THAN, y0, x0),
+                ImmutableList.of(y0)));
+    assertThat(e.getMessage(),
+        is("Lambda reads X with index 0, which refers to its parameter Y"));
+
+    // The first parameter of a lambda must have index 0
+    final RexLambdaRef y1 = new RexLambdaRef(1, "Y", intType);
+    final AssertionError e2 =
+        assertThrows(AssertionError.class, () ->
+            builder.makeLambdaCall(
+                builder.makeCall(SqlStdOperatorTable.GREATER_THAN, y1, x0),
+                ImmutableList.of(y1)));
+    assertThat(e2.getMessage(), is("Parameter Y of a lambda has index 1"));
+  }
 }

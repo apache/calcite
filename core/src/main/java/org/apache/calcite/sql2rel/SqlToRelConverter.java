@@ -2571,8 +2571,21 @@ public class SqlToRelConverter {
     // the inner lambda can resolve references to outer lambda parameters.
     // e.g., in x -> EXISTS(arr, y -> x + y = 4), the inner lambda's blackboard
     // needs access to "X" from the outer lambda's nameToNodeMap.
+    // The index of a reference is a de Bruijn index (see RexLambdaRef), thus
+    // in the body of this lambda, the index of a parameter of an enclosing
+    // lambda grows by the number of parameters of this lambda.
+    final int parameterCount = call.getParameters().size();
     if (bb.nameToNodeMap != null) {
-      nameToNodeMap.putAll(bb.nameToNodeMap);
+      for (Map.Entry<String, RexNode> entry : bb.nameToNodeMap.entrySet()) {
+        RexNode value = entry.getValue();
+        if (value instanceof RexLambdaRef) {
+          final RexLambdaRef ref = (RexLambdaRef) value;
+          value =
+              new RexLambdaRef(ref.getIndex() + parameterCount, ref.getName(),
+                  ref.getType());
+        }
+        nameToNodeMap.put(entry.getKey(), value);
+      }
     }
     final List<RexLambdaRef> parameters = new ArrayList<>(scope.getParameterTypes().size());
     final Map<String, RelDataType> parameterTypes = scope.getParameterTypes();
