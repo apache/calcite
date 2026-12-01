@@ -2956,6 +2956,29 @@ public class RelMetadataTest {
         .assertThatUniqueKeysAre();
   }
 
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7983">[CALCITE-7983]
+   * RelMdUniqueKeys can incorrectly shorten a unique key when a join column
+   * is constant in one input</a>. */
+  @Test void testOuterJoinUniqueKeysWithConstantJoinColumn() {
+    sql("select * from (values (1), (2)) as l(a)\n"
+        + "left join (values (1)) as r(c) on l.a = r.c")
+        .assertThatUniqueKeysAre(bitSetOf(0));
+    sql("select * from (values (1)) as l(c)\n"
+        + "right join (values (7, 1), (8, 2)) as r(a, b) on l.c = r.b")
+        .assertThatUniqueKeysAre(bitSetOf(1), bitSetOf(2));
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7983">[CALCITE-7983]
+   * RelMdUniqueKeys can incorrectly shorten a unique key when a join column
+   * is constant in one input</a>. */
+  @Test void testInnerJoinUniqueKeysWithConstantRightColumn() {
+    sql("select * from (values (1)) as l(c)\n"
+        + "inner join (values (7, 1), (8, 1)) as r(a, b) on l.c = r.b")
+        .assertThatUniqueKeysAre(bitSetOf(1));
+  }
+
   /** Unit test for
    * {@link org.apache.calcite.rel.metadata.RelMetadataQuery#areRowsUnique(RelNode)}. */
   @Test void testRowsUnique() {
