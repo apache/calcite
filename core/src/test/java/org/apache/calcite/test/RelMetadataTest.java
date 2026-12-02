@@ -659,6 +659,24 @@ public class RelMetadataTest {
     fixture.assertThatRowCount(is(1d), is(0D), is(0d));
   }
 
+  @Test void testRowCountSortLimitAboveIntRange() {
+    final String sql = "select * from emp order by ename limit 3000000000";
+    final RelMetadataFixture fixture = sql(sql);
+    fixture.assertThatRowCount(is(EMP_SIZE), is(0D), is(3000000000D));
+  }
+
+  @Test void testRowCountSortLimitWithLow32BitsZero() {
+    final String sql = "select * from emp order by ename limit 4294967296";
+    final RelMetadataFixture fixture = sql(sql);
+    fixture.assertThatRowCount(is(EMP_SIZE), is(0D), is(4294967296D));
+  }
+
+  @Test void testRowCountSortOffsetAboveIntRange() {
+    final String sql = "select * from emp order by ename limit 5 offset 3000000000";
+    final RelMetadataFixture fixture = sql(sql);
+    fixture.assertThatRowCount(is(1D), is(0D), is(5D));
+  }
+
   @Test void testRowCountSortLimitOffset() {
     final String sql = "select * from emp order by ename limit 10 offset 5";
     /* 14 - 5 */

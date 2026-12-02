@@ -3743,6 +3743,36 @@ public class RelBuilderTest {
         hasTree(expectedNoSimplify));
   }
 
+  /** A fetch above the int range whose low 32 bits are 0 is not FETCH 0. */
+  @Test void testSortLimitAboveIntRange() {
+    final RelBuilder builder = RelBuilder.create(config().build());
+    final RelNode root =
+        builder.scan("EMP")
+            .sortLimit(null, builder.literal(4294967296L), ImmutableList.of())
+            .build();
+    final String expected = ""
+        + "LogicalSort(fetch=[4294967296:BIGINT])\n"
+        + "  LogicalTableScan(table=[[scott, EMP]])\n";
+    assertThat(root, hasTree(expected));
+  }
+
+  /** DISTINCT over a fetch above the int range keeps its Aggregate. */
+  @Test void testDistinctOverSortLimitAboveIntRange() {
+    final RelBuilder builder = RelBuilder.create(config().build());
+    final RelNode root =
+        builder.scan("EMP")
+            .project(builder.field("DEPTNO"))
+            .sortLimit(null, builder.literal(3000000000L), ImmutableList.of())
+            .distinct()
+            .build();
+    final String expected = ""
+        + "LogicalAggregate(group=[{0}])\n"
+        + "  LogicalSort(fetch=[3000000000:BIGINT])\n"
+        + "    LogicalProject(DEPTNO=[$7])\n"
+        + "      LogicalTableScan(table=[[scott, EMP]])\n";
+    assertThat(root, hasTree(expected));
+  }
+
   /** Test case for
    * <a href="https://issues.apache.org/jira/browse/CALCITE-6128">[CALCITE-6128]
    * RelBuilder.sortLimit should compose offset and fetch</a>. */
