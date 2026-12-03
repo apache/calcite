@@ -1493,6 +1493,10 @@ Nullability follows the corresponding expression or set operation.
 Geography can be an element of an `ARRAY` or `MULTISET`, a `MAP` value,
 or a `ROW` field. A nested geography leaf retains its type and nullability.
 
+SQL generation and reparsing of `MAP` type declarations can fail or lose
+entry nullability; see
+[CALCITE-7980](https://issues.apache.org/jira/browse/CALCITE-7980).
+
 The SQL validator accepts equality comparisons between two `GEOGRAPHY`
 expressions. Calcite's local executor rejects these comparisons. Ordinary equality
 produces nullable `BOOLEAN` when an operand is nullable, while
@@ -1895,7 +1899,7 @@ typeName:
   |   compoundIdentifier
 
 mapTypeName:
-  MAP '<' type [ NULL | NOT NULL ] ',' type [ NULL | NOT NULL ] '>'
+  MAP '<' type ',' type '>'
 
 sqlTypeName:
       char [ precision ] [ charSet ]

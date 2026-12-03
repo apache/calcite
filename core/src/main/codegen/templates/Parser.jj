@@ -7016,38 +7016,19 @@ SqlTypeNameSpec RowTypeName() :
 
 SqlTypeNameSpec MapTypeName() :
 {
-    final SqlDataTypeSpec keyType;
-    final SqlDataTypeSpec valType;
-    final Boolean keyNullable;
-    final Boolean valueNullable;
+    SqlDataTypeSpec keyType = null;
+    SqlDataTypeSpec valType = null;
 }
 {
     <MAP>
     <LT>
     keyType = DataType()
-    keyNullable = MapNullabilityOpt()
     <COMMA>
     valType = DataType()
-    valueNullable = MapNullabilityOpt()
     <GT>
     {
-        return new SqlMapTypeNameSpec(
-            keyNullable == null ? keyType : keyType.withNullable(keyNullable),
-            valueNullable == null ? valType : valType.withNullable(valueNullable),
-            getPos(), true);
+        return new SqlMapTypeNameSpec(keyType, valType, getPos());
     }
-}
-
-/** Preserves the type system's default when a MAP entry omits nullability. */
-Boolean MapNullabilityOpt() :
-{
-}
-{
-    <NULL> { return true; }
-|
-    <NOT> <NULL> { return false; }
-|
-    { return null; }
 }
 
 /**

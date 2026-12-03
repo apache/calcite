@@ -1997,7 +1997,7 @@ public class SqlValidatorTest extends SqlValidatorTestCase {
   @Test void testGeographyPlannerTypes() {
     final SqlValidatorFixture f = geographyFixture(true);
     final RelNode rel = geographyRel(f, "select n, g, array[n] as a, m,"
-        + " row(n, g) as r, multiset[n] as s from geo.places");
+        + " row(n, g) as r, multiset[n] as s, map[1, n] as mn from geo.places");
     final List<RelDataType> types = RelOptUtil.getFieldTypeList(rel.getRowType());
     final RelDataType notNull = types.get(0);
     final RelDataType nullable = types.get(1);
@@ -2008,6 +2008,8 @@ public class SqlValidatorTest extends SqlValidatorTestCase {
     assertThat(types.get(4).getFieldList().get(0).getType(), is(notNull));
     assertThat(types.get(4).getFieldList().get(1).getType(), is(nullable));
     assertThat(types.get(5).getComponentType(), is(notNull));
+    assertThat(types.get(6).isNullable(), is(false));
+    assertThat(types.get(6).getValueType(), is(notNull));
     final SqlValidator validator = f.factory.createValidator();
     for (RelDataType type : types) {
       assertThat(SqlTypeUtil.convertTypeToSpec(type).deriveType(validator), is(type));
@@ -2036,8 +2038,6 @@ public class SqlValidatorTest extends SqlValidatorTestCase {
         "values (cast(null as geography))",
         "select array[cast(null as geography)] as a from geo.places",
         "select cast(null as geography array) as a,"
-            + " cast(null as map<integer, geography>) as m,"
-            + " cast(null as map<integer, geography not null>) as mn,"
             + " cast(null as row(g geography null)) as r from geo.places",
         "select n as g from geo.places union all select cast(null as geography) from geo.places")) {
       final RelNode rel = geographyRel(f, sql);
