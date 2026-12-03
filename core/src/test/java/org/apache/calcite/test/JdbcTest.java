@@ -2509,6 +2509,55 @@ public class JdbcTest {
   }
 
   /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7967">[CALCITE-7967]
+   * Remove sub-queries before decorrelation</a>. Covers correlated sub-queries
+   * in both Filter and Project, with both decorrelators and expansion settings. */
+  @Test void testLateralSubQueryRemovalBeforeDecorrelation() {
+    forEachExpand(() -> {
+      for (boolean topDown : new boolean[] {false, true}) {
+        final CalciteAssert.AssertThat with = CalciteAssert.that()
+            .with(CalciteAssert.Config.SCOTT)
+            .with(CalciteConnectionProperty.TOPDOWN_GENERAL_DECORRELATION_ENABLED, topDown);
+        with.query("select d.deptno, x.m\n"
+            + "from dept d,\n"
+            + "  lateral (select t.m\n"
+            + "    from (select max(sal) as m from emp e where e.deptno = d.deptno) t\n"
+            + "    where exists (select 1 from emp e2\n"
+            + "                  where e2.sal = t.m and e2.job = 'ANALYST')) x")
+            .returnsUnordered("DEPTNO=20; M=3000.00");
+        with.query("select d.deptno, x.m, x.analyst\n"
+            + "from dept d,\n"
+            + "  lateral (select t.m,\n"
+            + "      exists (select 1 from emp e2\n"
+            + "              where e2.sal = t.m and e2.job = 'ANALYST') as analyst\n"
+            + "    from (select max(sal) as m from emp e where e.deptno = d.deptno) t) x")
+            .returnsUnordered("DEPTNO=10; M=5000.00; ANALYST=false",
+                "DEPTNO=20; M=3000.00; ANALYST=true",
+                "DEPTNO=30; M=2850.00; ANALYST=false",
+                "DEPTNO=40; M=null; ANALYST=false");
+      }
+    });
+  }
+
+  @Test void testLateralWithoutDecorrelation() {
+    forEachExpand(() -> {
+      for (boolean topDown : new boolean[] {false, true}) {
+        CalciteAssert.hr()
+            .with(CalciteConnectionProperty.FORCE_DECORRELATE, false)
+            .with(CalciteConnectionProperty.TOPDOWN_GENERAL_DECORRELATION_ENABLED, topDown)
+            .query("select e.\"empid\", d.\"name\"\n"
+                + "from \"hr\".\"emps\" e,\n"
+                + "  lateral (select \"name\" from \"hr\".\"depts\"\n"
+                + "    where e.\"deptno\" = \"depts\".\"deptno\") d")
+            .explainContains("EnumerableCorrelate")
+            .returnsUnordered("empid=100; name=Sales",
+                "empid=110; name=Sales",
+                "empid=150; name=Sales");
+      }
+    });
+  }
+
+  /** Test case for
    * <a href="https://issues.apache.org/jira/browse/CALCITE-531">[CALCITE-531]
    * Window function does not work in LATERAL</a>. */
   @Test void testLateralWithOver() {
@@ -3310,6 +3359,28 @@ public class JdbcTest {
         .query(sql)
         .withHook(Hook.PROGRAM, Hook.propertyJ(Programs.sequence(program, Programs.standard())))
         .returns("VP=1.0; VS=2.0; POSITIVE_VS=null; S=1.0; N=4\n");
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7976">[CALCITE-7976]
+   * AggregateReduceFunctionsRule produces incorrect results for DISTINCT
+   * covariance and regression functions</a>. */
+  @Test void testDistinctCovarianceReduction() {
+    // DISTINCT applies to the (x, y) pairs, so the duplicate (2, 3) counts once.
+    // Result validated with DuckDB 2.0, and with PostgreSQL 14 up to rounding
+    // (CP=0.7499999999999999, CS=0.9999999999999999).
+    final String sql = "select covar_pop(distinct x, y) as cp,\n"
+        + " covar_samp(distinct x, y) as cs,\n"
+        + " regr_sxx(distinct x, y) as sxx, regr_syy(distinct x, y) as syy\n"
+        + "from (values (cast(0 as double), cast(0 as double)),\n"
+        + " (0, 1), (2, 1), (2, 3), (2, 3)) as t(x, y)";
+    final Program program =
+        Programs.hep(ImmutableList.of(CoreRules.AGGREGATE_REDUCE_FUNCTIONS),
+            true, DefaultRelMetadataProvider.INSTANCE);
+    CalciteAssert.that()
+        .query(sql)
+        .withHook(Hook.PROGRAM, Hook.propertyJ(Programs.sequence(program, Programs.standard())))
+        .returns("CP=0.75; CS=1.0; SXX=4.75; SYY=4.0\n");
   }
 
   @Test void testAggregateFilter() {
@@ -5875,7 +5946,7 @@ public class JdbcTest {
         + " from \"hr\".\"depts\"\n"
         + " where e.\"deptno\"=\"depts\".\"deptno\") on true";
     final String explain = ""
-        + "EnumerableCalc(expr#0..6=[{inputs}], proj#0..4=[{exprs}], I=[$t6])\n"
+        + "EnumerableCalc(expr#0..6=[{inputs}], proj#0..4=[{exprs}], $f1=[$t6])\n"
         + "  EnumerableMergeJoin(condition=[=($1, $5)], joinType=[left])\n"
         + "    EnumerableSort(sort0=[$1], dir0=[ASC])\n"
         + "      EnumerableTableScan(table=[[hr, emps]])\n"
