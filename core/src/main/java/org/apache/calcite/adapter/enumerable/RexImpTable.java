@@ -4211,6 +4211,10 @@ public class RexImpTable implements RexImplementorTable {
       return new NotImplementor(implementor);
     }
 
+    @Override boolean isNullIfConditionTrue() {
+      return implementor.isNullIfConditionTrue();
+    }
+
     @Override Expression implementSafe(final RexToLixTranslator translator,
         final RexCall call, final List<Expression> argValueList) {
       final Expression expression =
@@ -4230,6 +4234,10 @@ public class RexImpTable implements RexImplementorTable {
 
     static AbstractRexCallImplementor of(AbstractRexCallImplementor implementor) {
       return new NotJsonImplementor(implementor);
+    }
+
+    @Override boolean isNullIfConditionTrue() {
+      return implementor.isNullIfConditionTrue();
     }
 
     @Override Expression implementSafe(final RexToLixTranslator translator,
@@ -4486,7 +4494,8 @@ public class RexImpTable implements RexImplementorTable {
       final ParameterExpression valueVariable =
           genValueStatement(translator, call, argValueList, condition);
       final ParameterExpression isNullVariable =
-          genIsNullStatement(translator, valueVariable);
+          genIsNullStatement(translator, valueVariable,
+              isNullIfConditionTrue() ? condition : FALSE_EXPR);
       return new RexToLixTranslator.Result(isNullVariable, valueVariable);
     }
 
@@ -4556,13 +4565,34 @@ public class RexImpTable implements RexImplementorTable {
       return getDefaultValue(type);
     }
 
+    /** Returns whether {@code condition} evaluating to {@code true} means the
+     * SQL result is null. Subclasses that override {@link #getIfTrue} to
+     * produce a non-null constant when {@code condition} is true (such as
+     * {@code IS NULL} / {@code IS TRUE}) must override this to return
+     * {@code false}. */
+    boolean isNullIfConditionTrue() {
+      return true;
+    }
+
     // E.g., "final boolean xxx_isNull = xxx_value == null"
     protected final ParameterExpression genIsNullStatement(
         final RexToLixTranslator translator, final ParameterExpression value) {
+      return genIsNullStatement(translator, value, FALSE_EXPR);
+    }
+
+    private ParameterExpression genIsNullStatement(
+        final RexToLixTranslator translator, final ParameterExpression value,
+        final Expression condition) {
       final ParameterExpression isNullVariable =
           Expressions.parameter(Boolean.TYPE,
               translator.getBlockBuilder().newName(variableName + "_isNull"));
-      final Expression isNullExpression = translator.checkNull(value);
+      // When value is a primitive type (e.g. CAST(nullable_x AS INT NOT NULL)),
+      // checkNull(value) returns FALSE_EXPR even if condition is true at runtime
+      // and value holds the primitive default (0 / false). Propagate condition so
+      // downstream null-strict operators observe the nullness.
+      final Expression isNullExpression = Primitive.is(value.getType())
+          ? condition
+          : translator.checkNull(value);
       translator.getBlockBuilder().add(
           Expressions.declare(Modifier.FINAL, isNullVariable, isNullExpression));
       return isNullVariable;
@@ -4769,6 +4799,10 @@ public class RexImpTable implements RexImplementorTable {
       super("logical_not", NullPolicy.NONE, true);
     }
 
+    @Override Expression getCondition(final List<Expression> argIsNullList) {
+      return argIsNullList.get(0);
+    }
+
     @Override Expression implementSafe(final RexToLixTranslator translator,
         final RexCall call, final List<Expression> argValueList) {
       return Expressions.call(BuiltInMethod.NOT.method, argValueList);
@@ -4943,6 +4977,10 @@ public class RexImpTable implements RexImplementorTable {
       return Expressions.constant(false, type);
     }
 
+    @Override boolean isNullIfConditionTrue() {
+      return false;
+    }
+
     @Override Expression implementSafe(final RexToLixTranslator translator,
         final RexCall call, final List<Expression> argValueList) {
       return Expressions.equal(argValueList.get(0), FALSE_EXPR);
@@ -4957,6 +4995,10 @@ public class RexImpTable implements RexImplementorTable {
 
     @Override Expression getIfTrue(Type type, final List<Expression> argValueList) {
       return Expressions.constant(true, type);
+    }
+
+    @Override boolean isNullIfConditionTrue() {
+      return false;
     }
 
     @Override Expression implementSafe(final RexToLixTranslator translator,
@@ -4975,6 +5017,10 @@ public class RexImpTable implements RexImplementorTable {
       return Expressions.constant(false, type);
     }
 
+    @Override boolean isNullIfConditionTrue() {
+      return false;
+    }
+
     @Override Expression implementSafe(final RexToLixTranslator translator,
         final RexCall call, final List<Expression> argValueList) {
       return Expressions.notEqual(argValueList.get(0), NULL_EXPR);
@@ -4991,6 +5037,10 @@ public class RexImpTable implements RexImplementorTable {
       return Expressions.constant(true, type);
     }
 
+    @Override boolean isNullIfConditionTrue() {
+      return false;
+    }
+
     @Override Expression implementSafe(final RexToLixTranslator translator,
         final RexCall call, final List<Expression> argValueList) {
       return Expressions.notEqual(argValueList.get(0), TRUE_EXPR);
@@ -5005,6 +5055,10 @@ public class RexImpTable implements RexImplementorTable {
 
     @Override Expression getIfTrue(Type type, final List<Expression> argValueList) {
       return Expressions.constant(true, type);
+    }
+
+    @Override boolean isNullIfConditionTrue() {
+      return false;
     }
 
     @Override Expression implementSafe(final RexToLixTranslator translator,
@@ -5110,6 +5164,10 @@ public class RexImpTable implements RexImplementorTable {
 
     @Override Expression getIfTrue(Type type, final List<Expression> argValueList) {
       return Expressions.constant(false, type);
+    }
+
+    @Override boolean isNullIfConditionTrue() {
+      return false;
     }
 
     @Override Expression implementSafe(final RexToLixTranslator translator,

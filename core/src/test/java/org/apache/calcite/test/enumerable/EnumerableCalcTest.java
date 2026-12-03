@@ -17,8 +17,11 @@
 package org.apache.calcite.test.enumerable;
 
 import org.apache.calcite.adapter.java.ReflectiveSchema;
+import org.apache.calcite.rel.type.RelDataType;
+import org.apache.calcite.rex.RexNode;
 import org.apache.calcite.sql.SqlOperator;
 import org.apache.calcite.sql.fun.SqlStdOperatorTable;
+import org.apache.calcite.sql.type.SqlTypeName;
 import org.apache.calcite.test.CalciteAssert;
 import org.apache.calcite.test.schemata.catchall.CatchallSchema;
 import org.apache.calcite.test.schemata.hr.HrSchema;
@@ -150,5 +153,116 @@ class EnumerableCalcTest {
             "commission=250; $f1=true",
             "commission=500; $f1=true",
             "commission=null; $f1=false");
+  }
+
+  /** Tests that filtering on {@code COALESCE(nullable_col, 1) = 0} (and
+   * related predicates across numeric types, {@code HAVING}, {@code LEFT JOIN},
+   * and {@code CASE}) never matches rows where {@code nullable_col} is
+   * {@code NULL}. */
+  @Test void testCoalesceNullabilityNarrowingCastFilter() {
+    final CalciteAssert.AssertThat that = CalciteAssert.that()
+        .withSchema("s", new ReflectiveSchema(new HrSchema()));
+
+    // WHERE COALESCE(commission, 1) = 0 (emps has commission: null, 250, 500, 1000)
+    that.query("select \"empid\", \"commission\" from \"s\".\"emps\" "
+            + "where coalesce(\"commission\", 1) = 0")
+        .returnsUnordered();
+
+    // HAVING COALESCE(commission, 1) = 0
+    that.query("select \"empid\", \"commission\" from \"s\".\"emps\" "
+            + "group by \"empid\", \"commission\" "
+            + "having coalesce(\"commission\", 1) = 0")
+        .returnsUnordered();
+
+    // LEFT JOIN ... WHERE COALESCE(b.commission, 1) = 0
+    that.query("select a.\"empid\", b.\"commission\" "
+            + "from \"s\".\"emps\" a left join \"s\".\"emps\" b "
+            + "on a.\"empid\" = b.\"empid\" "
+            + "where coalesce(b.\"commission\", 1) = 0")
+        .returnsUnordered();
+
+    // Explicit CASE WHEN ... IS NOT NULL THEN ... ELSE 1 END = 0
+    that.query("select \"empid\", \"commission\" from \"s\".\"emps\" "
+            + "where (case when \"commission\" is not null then \"commission\" else 1 end) = 0")
+        .returnsUnordered();
+
+    // WHERE COALESCE(commission, 1) = 0 AND commission IS NOT NULL
+    that.query("select \"empid\", \"commission\" from \"s\".\"emps\" "
+            + "where coalesce(\"commission\", 1) = 0 and \"commission\" is not null")
+        .returnsUnordered();
+
+    // Predicates satisfied by primitive default 0 (< 1 and <> 1)
+    that.query("select \"empid\", \"commission\" from \"s\".\"emps\" "
+            + "where coalesce(\"commission\", 1) < 1")
+        .returnsUnordered();
+    that.query("select \"empid\", \"commission\" from \"s\".\"emps\" "
+            + "where coalesce(\"commission\", 1) <> 1")
+        .returnsUnordered(
+            "empid=100; commission=1000",
+            "empid=110; commission=250",
+            "empid=200; commission=500");
+
+    // All 6 primitive numeric SQL types via multi-row VALUES
+    final String[] numericTypes = {
+        "TINYINT", "SMALLINT", "INTEGER", "BIGINT", "REAL", "DOUBLE"
+    };
+    for (String type : numericTypes) {
+      final String sql = "select id from ("
+          + "values (1, cast(null as " + type + ")), "
+          + "(2, cast(5 as " + type + ")), "
+          + "(3, cast(0 as " + type + "))"
+          + ") as t(id, state) "
+          + "where coalesce(state, cast(1 as " + type + ")) = cast(0 as " + type + ")";
+      that.query(sql).returnsUnordered("ID=3");
+    }
+  }
+
+  /** Tests that Enumerable codegen propagates nullness when an unguarded
+   * {@code CAST(nullable AS INTEGER NOT NULL)} is evaluated on a {@code NULL}
+   * input (defense in depth in {@code AbstractRexCallImplementor}). */
+  @Test void testUnguardedNullabilityNarrowingCastCodegen() {
+    final CalciteAssert.AssertThat that = CalciteAssert.that()
+        .withSchema("s", new ReflectiveSchema(new HrSchema()));
+
+    // CAST(commission AS INT NOT NULL) + 1 = 1 must not match NULL commission
+    that.withRel(
+        builder -> {
+          builder.scan("s", "emps");
+          final RelDataType notNullInt =
+              builder.getTypeFactory().createSqlType(SqlTypeName.INTEGER);
+          final RexNode castNotNull =
+              builder.getRexBuilder().makeCast(notNullInt, builder.field("commission"));
+          return builder
+              .filter(
+                  builder.equals(
+                      builder.call(SqlStdOperatorTable.PLUS, castNotNull,
+                          builder.literal(1)),
+                      builder.literal(1)))
+              .project(builder.field("empid"), builder.field("commission"))
+              .build();
+        })
+        .returnsUnordered();
+
+    // NOT(CAST(commission AS INT NOT NULL) = 0) must not match NULL commission
+    // (disable RelBuilder simplification so LogicalNotImplementor is exercised directly)
+    that.withRel(
+        builder -> {
+          builder.transform(c -> c.withSimplify(false));
+          builder.scan("s", "emps");
+          final RelDataType notNullInt =
+              builder.getTypeFactory().createSqlType(SqlTypeName.INTEGER);
+          final RexNode castNotNull =
+              builder.getRexBuilder().makeCast(notNullInt, builder.field("commission"));
+          return builder
+              .filter(
+                  builder.not(
+                      builder.equals(castNotNull, builder.literal(0))))
+              .project(builder.field("empid"), builder.field("commission"))
+              .build();
+        })
+        .returnsUnordered(
+            "empid=100; commission=1000",
+            "empid=110; commission=250",
+            "empid=200; commission=500");
   }
 }

@@ -297,6 +297,19 @@ public class JdbcFrontLinqBackTest {
             "name=first; C=1");
   }
 
+  /** Tests that {@code DELETE ... WHERE COALESCE(nullable_col, 1) = 0} does
+   * not delete rows where {@code nullable_col} is {@code NULL}. */
+  @Test void testDeleteWithCoalesceNull() {
+    final List<Employee> employees = new ArrayList<>();
+    CalciteAssert.AssertThat with = mutable(employees);
+    with.query("insert into \"foo\".\"bar\" select * from \"hr\".\"emps\"")
+        .updates(4);
+    with.query("delete from \"foo\".\"bar\" where coalesce(\"commission\", 1) = 0")
+        .updates(0);
+    with.query("select count(*) as c from \"foo\".\"bar\" where \"commission\" is null")
+        .returnsUnordered("C=2");
+  }
+
   /**
    * Creates the post processor routine to be applied against a Connection.
    *
