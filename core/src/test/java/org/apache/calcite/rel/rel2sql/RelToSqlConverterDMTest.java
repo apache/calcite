@@ -3642,6 +3642,21 @@ class RelToSqlConverterDMTest {
     assertThat(toSql(root, DatabaseProduct.SPARK.getDialect()), isLinux(expectedSpark));
   }
 
+  @Test public void testGetUtcDateFunctionRelToSql() {
+    final RelBuilder builder = relBuilder();
+    final RexNode getUtcDateRexNode = builder.call(SqlLibraryOperators.GETUTCDATE);
+    final RelNode root = builder
+        .scan("EMP")
+        .project(builder.alias(getUtcDateRexNode, "UTC_DATETIME"))
+        .build();
+    final String expectedMsSql = "SELECT GETUTCDATE() AS [UTC_DATETIME]\n"
+        + "FROM [scott].[EMP]";
+    final String expectedVertica = "SELECT GETUTCDATE() AS \"UTC_DATETIME\"\n"
+        + "FROM \"scott\".\"EMP\"";
+    assertThat(toSql(root, DatabaseProduct.MSSQL.getDialect()), isLinux(expectedMsSql));
+    assertThat(toSql(root, DatabaseProduct.VERTICA.getDialect()), isLinux(expectedVertica));
+  }
+
   @Test public void testConcatFunctionWithMultipleArgumentsRelToSql() {
     final RelBuilder builder = relBuilder();
     final RexNode concatRexNode =
