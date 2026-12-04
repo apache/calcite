@@ -47,6 +47,7 @@ import org.apache.calcite.rel.core.Window;
 import org.apache.calcite.rel.hint.RelHint;
 import org.apache.calcite.rel.logical.LogicalAsofJoin;
 import org.apache.calcite.rel.logical.LogicalSort;
+import org.apache.calcite.rel.metadata.RelMdUtil;
 import org.apache.calcite.rel.metadata.RelMetadataQuery;
 import org.apache.calcite.rel.rules.CoreRules;
 import org.apache.calcite.rel.rules.PruneEmptyRules;
@@ -3812,6 +3813,38 @@ public class RelBuilderTest {
         + "LogicalSort(fetch=[4294967298:BIGINT])\n"
         + "  LogicalTableScan(table=[[scott, EMP]])\n";
     assertThat(planner.findBestExp(), hasTree(expected));
+  }
+
+  /** SORT_REMOVE_REDUNDANT drops a fetch above the int range that its input
+   * cannot exceed. */
+  @Test void testSortRemoveRedundantAboveIntRange() {
+    for (long fetch : new long[] {4294967296L, 3000000000L}) {
+      final RelBuilder builder = RelBuilder.create(config().build());
+      final RelNode values = builder.values(new String[] {"a"}, 1, 2, 3).build();
+      final RelNode sort =
+          LogicalSort.create(values, RelCollations.EMPTY, null, builder.literal(fetch));
+      final HepPlanner planner =
+          new HepPlanner(HepProgram.builder()
+              .addRuleInstance(CoreRules.SORT_REMOVE_REDUNDANT)
+              .build());
+      planner.setRoot(sort);
+      final String expected = "LogicalValues(tuples=[[{ 1 }, { 2 }, { 3 }]])\n";
+      assertThat(planner.findBestExp(), hasTree(expected));
+    }
+  }
+
+  /** An input with fewer rows than a fetch above the int range needs no
+   * Sort. */
+  @Test void testCheckInputForLimitAboveIntRange() {
+    for (long fetch : new long[] {4294967296L, 3000000000L}) {
+      final RelBuilder builder = RelBuilder.create(config().build());
+      final RelNode values = builder.values(new String[] {"a"}, 1, 2, 3).build();
+      final RelMetadataQuery mq = values.getCluster().getMetadataQuery();
+      assertThat(
+          RelMdUtil.checkInputForCollationAndLimit(mq, values,
+              RelCollations.EMPTY, null, builder.literal(fetch)),
+          is(true));
+    }
   }
 
   /** Test case for
