@@ -100,6 +100,14 @@ public class JoinPushThroughJoinRule
         .withRight(right));
   }
 
+  @Override public boolean matches(RelOptRuleCall call) {
+    final Join topJoin = call.rel(0);
+    final Join bottomJoin = call.rel(1);
+    // This rule does not preserve correlation variables; see guideline 6 in RelRule
+    return topJoin.getVariablesSet().isEmpty()
+        && bottomJoin.getVariablesSet().isEmpty();
+  }
+
   @Override public void onMatch(RelOptRuleCall call) {
     if (config.isRight()) {
       onMatchRight(call);

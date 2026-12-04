@@ -207,6 +207,12 @@ public abstract class SingleValuesOptimizationRules {
       super(config);
     }
 
+    @Override public boolean matches(RelOptRuleCall call) {
+      final Join join = call.rel(0);
+      // This rule does not preserve correlation variables; see guideline 6 in RelRule
+      return join.getVariablesSet().isEmpty();
+    }
+
     protected BiFunction<RexNode, List<RexNode>, List<RexNode>>
         getRexTransformer(RexBuilder rexBuilder,
         JoinRelType joinRelType) {
@@ -378,6 +384,11 @@ public abstract class SingleValuesOptimizationRules {
 
     @Override default SingleValuesOptimizationRules.PruneSingleValueRule toRule() {
       return new SingleValuesOptimizationRules.PruneSingleValueRule(this) {
+        @Override public boolean matches(RelOptRuleCall call) {
+          final Project project = call.rel(1);
+          return super.matches(call) && project.getVariablesSet().isEmpty();
+        }
+
         @Override public void onMatch(RelOptRuleCall call) {
           final Join join = call.rel(0);
           final Project project = call.rel(1);
@@ -404,6 +415,11 @@ public abstract class SingleValuesOptimizationRules {
 
     @Override default SingleValuesOptimizationRules.PruneSingleValueRule toRule() {
       return new SingleValuesOptimizationRules.PruneSingleValueRule(this) {
+        @Override public boolean matches(RelOptRuleCall call) {
+          final Project project = call.rel(2);
+          return super.matches(call) && project.getVariablesSet().isEmpty();
+        }
+
         @Override public void onMatch(RelOptRuleCall call) {
           final Join join = call.rel(0);
           final RelNode other = call.rel(1);

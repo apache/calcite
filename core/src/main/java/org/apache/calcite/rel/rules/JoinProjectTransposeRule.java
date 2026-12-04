@@ -36,6 +36,7 @@ import org.apache.calcite.rex.RexLocalRef;
 import org.apache.calcite.rex.RexNode;
 import org.apache.calcite.rex.RexProgram;
 import org.apache.calcite.rex.RexProgramBuilder;
+import org.apache.calcite.rex.RexUtil;
 import org.apache.calcite.sql.validate.SqlValidatorUtil;
 import org.apache.calcite.tools.RelBuilder;
 import org.apache.calcite.tools.RelBuilderFactory;
@@ -112,8 +113,48 @@ public class JoinProjectTransposeRule
 
   //~ Methods ----------------------------------------------------------------
 
+  /** Returns the Project on the left input that this rule pulls above the
+   * Join, or null if it pulls up none. */
+  private @Nullable Project getLeftProjectToPullUp(RelOptRuleCall call) {
+    final Join join = call.rel(0);
+    // Pull up only if 1) the rule works on outer joins, or
+    // 2) the input's projection doesn't generate nulls
+    if (!hasLeftChild(call)
+        || !config.isIncludeOuter()
+            && join.getJoinType().generatesNullsOnLeft()) {
+      return null;
+    }
+    final Project project = call.rel(1);
+    // Skip projects containing over clause
+    return project.containsOver() ? null : project;
+  }
+
+  /** Returns the Project on the right input that this rule pulls above the
+   * Join, or null if it pulls up none. */
+  private @Nullable Project getRightProjectToPullUp(RelOptRuleCall call) {
+    final Join join = call.rel(0);
+    if (!hasRightChild(call)
+        || !config.isIncludeOuter()
+            && join.getJoinType().generatesNullsOnRight()) {
+      return null;
+    }
+    final Project project = getRightChild(call);
+    return project.containsOver() ? null : project;
+  }
+
   @Override public boolean matches(RelOptRuleCall call) {
     Join join = call.rel(0);
+    final Project leftProject = getLeftProjectToPullUp(call);
+    final Project rightProject = getRightProjectToPullUp(call);
+    // This rule puts expressions in a RexProgram, which cannot contain a
+    // sub-query, and does not preserve correlation variables
+    if (RexUtil.SubQueryFinder.containsSubQuery(join)
+        || leftProject != null
+            && RexUtil.SubQueryFinder.containsSubQuery(leftProject)
+        || rightProject != null
+            && RexUtil.SubQueryFinder.containsSubQuery(rightProject)) {
+      return false;
+    }
     // SEMI/ANTI/LEFT_MARK join cannot be swapped.
     return join.getJoinType().projectsRight();
   }
@@ -121,41 +162,16 @@ public class JoinProjectTransposeRule
   @Override public void onMatch(RelOptRuleCall call) {
     final Join join = call.rel(0);
     final JoinRelType joinType = join.getJoinType();
-
-    Project leftProject;
-    Project rightProject;
-    RelNode leftJoinChild;
-    RelNode rightJoinChild;
-
-    // If 1) the rule works on outer joins, or
-    //    2) input's projection doesn't generate nulls
     final boolean includeOuter = config.isIncludeOuter();
-    if (hasLeftChild(call)
-        && (includeOuter || !joinType.generatesNullsOnLeft())) {
-      leftProject = call.rel(1);
-      leftJoinChild = getProjectChild(call, leftProject, true);
-    } else {
-      leftProject = null;
-      leftJoinChild = call.rel(1);
-    }
-    if (hasRightChild(call)
-        && (includeOuter || !joinType.generatesNullsOnRight())) {
-      rightProject = getRightChild(call);
-      rightJoinChild = getProjectChild(call, rightProject, false);
-    } else {
-      rightProject = null;
-      rightJoinChild = join.getRight();
-    }
 
-    // Skip projects containing over clause
-    if (leftProject != null && leftProject.containsOver()) {
-      leftProject = null;
-      leftJoinChild = join.getLeft();
-    }
-    if (rightProject != null && rightProject.containsOver()) {
-      rightProject = null;
-      rightJoinChild = join.getRight();
-    }
+    final Project leftProject = getLeftProjectToPullUp(call);
+    final RelNode leftJoinChild = leftProject == null
+        ? call.rel(1)
+        : getProjectChild(call, leftProject, true);
+    final Project rightProject = getRightProjectToPullUp(call);
+    final RelNode rightJoinChild = rightProject == null
+        ? join.getRight()
+        : getProjectChild(call, rightProject, false);
 
     if ((leftProject == null) && (rightProject == null)) {
       return;

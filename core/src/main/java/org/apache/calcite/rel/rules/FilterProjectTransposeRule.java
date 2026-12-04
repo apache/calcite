@@ -151,6 +151,31 @@ public class FilterProjectTransposeRule
 
   //~ Methods ----------------------------------------------------------------
 
+  @Override public boolean matches(RelOptRuleCall call) {
+    final Filter filter = call.rel(0);
+    final Project project = call.rel(1);
+    // This rule does not preserve correlation variables; see guideline 6 in RelRule
+    if (!filter.getVariablesSet().isEmpty()) {
+      return false;
+    }
+    // The rule rewrites the plan by putting the condition in a new Filter
+    // below the Project. In the condition, it replaces each field of the
+    // Project with the expression that computes the field. The new Filter does
+    // not declare the variables of the Project, so the result is valid only
+    // if none of these expressions uses them. The loop accepts only that
+    // case. For example, a field that the Project passes through is accepted,
+    // and a field computed by a correlated sub-query is rejected.
+    for (int i : RelOptUtil.InputFinder.bits(filter.getCondition())) {
+      if (RexUtil.containsCorrelation(project.getProjects().get(i),
+          project.getVariablesSet())) {
+        // Expression i uses a variable of the Project, directly or in a
+        // sub-query (ignoring variables declared by the sub-query)
+        return false;
+      }
+    }
+    return true;
+  }
+
   @Override public void onMatch(RelOptRuleCall call) {
     final Filter filter = call.rel(0);
     final Project project = call.rel(1);

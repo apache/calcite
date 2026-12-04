@@ -31,6 +31,7 @@ import org.apache.calcite.rex.RexBuilder;
 import org.apache.calcite.rex.RexNode;
 import org.apache.calcite.rex.RexProgram;
 import org.apache.calcite.rex.RexProgramBuilder;
+import org.apache.calcite.rex.RexUtil;
 import org.apache.calcite.sql.validate.SqlValidatorUtil;
 import org.apache.calcite.tools.RelBuilder;
 import org.apache.calcite.util.Pair;
@@ -72,6 +73,15 @@ public class SemiJoinProjectTransposeRule
   }
 
   //~ Methods ----------------------------------------------------------------
+
+  @Override public boolean matches(RelOptRuleCall call) {
+    final Join join = call.rel(0);
+    final Project project = call.rel(1);
+    // This rule puts expressions in a RexProgram, which cannot contain a
+    // sub-query, and does not preserve correlation variables
+    return !RexUtil.SubQueryFinder.containsSubQuery(join)
+        && !RexUtil.SubQueryFinder.containsSubQuery(project);
+  }
 
   @Override public void onMatch(RelOptRuleCall call) {
     final Join join = call.rel(0);

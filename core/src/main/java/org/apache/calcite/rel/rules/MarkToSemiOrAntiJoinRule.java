@@ -56,6 +56,16 @@ public class MarkToSemiOrAntiJoinRule
     super(config);
   }
 
+  @Override public boolean matches(RelOptRuleCall call) {
+    final Project project = call.rel(0);
+    final Filter filter = call.rel(1);
+    final Join join = call.rel(2);
+    // This rule does not preserve correlation variables; see guideline 6 in RelRule
+    return project.getVariablesSet().isEmpty()
+        && filter.getVariablesSet().isEmpty()
+        && join.getVariablesSet().isEmpty();
+  }
+
   @Override public void onMatch(RelOptRuleCall call) {
     final Project project = call.rel(0);
     final Filter filter = call.rel(1);

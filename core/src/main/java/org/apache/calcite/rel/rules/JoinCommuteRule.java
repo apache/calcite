@@ -101,7 +101,8 @@ public class JoinCommuteRule
   /**
    * Returns a relational expression with the inputs switched round. Does not
    * modify <code>join</code>. Returns null if the join cannot be swapped (for
-   * example, because it is an outer join).
+   * example, because it is an outer join, or because it declares correlation
+   * variables).
    *
    * @param join              join to be swapped
    * @param swapOuterJoins    whether outer joins should be swapped
@@ -112,6 +113,10 @@ public class JoinCommuteRule
       RelBuilder relBuilder) {
     final JoinRelType joinType = join.getJoinType();
     if (!swapOuterJoins && joinType != JoinRelType.INNER) {
+      return null;
+    }
+    // A swap does not preserve correlation variables; see guideline 6 in RelRule
+    if (!join.getVariablesSet().isEmpty()) {
       return null;
     }
     final RexBuilder rexBuilder = join.getCluster().getRexBuilder();
@@ -145,6 +150,10 @@ public class JoinCommuteRule
 
   @Override public boolean matches(RelOptRuleCall call) {
     Join join = call.rel(0);
+    // This rule does not preserve correlation variables; see guideline 6 in RelRule
+    if (!join.getVariablesSet().isEmpty()) {
+      return false;
+    }
     // SEMI and ANTI join cannot be swapped.
     if (!join.getJoinType().projectsRight()) {
       return false;

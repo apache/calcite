@@ -218,6 +218,12 @@ public abstract class DateRangeRules {
       }
     }
 
+    @Override public boolean matches(RelOptRuleCall call) {
+      final Filter filter = call.rel(0);
+      // This rule does not preserve correlation variables; see guideline 6 in RelRule
+      return filter.getVariablesSet().isEmpty();
+    }
+
     @Override public void onMatch(RelOptRuleCall call) {
       final Filter filter = call.rel(0);
       final RexBuilder rexBuilder = filter.getCluster().getRexBuilder();

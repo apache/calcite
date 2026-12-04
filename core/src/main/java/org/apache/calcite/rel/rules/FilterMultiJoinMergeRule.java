@@ -64,6 +64,12 @@ public class FilterMultiJoinMergeRule
 
   //~ Methods ----------------------------------------------------------------
 
+  @Override public boolean matches(RelOptRuleCall call) {
+    final Filter filter = call.rel(0);
+    // This rule does not preserve correlation variables; see guideline 6 in RelRule
+    return filter.getVariablesSet().isEmpty();
+  }
+
   @Override public void onMatch(RelOptRuleCall call) {
     Filter filter = call.rel(0);
     MultiJoin multiJoin = call.rel(1);

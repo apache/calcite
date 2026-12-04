@@ -23,7 +23,9 @@ import org.apache.calcite.adapter.enumerable.EnumerableLimit;
 import org.apache.calcite.adapter.enumerable.EnumerableLimitSort;
 import org.apache.calcite.adapter.enumerable.EnumerableRules;
 import org.apache.calcite.adapter.enumerable.EnumerableSort;
+import org.apache.calcite.avatica.util.TimeUnitRange;
 import org.apache.calcite.config.CalciteConnectionConfig;
+import org.apache.calcite.interpreter.Bindables;
 import org.apache.calcite.plan.Contexts;
 import org.apache.calcite.plan.RelOptCluster;
 import org.apache.calcite.plan.RelOptCost;
@@ -54,6 +56,7 @@ import org.apache.calcite.rel.core.Join;
 import org.apache.calcite.rel.core.JoinRelType;
 import org.apache.calcite.rel.core.Minus;
 import org.apache.calcite.rel.core.Project;
+import org.apache.calcite.rel.core.RelFactories;
 import org.apache.calcite.rel.core.TableScan;
 import org.apache.calcite.rel.core.Union;
 import org.apache.calcite.rel.hint.HintPredicates;
@@ -82,8 +85,10 @@ import org.apache.calcite.rel.rules.FilterAggregateTransposeRule;
 import org.apache.calcite.rel.rules.FilterFlattenCorrelatedConditionRule;
 import org.apache.calcite.rel.rules.FilterJoinRule;
 import org.apache.calcite.rel.rules.FilterMultiJoinMergeRule;
+import org.apache.calcite.rel.rules.FilterProjectTransposeRule;
 import org.apache.calcite.rel.rules.JoinAssociateRule;
 import org.apache.calcite.rel.rules.JoinCommuteRule;
+import org.apache.calcite.rel.rules.JoinPushThroughJoinRule;
 import org.apache.calcite.rel.rules.LoptOptimizeJoinRule;
 import org.apache.calcite.rel.rules.MeasureRules;
 import org.apache.calcite.rel.rules.MultiJoin;
@@ -114,6 +119,7 @@ import org.apache.calcite.rex.RexExecutorImpl;
 import org.apache.calcite.rex.RexInputRef;
 import org.apache.calcite.rex.RexLiteral;
 import org.apache.calcite.rex.RexNode;
+import org.apache.calcite.schema.SchemaPlus;
 import org.apache.calcite.sql.SqlAggFunction;
 import org.apache.calcite.sql.SqlBasicFunction;
 import org.apache.calcite.sql.SqlFunction;
@@ -131,10 +137,12 @@ import org.apache.calcite.sql.type.SqlTypeName;
 import org.apache.calcite.sql.util.SqlOperatorTables;
 import org.apache.calcite.sql.validate.SqlConformanceEnum;
 import org.apache.calcite.sql.validate.SqlMonotonicity;
+import org.apache.calcite.sql.validate.SqlValidatorUtil;
 import org.apache.calcite.sql2rel.RelDecorrelator;
 import org.apache.calcite.test.SqlToRelTestBase.CustomCorrelate;
 import org.apache.calcite.test.catalog.MockCatalogReader;
 import org.apache.calcite.test.catalog.MockCatalogReaderExtended;
+import org.apache.calcite.tools.Frameworks;
 import org.apache.calcite.tools.Program;
 import org.apache.calcite.tools.Programs;
 import org.apache.calcite.tools.RelBuilder;
@@ -144,6 +152,8 @@ import org.apache.calcite.util.DateString;
 import org.apache.calcite.util.Holder;
 import org.apache.calcite.util.ImmutableBitSet;
 import org.apache.calcite.util.Optionality;
+import org.apache.calcite.util.Pair;
+import org.apache.calcite.util.Util;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
@@ -165,9 +175,11 @@ import java.util.Locale;
 import java.util.function.Function;
 import java.util.function.Predicate;
 
+import static org.apache.calcite.test.Matchers.hasTree;
 import static org.apache.calcite.test.SqlToRelTestBase.NL;
 
 import static org.hamcrest.CoreMatchers.is;
+import static org.hamcrest.CoreMatchers.nullValue;
 import static org.hamcrest.CoreMatchers.sameInstance;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -13611,6 +13623,926 @@ class RelOptRulesTest extends RelOptTestBase {
     sql(sql)
         .withRule(CoreRules.PROJECT_MERGE)
         .checkUnchanged();
+  }
+
+  /** Converts {@code sql} to a plan that keeps its sub-queries. */
+  private static RelNode toRelWithSubQueries(String sql) {
+    return Fixtures.forSqlToRel().withSql(sql)
+        .withExpand(false).withDecorrelate(false).toRel();
+  }
+
+  /** Fires {@code rule} on {@code rel}, and describes each match of the
+   * operands of the rule: the matched relational expressions, and whether
+   * {@link RelOptRule#matches} accepted them. A relational expression that
+   * declares variables shows them, for example {@code LogicalFilter[$cor0]}. */
+  private static String describeMatches(RelNode rel, RelOptRule rule) {
+    final MockRelOptPlanner planner = new MockRelOptPlanner(Contexts.empty());
+    planner.addRule(rule);
+    planner.setRoot(rel);
+    planner.findBestExp();
+    final List<String> list = new ArrayList<>();
+    for (Pair<List<RelNode>, Boolean> match : planner.getMatches()) {
+      final List<String> rels =
+          Util.transform(match.left, r -> r.getRelTypeName()
+              + (r.getVariablesSet().isEmpty() ? "" : r.getVariablesSet()));
+      list.add(rels + (match.right ? " accepted" : " rejected"));
+    }
+    return String.join("; ", list);
+  }
+
+  /** As {@link #describeMatches(RelNode, RelOptRule)}, for the plan of
+   * {@code sql}, with sub-queries kept. */
+  private static String describeMatches(String sql, RelOptRule rule) {
+    return describeMatches(toRelWithSubQueries(sql), rule);
+  }
+
+  /** Returns {@code EXISTS (SELECT * FROM dept
+   * WHERE dept.deptno = v.key)}. */
+  private static RexNode existsDept(RelBuilder b, RexCorrelVariable v,
+      String key) {
+    return b.exists(b2 -> b2.scan("DEPT")
+        .filter(b2.equals(b2.field("DEPTNO"), b2.field(v, key)))
+        .build());
+  }
+
+  /** Adds a Filter that declares {@code $cor0} above the rows on top of the
+   * stack: {@code value > 5 AND EXISTS (SELECT * FROM dept
+   * WHERE dept.deptno = $cor0.key)}. */
+  private static RelBuilder filterWithVariable(RelBuilder b, String key,
+      String value) {
+    final Holder<RexCorrelVariable> v = Holder.empty();
+    b.variable(v::set);
+    final RexNode exists = existsDept(b, v.get(), key);
+    return b.filter(ImmutableSet.of(v.get().id),
+        b.greaterThan(b.field(value), b.literal(5)), exists);
+  }
+
+  /** As {@link #filterWithVariable(RelBuilder, String, String)}, for EMP
+   * rows: {@code sal > 5 AND EXISTS (SELECT * FROM dept
+   * WHERE dept.deptno = $cor0.deptno)}. */
+  private static RelBuilder filterWithVariable(RelBuilder b) {
+    return filterWithVariable(b, "DEPTNO", "SAL");
+  }
+
+  /** Adds a Project that declares {@code $cor0} above the rows on top of
+   * the stack: {@code SELECT key, value, EXISTS (SELECT * FROM dept
+   * WHERE dept.deptno = $cor0.key) AS b}. */
+  private static RelBuilder projectWithVariable(RelBuilder b, String key,
+      String value) {
+    final Holder<RexCorrelVariable> v = Holder.empty();
+    b.variable(v::set);
+    final RexNode exists = existsDept(b, v.get(), key);
+    return b.project(ImmutableList.of(b.field(key), b.field(value), exists),
+        ImmutableList.of(key, value, "B"), false,
+        ImmutableSet.of(v.get().id));
+  }
+
+  /** Pushes the EMP rows with {@code SUM(sal) OVER (PARTITION BY deptno)},
+   * computed by a Window. */
+  private static RelBuilder empWithWindow(RelBuilder b) {
+    b.scan("EMP");
+    final List<RexNode> fields = new ArrayList<>(b.fields());
+    fields.add(
+        b.aggregateCall(SqlStdOperatorTable.SUM, b.field("SAL"))
+            .over().partitionBy(b.field("DEPTNO")).toRex());
+    final HepPlanner planner =
+        new HepPlanner(HepProgram.builder()
+            .addRuleInstance(CoreRules.PROJECT_TO_LOGICAL_PROJECT_AND_WINDOW)
+            .build());
+    planner.setRoot(b.project(fields).build());
+    return b.push(planner.findBestExp());
+  }
+
+  /** Joins the two inputs on top of the stack, which have DEPTNO and ENAME
+   * on the left, and DEPTNO and DNAME on the right. The condition declares
+   * {@code $cor0}, for the joined row:
+   * {@code left.deptno = right.deptno AND EXISTS (SELECT * FROM bonus
+   * WHERE bonus.job = $cor0.dname AND bonus.ename = $cor0.ename)}. */
+  private static RelBuilder joinWithVariable(RelBuilder b,
+      JoinRelType joinType) {
+    final CorrelationId id = b.getCluster().createCorrel();
+    final RelDataType joinedRow =
+        SqlValidatorUtil.deriveJoinRowType(b.peek(1).getRowType(),
+            b.peek(0).getRowType(), JoinRelType.INNER, b.getTypeFactory(),
+            null, ImmutableList.of());
+    final RexBuilder rexBuilder = b.getRexBuilder();
+    final RexNode v = rexBuilder.makeCorrel(joinedRow, id);
+    final RexNode exists =
+        b.exists(b2 -> b2.scan("BONUS")
+            .filter(
+                b2.equals(b2.field("JOB"),
+                    rexBuilder.makeFieldAccess(v, "DNAME", true)),
+                b2.equals(b2.field("ENAME"),
+                    rexBuilder.makeFieldAccess(v, "ENAME", true)))
+            .build());
+    return b.join(joinType,
+        b.and(b.equals(b.field(2, 0, "DEPTNO"), b.field(2, 1, "DEPTNO")),
+            exists),
+        ImmutableSet.of(id));
+  }
+
+  /** Pushes a MultiJoin of EMP and DEPT. */
+  private static RelBuilder empDeptMultiJoin(RelBuilder b) {
+    final RelNode join = b.scan("EMP").scan("DEPT")
+        .join(JoinRelType.INNER,
+            b.equals(b.field(2, 0, "DEPTNO"), b.field(2, 1, "DEPTNO")))
+        .build();
+    final HepPlanner planner =
+        new HepPlanner(HepProgram.builder()
+            .addRuleInstance(CoreRules.JOIN_TO_MULTI_JOIN).build());
+    planner.setRoot(join);
+    return b.push(planner.findBestExp());
+  }
+
+  /** Pushes EMP LEFT MARK JOIN DEPT ON emp.deptno = dept.deptno. */
+  private static RelBuilder empDeptMarkJoin(RelBuilder b) {
+    return b.scan("EMP").scan("DEPT")
+        .join(JoinRelType.LEFT_MARK,
+            b.equals(b.field(2, 0, "DEPTNO"), b.field(2, 1, "DEPTNO")));
+  }
+
+  /** Returns the marker field of the LEFT MARK join on top of the stack. */
+  private static RexNode marker(RelBuilder b) {
+    return b.field(b.peek().getRowType().getFieldCount() - 1);
+  }
+
+  /** Returns a RelBuilder whose schema has the scott tables and BEATLES, a
+   * table that accepts filters and projects. */
+  private static RelBuilder builderWithFilterableTable() {
+    final SchemaPlus scott =
+        CalciteAssert.addSchema(Frameworks.createRootSchema(true),
+            CalciteAssert.SchemaSpec.SCOTT);
+    scott.add("BEATLES",
+        new ScannableTableTest.BeatlesProjectableFilterableTable(
+            new StringBuilder(), false));
+    return RelBuilder.create(
+        Frameworks.newConfigBuilder().defaultSchema(scott).build());
+  }
+
+  /** Test cases of
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7966">[CALCITE-7966]
+   * Many optimizer rules produce invalid plans when a Project, Filter or Join
+   * has a correlated sub-query</a>.
+   *
+   * <p>In each query, a Filter declares {@code $cor0}, the variable of the
+   * EXISTS sub-query. Each rule matches the Filter, and rejects it. */
+  @Test void testRulesRejectFilterWithVariable() {
+    final String exists =
+        "exists (select 1 from dept d where d.deptno = t.deptno)";
+
+    final String filterOnScan = "select t.ename from emp t where " + exists;
+    for (RelOptRule rule
+        : Arrays.asList(CoreRules.PROJECT_FILTER_TRANSPOSE,
+            CoreRules.PROJECT_FILTER_TRANSPOSE_WHOLE_EXPRESSIONS,
+            CoreRules.PROJECT_FILTER_TRANSPOSE_WHOLE_PROJECT_EXPRESSIONS)) {
+      assertThat(describeMatches(filterOnScan, rule),
+          is("[LogicalProject, LogicalFilter[$cor0]] rejected"));
+    }
+
+    // FILTER_PROJECT_TRANSPOSE does not match a Filter that contains a
+    // correlation variable; this rule has no such operand predicate
+    final RelOptRule filterProjectTranspose =
+        FilterProjectTransposeRule.Config.DEFAULT
+            .withOperandFor(Filter.class, f -> true, Project.class, p -> true)
+            .toRule();
+    final String filterOnProject =
+        "select * from (select ename, deptno from emp) t where " + exists;
+    assertThat(describeMatches(filterOnProject, filterProjectTranspose),
+        is("[LogicalFilter[$cor0], LogicalProject] rejected"));
+
+    final String filterOnAggregate = "select * from (\n"
+        + "  select deptno, count(*) as c from emp group by deptno) t\n"
+        + "where " + exists;
+    assertThat(
+        describeMatches(filterOnAggregate,
+            CoreRules.FILTER_AGGREGATE_TRANSPOSE),
+        is("[LogicalFilter[$cor0], LogicalAggregate] rejected"));
+
+    final String filterOnUnion = "select * from (\n"
+        + "  select deptno from emp union all select deptno from dept) t\n"
+        + "where " + exists;
+    assertThat(
+        describeMatches(filterOnUnion, CoreRules.FILTER_SET_OP_TRANSPOSE),
+        is("[LogicalFilter[$cor0], LogicalUnion] rejected"));
+
+    // The input has only rows with "sal > 1000", so the rule can simplify
+    // "t.sal > 500" to TRUE. It rejects the Filter with the variable, and
+    // accepts the Filter below it.
+    final String reducible = "select t.ename\n"
+        + "from (select * from emp where sal > 1000) t\n"
+        + "where t.sal > 500 and " + exists;
+    assertThat(
+        describeMatches(reducible, CoreRules.FILTER_REDUCE_EXPRESSIONS),
+        is("[LogicalFilter[$cor0]] rejected; [LogicalFilter] accepted"));
+
+    // The rule can push "t.sal > 5" into the left input of the Correlate,
+    // but the EXISTS stays above it
+    final String filterOnCorrelate = "select * from emp t,\n"
+        + "  lateral (select * from bonus b where b.ename = t.ename)\n"
+        + "where t.sal > 5 and " + exists;
+    assertThat(describeMatches(filterOnCorrelate, CoreRules.FILTER_CORRELATE),
+        is("[LogicalFilter[$cor1], LogicalCorrelate[$cor0]] rejected"));
+
+    // "tfrt" is a table function of MockSqlOperatorTable
+    final String filterOnTableFunction = "select *\n"
+        + "from table(tfrt(cursor(select name from dept))) t\n"
+        + "where exists (select 1 from emp e where e.ename = t.name)";
+    assertThat(
+        describeMatches(filterOnTableFunction,
+            CoreRules.FILTER_TABLE_FUNCTION_TRANSPOSE),
+        is("[LogicalFilter[$cor0], LogicalTableFunctionScan] rejected"));
+  }
+
+  /** Test cases of
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7966">[CALCITE-7966]
+   * Many optimizer rules produce invalid plans when a Project, Filter or Join
+   * has a correlated sub-query</a>.
+   *
+   * <p>As {@link #testRulesRejectFilterWithVariable()}, for plans that SQL
+   * does not produce, such as a Filter directly above another Filter or
+   * above a Sort without LIMIT. In each plan, a Filter declares
+   * {@code $cor0}, except in one plan where the Filter has an uncorrelated
+   * sub-query. Each rule matches the Filter, and rejects it. */
+  @Test void testRulesRejectFilterWithVariableInBuiltPlan() {
+    final RelNode filterOnFilter =
+        relFn(b ->
+            filterWithVariable(
+                b.scan("EMP")
+                    .filter(b.greaterThan(b.field("EMPNO"), b.literal(0))))
+                .build()).toRel();
+    assertThat(describeMatches(filterOnFilter, CoreRules.FILTER_MERGE),
+        is("[LogicalFilter[$cor0], LogicalFilter] rejected"));
+
+    final RelNode filterUnderFilter =
+        relFn(b ->
+            filterWithVariable(b.scan("EMP"))
+                .filter(b.greaterThan(b.field("EMPNO"), b.literal(0)))
+                .build()).toRel();
+    assertThat(describeMatches(filterUnderFilter, CoreRules.FILTER_MERGE),
+        is("[LogicalFilter, LogicalFilter[$cor0]] rejected"));
+
+    final RelNode filterOnSort =
+        relFn(b -> filterWithVariable(b.scan("EMP").sort(0)).build()).toRel();
+    assertThat(describeMatches(filterOnSort, CoreRules.FILTER_SORT_TRANSPOSE),
+        is("[LogicalFilter[$cor0], LogicalSort] rejected"));
+
+    final RelNode filterOnSample =
+        relFn(b ->
+            filterWithVariable(
+                b.scan("EMP").sample(true, new BigDecimal("0.5"), null))
+                .build()).toRel();
+    assertThat(
+        describeMatches(filterOnSample, CoreRules.FILTER_SAMPLE_TRANSPOSE),
+        is("[LogicalFilter[$cor0], Sample] rejected"));
+
+    final RelNode aggregateOnFilter =
+        relFn(b ->
+            filterWithVariable(b.scan("EMP"))
+                .aggregate(b.groupKey(), b.countStar("C"))
+                .build()).toRel();
+    for (RelOptRule rule
+        : Arrays.asList(CoreRules.AGGREGATE_FILTER_TRANSPOSE,
+            CoreRules.AGGREGATE_FILTER_TO_FILTERED_AGGREGATE)) {
+      assertThat(describeMatches(aggregateOnFilter, rule),
+          is("[LogicalAggregate, LogicalFilter[$cor0]] rejected"));
+    }
+
+    // The right input of a Correlate is a Filter that declares $cor1, for
+    // an inner EXISTS, and also compares an expression to $cor0, the
+    // variable of the Correlate. RelDecorrelator sees this shape when a
+    // nested sub-query has not been removed yet.
+    final RelNode correlateOnFilter =
+        relFn(b -> {
+          b.scan("EMP");
+          final Holder<RexCorrelVariable> v0 = Holder.empty();
+          b.variable(v0::set);
+          b.scan("DEPT");
+          final Holder<RexCorrelVariable> v1 = Holder.empty();
+          b.variable(v1::set);
+          final RexNode exists =
+              b.exists(b2 -> b2.scan("BONUS")
+                  .filter(
+                      b2.equals(b2.field("JOB"),
+                          b2.field(v1.get(), "DNAME")))
+                  .build());
+          final RexNode deptnoPlusOne =
+              b.call(SqlStdOperatorTable.PLUS, b.field("DEPTNO"),
+                  b.literal(1));
+          return b.filter(ImmutableSet.of(v1.get().id),
+                  b.equals(deptnoPlusOne, b.field(v0.get(), "DEPTNO")),
+                  exists)
+              .correlate(JoinRelType.SEMI, v0.get().id,
+                  b.field(2, 0, "DEPTNO"))
+              .build();
+        }).toRel();
+    assertThat(
+        describeMatches(correlateOnFilter,
+            FilterFlattenCorrelatedConditionRule.Config.DEFAULT.toRule()),
+        is("[LogicalFilter[$cor1]] rejected"));
+
+    final RelNode filterOnWindow =
+        relFn(b -> filterWithVariable(empWithWindow(b)).build()).toRel();
+    assertThat(
+        describeMatches(filterOnWindow, CoreRules.FILTER_WINDOW_TRANSPOSE),
+        is("[LogicalFilter[$cor0], LogicalWindow] rejected"));
+
+    // BEATLES accepts filters, so the rule could push the condition into
+    // the scan
+    final RelBuilder builder = builderWithFilterableTable();
+    final RelNode filterOnFilterableScan =
+        filterWithVariable(builder.scan("BEATLES"), "i", "k").build();
+    assertThat(describeMatches(filterOnFilterableScan, CoreRules.FILTER_SCAN),
+        is("[LogicalFilter[$cor0], LogicalTableScan] rejected"));
+
+    // The rule also rejects an uncorrelated sub-query: in the filters of the
+    // scan, sub-query removal could not find it
+    final RelNode filterWithSubQueryOnFilterableScan =
+        builder.scan("BEATLES")
+            .filter(builder.exists(b2 -> b2.scan("DEPT").build()))
+            .build();
+    assertThat(
+        describeMatches(filterWithSubQueryOnFilterableScan,
+            CoreRules.FILTER_SCAN),
+        is("[LogicalFilter, LogicalTableScan] rejected"));
+
+    // A converter rule. Converter rules match only the NONE convention,
+    // which plans from RelBuilder have and plans from SQL here do not.
+    final RelNode filterOnScan =
+        relFn(b -> filterWithVariable(b.scan("EMP")).build()).toRel();
+    assertThat(
+        describeMatches(filterOnScan, Bindables.BINDABLE_FILTER_RULE),
+        is("[LogicalFilter[$cor0]] rejected"));
+
+    final RelNode filterOnMultiJoin =
+        relFn(b -> filterWithVariable(empDeptMultiJoin(b)).build()).toRel();
+    assertThat(
+        describeMatches(filterOnMultiJoin, CoreRules.FILTER_MULTI_JOIN_MERGE),
+        is("[LogicalFilter[$cor0], MultiJoin] rejected"));
+
+    // The rule could replace "EXTRACT(YEAR FROM hiredate) = 1981" with a
+    // range on HIREDATE
+    final RelNode filterOnYear =
+        relFn(b -> {
+          b.scan("EMP");
+          final Holder<RexCorrelVariable> v = Holder.empty();
+          b.variable(v::set);
+          final RexNode year =
+              b.call(SqlStdOperatorTable.EXTRACT,
+                  b.literal(TimeUnitRange.YEAR), b.field("HIREDATE"));
+          return b.filter(ImmutableSet.of(v.get().id),
+                  b.equals(year, b.literal(1981)),
+                  existsDept(b, v.get(), "DEPTNO"))
+              .build();
+        }).toRel();
+    assertThat(
+        describeMatches(filterOnYear, DateRangeRules.FILTER_INSTANCE),
+        is("[LogicalFilter[$cor0]] rejected"));
+
+    // A semi-join of the Filter and DEPT; and a semi-join that declares
+    // $cor0, of another Filter and DEPT
+    final RelNode semiJoinOfFilter =
+        relFn(b ->
+            filterWithVariable(b.scan("EMP"))
+                .scan("DEPT")
+                .semiJoin(
+                    b.equals(b.field(2, 0, "DEPTNO"),
+                        b.field(2, 1, "DEPTNO")))
+                .build()).toRel();
+    assertThat(
+        describeMatches(semiJoinOfFilter,
+            CoreRules.SEMI_JOIN_FILTER_TRANSPOSE),
+        is("[LogicalJoin, LogicalFilter[$cor0]] rejected"));
+    final RelNode semiJoinWithVariableOfFilter =
+        relFn(b ->
+            joinWithVariable(
+                b.scan("EMP")
+                    .filter(b.greaterThan(b.field("SAL"), b.literal(5)))
+                    .scan("DEPT"),
+                JoinRelType.SEMI)
+                .build()).toRel();
+    assertThat(
+        describeMatches(semiJoinWithVariableOfFilter,
+            CoreRules.SEMI_JOIN_FILTER_TRANSPOSE),
+        is("[LogicalJoin[$cor0], LogicalFilter] rejected"));
+  }
+
+  /** Test cases of
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7966">[CALCITE-7966]
+   * Many optimizer rules produce invalid plans when a Project, Filter or Join
+   * has a correlated sub-query</a>.
+   *
+   * <p>As {@link #testRulesRejectProjectWithVariable()}, for plans that SQL
+   * does not produce, such as a Project directly above a Window. In each
+   * plan, a Project, a Filter or a Join declares {@code $cor0}. Each rule
+   * matches that node, and rejects it. */
+  @Test void testRulesRejectProjectWithVariableInBuiltPlan() {
+    final RelNode projectOnWindow =
+        relFn(b ->
+            projectWithVariable(empWithWindow(b), "DEPTNO", "SAL").build())
+            .toRel();
+    assertThat(
+        describeMatches(projectOnWindow, CoreRules.PROJECT_WINDOW_TRANSPOSE),
+        is("[LogicalProject[$cor0], LogicalWindow] rejected"));
+
+    // BEATLES accepts projects, so the rule could push the Project into the
+    // scan
+    final RelBuilder builder = builderWithFilterableTable();
+    final RelNode projectOnProjectableScan =
+        projectWithVariable(builder.scan("BEATLES"), "i", "k").build();
+    assertThat(
+        describeMatches(projectOnProjectableScan,
+            CoreRules.PROJECT_TABLE_SCAN),
+        is("[LogicalProject[$cor0], LogicalTableScan] rejected"));
+
+    // A semi-join of the Project and DEPT; and a semi-join that declares
+    // $cor0, of another Project and DEPT
+    final RelNode semiJoinOfProject =
+        relFn(b ->
+            projectWithVariable(b.scan("EMP"), "DEPTNO", "SAL")
+                .scan("DEPT")
+                .semiJoin(
+                    b.equals(b.field(2, 0, "DEPTNO"),
+                        b.field(2, 1, "DEPTNO")))
+                .build()).toRel();
+    assertThat(
+        describeMatches(semiJoinOfProject,
+            CoreRules.SEMI_JOIN_PROJECT_TRANSPOSE),
+        is("[LogicalJoin, LogicalProject[$cor0]] rejected"));
+    final RelNode semiJoinWithVariableOfProject =
+        relFn(b -> {
+          b.scan("EMP");
+          return joinWithVariable(
+              b.project(b.field("EMPNO"), b.field("ENAME"),
+                      b.field("DEPTNO"))
+                  .scan("DEPT"),
+              JoinRelType.SEMI)
+              .build();
+        }).toRel();
+    assertThat(
+        describeMatches(semiJoinWithVariableOfProject,
+            CoreRules.SEMI_JOIN_PROJECT_TRANSPOSE),
+        is("[LogicalJoin[$cor0], LogicalProject] rejected"));
+
+    final RelNode projectOnMultiJoin =
+        relFn(b ->
+            projectWithVariable(empDeptMultiJoin(b), "DEPTNO", "SAL")
+                .build()).toRel();
+    assertThat(
+        describeMatches(projectOnMultiJoin,
+            CoreRules.PROJECT_MULTI_JOIN_MERGE),
+        is("[LogicalProject[$cor0], MultiJoin] rejected"));
+
+    // A Project and a Filter above a LEFT MARK join, each with a variable in
+    // a different node
+    final RelNode projectOnMarkJoin =
+        relFn(b -> {
+          empDeptMarkJoin(b).filter(marker(b));
+          return projectWithVariable(b, "DEPTNO", "SAL").build();
+        }).toRel();
+    final RelNode filterOnMarkJoin =
+        relFn(b -> {
+          empDeptMarkJoin(b);
+          final RexNode marker = marker(b);
+          final Holder<RexCorrelVariable> v = Holder.empty();
+          b.variable(v::set);
+          return b.filter(ImmutableSet.of(v.get().id), marker,
+                  existsDept(b, v.get(), "DEPTNO"))
+              .project(b.field("DEPTNO"), b.field("SAL"))
+              .build();
+        }).toRel();
+    final RelNode markJoinWithVariable =
+        relFn(b -> {
+          b.scan("EMP").scan("DEPT");
+          joinWithVariable(b, JoinRelType.LEFT_MARK);
+          return b.filter(marker(b))
+              .project(b.field("DEPTNO"), b.field("SAL"))
+              .build();
+        }).toRel();
+    assertThat(
+        describeMatches(projectOnMarkJoin,
+            CoreRules.MARK_TO_SEMI_OR_ANTI_JOIN_RULE),
+        is("[LogicalProject[$cor0], LogicalFilter, LogicalJoin] rejected"));
+    assertThat(
+        describeMatches(filterOnMarkJoin,
+            CoreRules.MARK_TO_SEMI_OR_ANTI_JOIN_RULE),
+        is("[LogicalProject, LogicalFilter[$cor0], LogicalJoin] rejected"));
+    assertThat(
+        describeMatches(markJoinWithVariable,
+            CoreRules.MARK_TO_SEMI_OR_ANTI_JOIN_RULE),
+        is("[LogicalProject, LogicalFilter, LogicalJoin[$cor0]] rejected"));
+
+    // A Join with a single-row Values input, on each side, without and with
+    // a Project above the Values
+    final RelNode joinWithValuesRight =
+        relFn(b -> {
+          b.scan("EMP").values(new String[] {"DEPTNO", "DNAME"}, 10, "x");
+          return joinWithVariable(b, JoinRelType.INNER).build();
+        }).toRel();
+    assertThat(
+        describeMatches(joinWithValuesRight,
+            SingleValuesOptimizationRules.JOIN_RIGHT_INSTANCE),
+        is("[LogicalJoin[$cor0], LogicalTableScan, LogicalValues] rejected"));
+    final RelNode joinWithValuesLeft =
+        relFn(b -> {
+          b.values(new String[] {"ENAME", "DEPTNO"}, "x", 10).scan("DEPT");
+          return joinWithVariable(b, JoinRelType.INNER).build();
+        }).toRel();
+    assertThat(
+        describeMatches(joinWithValuesLeft,
+            SingleValuesOptimizationRules.JOIN_LEFT_INSTANCE),
+        is("[LogicalJoin[$cor0], LogicalValues, LogicalTableScan] rejected"));
+    final RelNode joinWithProjectOfValuesLeft =
+        relFn(b -> {
+          b.values(new String[] {"DEPTNO", "SAL"}, 10, 100);
+          projectWithVariable(b, "DEPTNO", "SAL").scan("EMP");
+          return b.join(JoinRelType.INNER,
+                  b.equals(b.field(2, 0, "DEPTNO"), b.field(2, 1, "DEPTNO")))
+              .build();
+        }).toRel();
+    assertThat(
+        describeMatches(joinWithProjectOfValuesLeft,
+            SingleValuesOptimizationRules.JOIN_LEFT_PROJECT_INSTANCE),
+        is("[LogicalJoin, LogicalProject[$cor0], LogicalValues, "
+            + "LogicalTableScan] rejected"));
+    final RelNode joinWithProjectOfValuesRight =
+        relFn(b -> {
+          b.scan("EMP").values(new String[] {"DEPTNO", "SAL"}, 10, 100);
+          projectWithVariable(b, "DEPTNO", "SAL");
+          return b.join(JoinRelType.INNER,
+                  b.equals(b.field(2, 0, "DEPTNO"), b.field(2, 1, "DEPTNO")))
+              .build();
+        }).toRel();
+    assertThat(
+        describeMatches(joinWithProjectOfValuesRight,
+            SingleValuesOptimizationRules.JOIN_RIGHT_PROJECT_INSTANCE),
+        is("[LogicalJoin, LogicalTableScan, LogicalProject[$cor0], "
+            + "LogicalValues] rejected"));
+  }
+
+  /** Test cases of
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7966">[CALCITE-7966]
+   * Many optimizer rules produce invalid plans when a Project, Filter or Join
+   * has a correlated sub-query</a>.
+   *
+   * <p>In each query, a Project declares {@code $cor0}, the variable of the
+   * EXISTS sub-query in the SELECT clause. Each rule matches the Project, and
+   * rejects it, except in one case that the rule can rewrite correctly:
+   * FILTER_PROJECT_TRANSPOSE accepts a condition on a field that the Project
+   * passes through. */
+  @Test void testRulesRejectProjectWithVariable() {
+    final String projectOnFilter = "select e.ename,\n"
+        + "  exists (select 1 from dept d where d.deptno = e.deptno)\n"
+        + "from emp e\n"
+        + "where e.sal > 1000";
+    for (RelOptRule rule
+        : Arrays.asList(CoreRules.PROJECT_FILTER_TRANSPOSE,
+            CoreRules.PROJECT_FILTER_TRANSPOSE_WHOLE_EXPRESSIONS,
+            CoreRules.PROJECT_FILTER_TRANSPOSE_WHOLE_PROJECT_EXPRESSIONS)) {
+      assertThat(describeMatches(projectOnFilter, rule),
+          is("[LogicalProject[$cor0], LogicalFilter] rejected"));
+    }
+
+    final String filterOnProject = "select * from (\n"
+        + "  select e.ename,\n"
+        + "    exists (select 1 from dept d where d.deptno = e.deptno) as b\n"
+        + "  from emp e) t\n"
+        + "where t.b";
+    assertThat(
+        describeMatches(filterOnProject, CoreRules.FILTER_PROJECT_TRANSPOSE),
+        is("[LogicalFilter, LogicalProject[$cor0]] rejected"));
+
+    // The condition reads only "t.deptno", which the Project passes through,
+    // and not the sub-query. The rule moves the Filter below the Project,
+    // and the Project still declares $cor0.
+    final String filterOnPassThrough = "select * from (\n"
+        + "  select e.deptno,\n"
+        + "    exists (select 1 from dept d where d.deptno = e.deptno) as b\n"
+        + "  from emp e) t\n"
+        + "where t.deptno = 10";
+    assertThat(
+        describeMatches(filterOnPassThrough,
+            CoreRules.FILTER_PROJECT_TRANSPOSE),
+        is("[LogicalFilter, LogicalProject[$cor0]] accepted"));
+    final HepPlanner planner =
+        new HepPlanner(HepProgram.builder()
+            .addRuleInstance(CoreRules.FILTER_PROJECT_TRANSPOSE).build());
+    planner.setRoot(toRelWithSubQueries(filterOnPassThrough));
+    final String expected = ""
+        + "LogicalProject(DEPTNO=[$0], B=[$1])\n"
+        + "  LogicalProject(variablesSet=[[$cor0]], DEPTNO=[$7], B=[EXISTS({\n"
+        + "LogicalFilter(condition=[=($0, $cor0.DEPTNO)])\n"
+        + "  LogicalTableScan(table=[[CATALOG, SALES, DEPT]])\n"
+        + "})])\n"
+        + "    LogicalFilter(condition=[=($7, 10)])\n"
+        + "      LogicalTableScan(table=[[CATALOG, SALES, EMP]])\n";
+    assertThat(planner.findBestExp(), hasTree(expected));
+
+    // The sub-query reads "d.name", a field of the right input of the Join
+    final String projectOnJoin = "select e.ename,\n"
+        + "  exists (select 1 from bonus b where b.job = d.name)\n"
+        + "from emp e join dept d on e.deptno = d.deptno";
+    assertThat(
+        describeMatches(projectOnJoin, CoreRules.PROJECT_JOIN_TRANSPOSE),
+        is("[LogicalProject[$cor0], LogicalJoin] rejected"));
+    assertThat(
+        describeMatches(projectOnJoin, CoreRules.JOIN_ON_UNIQUE_TO_SEMI_JOIN),
+        is("[LogicalProject[$cor0], LogicalJoin, LogicalTableScan, "
+            + "LogicalTableScan] rejected"));
+
+    final String projectOnLeftJoin = "select e.ename,\n"
+        + "  exists (select 1 from bonus b where b.job = d.name)\n"
+        + "from emp e left join dept d on e.deptno = d.deptno";
+    assertThat(
+        describeMatches(projectOnLeftJoin, CoreRules.PROJECT_JOIN_REMOVE),
+        is("[LogicalProject[$cor0], LogicalJoin] rejected"));
+
+    final String projectOnAggregateJoin = "select e.ename,\n"
+        + "  exists (select 1 from bonus b where b.job = d.name)\n"
+        + "from emp e join (\n"
+        + "  select deptno, max(name) as name from dept group by deptno) d\n"
+        + "on e.deptno = d.deptno";
+    assertThat(
+        describeMatches(projectOnAggregateJoin, CoreRules.PROJECT_TO_SEMI_JOIN),
+        is("[LogicalProject[$cor0], LogicalJoin, LogicalTableScan, "
+            + "LogicalAggregate] rejected"));
+
+    final String projectOnAggregate = "select t.deptno,\n"
+        + "  exists (select 1 from dept d where d.deptno = t.deptno)\n"
+        + "from (select deptno, count(*) as c from emp group by deptno) t";
+    assertThat(
+        describeMatches(projectOnAggregate, CoreRules.PROJECT_AGGREGATE_MERGE),
+        is("[LogicalProject[$cor0], LogicalAggregate] rejected"));
+
+    // The Aggregate groups by the literal "k" of the Project
+    final String aggregateOnLiteralKey = "select k, b, count(*)\n"
+        + "from (\n"
+        + "  select 1 as k,\n"
+        + "    exists (select 1 from dept d where d.deptno = t.deptno) as b\n"
+        + "  from emp t)\n"
+        + "group by k, b";
+    assertThat(
+        describeMatches(aggregateOnLiteralKey,
+            AggregateProjectConstantToDummyJoinRule.Config.DEFAULT.toRule()),
+        is("[LogicalAggregate, LogicalProject[$cor0]] rejected"));
+
+    final String projectOnUnion = "select t.deptno,\n"
+        + "  exists (select 1 from dept d where d.deptno = t.deptno)\n"
+        + "from (select deptno from emp union all select deptno from dept) t";
+    assertThat(
+        describeMatches(projectOnUnion, CoreRules.PROJECT_SET_OP_TRANSPOSE),
+        is("[LogicalProject[$cor0], LogicalUnion] rejected"));
+
+    final String projectOnCorrelate = "select t.ename,\n"
+        + "  exists (select 1 from dept d where d.deptno = t.deptno)\n"
+        + "from emp t,\n"
+        + "  lateral (select * from bonus b where b.ename = t.ename)";
+    assertThat(
+        describeMatches(projectOnCorrelate,
+            CoreRules.PROJECT_CORRELATE_TRANSPOSE),
+        is("[LogicalProject[$cor1], LogicalCorrelate[$cor0]] rejected"));
+
+    final String projectWithWindow = "select t.ename,\n"
+        + "  sum(t.sal) over (partition by t.deptno),\n"
+        + "  exists (select 1 from dept d where d.deptno = t.deptno)\n"
+        + "from emp t";
+    for (RelOptRule rule
+        : Arrays.asList(CoreRules.PROJECT_OVER_SUM_TO_SUM0_RULE,
+            CoreRules.PROJECT_TO_LOGICAL_PROJECT_AND_WINDOW)) {
+      assertThat(describeMatches(projectWithWindow, rule),
+          is("[LogicalProject[$cor0]] rejected"));
+    }
+
+    // The input has only rows with "sal > 1000", so the rule can simplify
+    // "t.sal > 1000" to TRUE. It rejects the Project with the variable, and
+    // accepts the Project below it.
+    final String reducible = "select t.sal > 1000,\n"
+        + "  exists (select 1 from dept d where d.deptno = t.deptno)\n"
+        + "from (select * from emp where sal > 1000) t";
+    assertThat(
+        describeMatches(reducible, CoreRules.PROJECT_REDUCE_EXPRESSIONS),
+        is("[LogicalProject[$cor0]] rejected; [LogicalProject] accepted"));
+
+    // The Project is the left input of the Join
+    final String joinOnProject = "select * from (\n"
+        + "  select t.deptno,\n"
+        + "    exists (select 1 from dept d where d.deptno = t.deptno) as b\n"
+        + "  from emp t) x\n"
+        + "join dept y on x.deptno = y.deptno";
+    for (RelOptRule rule
+        : Arrays.asList(CoreRules.JOIN_PROJECT_LEFT_TRANSPOSE,
+            CoreRules.JOIN_PROJECT_LEFT_TRANSPOSE_INCLUDE_OUTER)) {
+      assertThat(describeMatches(joinOnProject, rule),
+          is("[LogicalJoin, LogicalProject[$cor0]] rejected"));
+    }
+
+    // The Project is the right input of the Join
+    final String joinOnRightProject = "select * from dept y join (\n"
+        + "  select t.deptno,\n"
+        + "    exists (select 1 from dept d where d.deptno = t.deptno) as b\n"
+        + "  from emp t) x\n"
+        + "on x.deptno = y.deptno";
+    for (RelOptRule rule
+        : Arrays.asList(CoreRules.JOIN_PROJECT_RIGHT_TRANSPOSE,
+            CoreRules.JOIN_PROJECT_RIGHT_TRANSPOSE_INCLUDE_OUTER)) {
+      assertThat(describeMatches(joinOnRightProject, rule),
+          is("[LogicalJoin, LogicalTableScan, LogicalProject[$cor0]] "
+              + "rejected"));
+    }
+  }
+
+  /** Test cases of
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7966">[CALCITE-7966]
+   * Many optimizer rules produce invalid plans when a Project, Filter or Join
+   * has a correlated sub-query</a>.
+   *
+   * <p>The Join declares {@code $cor0}, the variable of the EXISTS sub-query
+   * in the ON clause. Each rule matches the Join, and rejects it. */
+  @Test void testRulesRejectJoinWithVariable() {
+    final String sql = "select e.ename from emp e join dept d\n"
+        + "on e.deptno = d.deptno\n"
+        + "and exists (select 1 from bonus b where b.job = d.name)";
+    assertThat(describeMatches(sql, CoreRules.PROJECT_JOIN_TRANSPOSE),
+        is("[LogicalProject, LogicalJoin[$cor0]] rejected"));
+    assertThat(describeMatches(sql, CoreRules.JOIN_ON_UNIQUE_TO_SEMI_JOIN),
+        is("[LogicalProject, LogicalJoin[$cor0], LogicalTableScan, "
+            + "LogicalTableScan] rejected"));
+    for (RelOptRule rule
+        : Arrays.asList(CoreRules.JOIN_EXTRACT_FILTER,
+            CoreRules.JOIN_ADD_REDUNDANT_SEMI_JOIN,
+            CoreRules.JOIN_TO_CORRELATE)) {
+      assertThat(describeMatches(sql, rule),
+          is("[LogicalJoin[$cor0]] rejected"));
+    }
+    for (RelOptRule rule
+        : Arrays.asList(CoreRules.JOIN_TO_MULTI_JOIN,
+            CoreRules.JOIN_TO_HYPER_GRAPH)) {
+      assertThat(describeMatches(sql, rule),
+          is("[LogicalJoin[$cor0], LogicalTableScan, LogicalTableScan] "
+              + "rejected"));
+    }
+    for (RelOptRule rule
+        : Arrays.asList(CoreRules.JOIN_COMMUTE,
+            CoreRules.JOIN_COMMUTE_OUTER)) {
+      assertThat(describeMatches(sql, rule),
+          is("[LogicalJoin[$cor0]] rejected"));
+    }
+    // JoinCommuteRule.swap, which other code can call, does not swap the
+    // Join either
+    final Join join = (Join) toRelWithSubQueries(sql).getInput(0);
+    assertThat(
+        JoinCommuteRule.swap(join, true,
+            RelFactories.LOGICAL_BUILDER.create(join.getCluster(), null)),
+        nullValue());
+
+    final String rightJoin = "select e.ename from emp e right join dept d\n"
+        + "on e.deptno = d.deptno\n"
+        + "and exists (select 1 from bonus b where b.job = d.name)";
+    assertThat(
+        describeMatches(rightJoin, CoreRules.JOIN_COMMUTE_RIGHT_TO_LEFT),
+        is("[LogicalJoin[$cor0]] rejected"));
+
+    final String fullJoin = "select e.ename from emp e full join dept d\n"
+        + "on e.deptno = d.deptno\n"
+        + "and exists (select 1 from bonus b where b.job = d.name)";
+    assertThat(
+        describeMatches(fullJoin, CoreRules.FULL_TO_LEFT_AND_RIGHT_JOIN),
+        is("[LogicalJoin[$cor0]] rejected"));
+
+    // The top Join declares the variable
+    final String topJoin = "select e.ename\n"
+        + "from emp e\n"
+        + "join dept d on e.deptno = d.deptno\n"
+        + "join bonus b on b.ename = e.ename\n"
+        + "and exists (select 1 from dept d2 where d2.name = b.job)";
+    // The bottom Join declares the variable
+    final String bottomJoin = "select e.ename\n"
+        + "from emp e\n"
+        + "join dept d on e.deptno = d.deptno\n"
+        + "and exists (select 1 from bonus b where b.job = d.name)\n"
+        + "join bonus b2 on b2.ename = e.ename";
+    for (RelOptRule rule
+        : Arrays.asList(CoreRules.JOIN_ASSOCIATE,
+            JoinPushThroughJoinRule.LEFT,
+            JoinPushThroughJoinRule.RIGHT)) {
+      assertThat(describeMatches(topJoin, rule),
+          is("[LogicalJoin[$cor0], LogicalJoin, LogicalTableScan] rejected"));
+      assertThat(describeMatches(bottomJoin, rule),
+          is("[LogicalJoin, LogicalJoin[$cor0], LogicalTableScan] rejected"));
+    }
+
+    final String orJoin = "select e.ename from emp e join dept d\n"
+        + "on e.deptno = d.deptno\n"
+        + "or exists (select 1 from bonus b where b.job = d.name)";
+    assertThat(
+        describeMatches(orJoin, CoreRules.JOIN_EXPAND_OR_TO_UNION_RULE),
+        is("[LogicalJoin[$cor0]] rejected"));
+
+    final String joinOfProjects = "select e.ename\n"
+        + "from (select ename, deptno from emp) e\n"
+        + "join (select deptno, name from dept) d\n"
+        + "on e.deptno = d.deptno\n"
+        + "and exists (select 1 from bonus b where b.job = d.name)";
+    for (RelOptRule rule
+        : Arrays.asList(CoreRules.JOIN_PROJECT_BOTH_TRANSPOSE,
+            CoreRules.JOIN_PROJECT_BOTH_TRANSPOSE_INCLUDE_OUTER,
+            CoreRules.JOIN_PROJECT_RIGHT_TRANSPOSE,
+            CoreRules.JOIN_PROJECT_RIGHT_TRANSPOSE_INCLUDE_OUTER)) {
+      assertThat(describeMatches(joinOfProjects, rule),
+          is("[LogicalJoin[$cor0], LogicalProject, LogicalProject] rejected"));
+    }
+    for (RelOptRule rule
+        : Arrays.asList(CoreRules.JOIN_PROJECT_LEFT_TRANSPOSE,
+            CoreRules.JOIN_PROJECT_LEFT_TRANSPOSE_INCLUDE_OUTER)) {
+      assertThat(describeMatches(joinOfProjects, rule),
+          is("[LogicalJoin[$cor0], LogicalProject] rejected"));
+    }
+
+    // A semi-join that declares $cor0, of a Join and DEPT
+    final RelNode semiJoinOfJoin =
+        relFn(b -> {
+          b.scan("EMP").scan("BONUS")
+              .join(JoinRelType.INNER,
+                  b.equals(b.field(2, 0, "ENAME"), b.field(2, 1, "ENAME")))
+              .scan("DEPT");
+          return joinWithVariable(b, JoinRelType.SEMI).build();
+        }).toRel();
+    assertThat(
+        describeMatches(semiJoinOfJoin, CoreRules.SEMI_JOIN_JOIN_TRANSPOSE),
+        is("[LogicalJoin[$cor0], LogicalJoin] rejected"));
+  }
+
+  /** Test cases of
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7966">[CALCITE-7966]
+   * Many optimizer rules produce invalid plans when a Project, Filter or Join
+   * has a correlated sub-query</a>.
+   *
+   * <p>In each query, a Project contains an uncorrelated EXISTS sub-query.
+   * Each rule puts the expressions of the Project into a
+   * {@link org.apache.calcite.rex.RexProgram}, which cannot contain a
+   * sub-query. Each rule matches the Project, and rejects it, except in one
+   * case: JOIN_PROJECT_BOTH_TRANSPOSE accepts a LEFT join because it does not
+   * pull up the Project of the right input, which contains the sub-query. */
+  @Test void testRulesRejectProjectWithSubQuery() {
+    final String exists = "exists (select 1 from dept)";
+
+    final String projectWithWindow = "select t.ename,\n"
+        + "  sum(t.sal) over (partition by t.deptno),\n"
+        + "  " + exists + "\n"
+        + "from emp t";
+    assertThat(
+        describeMatches(projectWithWindow,
+            CoreRules.PROJECT_TO_LOGICAL_PROJECT_AND_WINDOW),
+        is("[LogicalProject] rejected"));
+
+    final String joinOnLeftProject = "select * from (\n"
+        + "  select t.deptno, " + exists + " as b from emp t) x\n"
+        + "join dept y on x.deptno = y.deptno";
+    for (RelOptRule rule
+        : Arrays.asList(CoreRules.JOIN_PROJECT_LEFT_TRANSPOSE,
+            CoreRules.JOIN_PROJECT_LEFT_TRANSPOSE_INCLUDE_OUTER)) {
+      assertThat(describeMatches(joinOnLeftProject, rule),
+          is("[LogicalJoin, LogicalProject] rejected"));
+    }
+
+    final String joinOnRightProject = "select * from dept y join (\n"
+        + "  select t.deptno, " + exists + " as b from emp t) x\n"
+        + "on x.deptno = y.deptno";
+    for (RelOptRule rule
+        : Arrays.asList(CoreRules.JOIN_PROJECT_RIGHT_TRANSPOSE,
+            CoreRules.JOIN_PROJECT_RIGHT_TRANSPOSE_INCLUDE_OUTER)) {
+      assertThat(describeMatches(joinOnRightProject, rule),
+          is("[LogicalJoin, LogicalTableScan, LogicalProject] rejected"));
+    }
+
+    // The right input of a LEFT join can generate NULLs, so
+    // JOIN_PROJECT_BOTH_TRANSPOSE pulls up only the left Project. The
+    // sub-query in the right Project stays below the Join, and the rule
+    // accepts the match.
+    final String leftJoinOnProjects = "select * from (\n"
+        + "  select ename, deptno from emp) x\n"
+        + "left join (\n"
+        + "  select t.deptno, " + exists + " as b from dept t) y\n"
+        + "on x.deptno = y.deptno";
+    assertThat(
+        describeMatches(leftJoinOnProjects,
+            CoreRules.JOIN_PROJECT_BOTH_TRANSPOSE),
+        is("[LogicalJoin, LogicalProject, LogicalProject] accepted"));
+
+    // A semi-join of DEPT and a Project with an uncorrelated EXISTS
+    final RelNode semiJoinOfProject =
+        relFn(b -> {
+          b.scan("EMP");
+          return b.project(b.field("DEPTNO"),
+                  b.exists(b2 -> b2.scan("DEPT").build()))
+              .scan("DEPT")
+              .semiJoin(
+                  b.equals(b.field(2, 0, "DEPTNO"), b.field(2, 1, "DEPTNO")))
+              .build();
+        }).toRel();
+    assertThat(
+        describeMatches(semiJoinOfProject,
+            CoreRules.SEMI_JOIN_PROJECT_TRANSPOSE),
+        is("[LogicalJoin, LogicalProject] rejected"));
   }
 
   /** Test case of
