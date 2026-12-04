@@ -85,12 +85,12 @@ public class RexSimplify {
   private final boolean paranoid;
   public final RexBuilder rexBuilder;
   private final RelOptPredicateList predicates;
-  /** Predicates implied by the preceding operands of an OR, in addition to
-   * {@link #predicates}; null if there are none. Only the first
-   * {@link #orPredicateCount} of them hold for this simplifier. */
-  private final @Nullable OrPredicates orPredicates;
-  private final int orPredicateCount;
-  /** Union of {@link #predicates} and {@link #orPredicates}, built lazily by
+  /** Predicates implied by the preceding operands of an OR or AND, in
+   * addition to {@link #predicates}; null if there are none. Only the first
+   * {@link #termPredicateCount} of them hold for this simplifier. */
+  private final @Nullable TermPredicates termPredicates;
+  private final int termPredicateCount;
+  /** Union of {@link #predicates} and {@link #termPredicates}, built lazily by
    * {@link #allPredicates()}. */
   private @Nullable RelOptPredicateList allPredicates;
   /** How to treat UNKNOWN values, if one of the deprecated {@code
@@ -125,13 +125,13 @@ public class RexSimplify {
   }
 
   private RexSimplify(RexBuilder rexBuilder, RelOptPredicateList predicates,
-      @Nullable OrPredicates orPredicates, int orPredicateCount,
+      @Nullable TermPredicates termPredicates, int termPredicateCount,
       RexUnknownAs defaultUnknownAs, boolean predicateElimination,
       boolean paranoid, RexExecutor executor) {
     this.rexBuilder = requireNonNull(rexBuilder, "rexBuilder");
     this.predicates = requireNonNull(predicates, "predicates");
-    this.orPredicates = orPredicates;
-    this.orPredicateCount = orPredicateCount;
+    this.termPredicates = termPredicates;
+    this.termPredicateCount = termPredicateCount;
     this.defaultUnknownAs = requireNonNull(defaultUnknownAs, "defaultUnknownAs");
     this.predicateElimination = predicateElimination;
     this.paranoid = paranoid;
@@ -164,15 +164,15 @@ public class RexSimplify {
     final RexUnknownAs defaultUnknownAs = RexUnknownAs.falseIf(unknownAsFalse);
     return defaultUnknownAs == this.defaultUnknownAs
         ? this
-        : new RexSimplify(rexBuilder, predicates, orPredicates,
-            orPredicateCount, defaultUnknownAs, predicateElimination, paranoid,
+        : new RexSimplify(rexBuilder, predicates, termPredicates,
+            termPredicateCount, defaultUnknownAs, predicateElimination, paranoid,
             executor);
   }
 
   /** Returns a RexSimplify the same as this but with a specified
    * {@link #predicates} value. */
   public RexSimplify withPredicates(RelOptPredicateList predicates) {
-    return predicates == this.predicates && orPredicates == null
+    return predicates == this.predicates && termPredicates == null
         ? this
         : new RexSimplify(rexBuilder, predicates, defaultUnknownAs,
             predicateElimination, paranoid, executor);
@@ -186,8 +186,8 @@ public class RexSimplify {
   public RexSimplify withParanoid(boolean paranoid) {
     return paranoid == this.paranoid
         ? this
-        : new RexSimplify(rexBuilder, predicates, orPredicates,
-            orPredicateCount, defaultUnknownAs, predicateElimination, paranoid,
+        : new RexSimplify(rexBuilder, predicates, termPredicates,
+            termPredicateCount, defaultUnknownAs, predicateElimination, paranoid,
             executor);
   }
 
@@ -200,8 +200,8 @@ public class RexSimplify {
   private RexSimplify withPredicateElimination(boolean predicateElimination) {
     return predicateElimination == this.predicateElimination
         ? this
-        : new RexSimplify(rexBuilder, predicates, orPredicates,
-            orPredicateCount, defaultUnknownAs, predicateElimination, paranoid,
+        : new RexSimplify(rexBuilder, predicates, termPredicates,
+            termPredicateCount, defaultUnknownAs, predicateElimination, paranoid,
             executor);
   }
 
@@ -955,7 +955,15 @@ public class RexSimplify {
   }
 
   private void simplifyAndTerms(List<RexNode> terms, RexUnknownAs unknownAs) {
+    // Suppose we are processing "e1(x) AND e2(x) AND e3(x)". When we are
+    // visiting "e3(x)" we know both "e1(x)" and "e2(x)" are true.
+    //
+    // As in simplifyOrTerms, rather than building a new predicate list for
+    // each term, which would take time linear in the number of preceding
+    // terms, we append each term to an index that the simplifier can query
+    // in logarithmic time.
     RexSimplify simplify = this;
+    @Nullable TermPredicates termPredicates = null;
     for (int i = 0; i < terms.size(); i++) {
       RexNode t = terms.get(i);
       if (t.getKind() == SqlKind.IS_TRUE && unknownAs == FALSE) {
@@ -966,11 +974,16 @@ public class RexSimplify {
       if (Predicate.of(t) == null) {
         continue;
       }
-      terms.set(i, simplify.simplify(t, unknownAs));
-      RelOptPredicateList newPredicates =
-          simplify.allPredicates().union(rexBuilder,
-              RelOptPredicateList.of(rexBuilder, terms.subList(i, i + 1)));
-      simplify = simplify.withPredicates(newPredicates);
+      final RexNode t2 = simplify.simplify(t, unknownAs);
+      terms.set(i, t2);
+      if (termPredicates == null) {
+        termPredicates = new TermPredicates(rexBuilder, allPredicates());
+      }
+      final int termPredicateCount = termPredicates.add(t2);
+      simplify =
+          new RexSimplify(rexBuilder, termPredicates.base, termPredicates,
+              termPredicateCount, defaultUnknownAs, predicateElimination,
+              paranoid, executor);
     }
     for (int i = 0; i < terms.size(); i++) {
       RexNode t = terms.get(i);
@@ -999,7 +1012,7 @@ public class RexSimplify {
     // inverse to an index that the simplifier can query in logarithmic time.
     // The simplifier for each term sees only the inverses of the terms before
     // it.
-    @Nullable OrPredicates orPredicates = null;
+    @Nullable TermPredicates termPredicates = null;
     final BitSet doneTerms = new BitSet();
     for (int i = 0; i < terms.size(); i++) {
       final RexNode t = terms.get(i);
@@ -1011,13 +1024,13 @@ public class RexSimplify {
       terms.set(i, t2);
       final RexNode inverse =
           simplify.simplify(isNotTrue(t2), RexUnknownAs.UNKNOWN);
-      if (orPredicates == null) {
-        orPredicates = new OrPredicates(rexBuilder, allPredicates());
+      if (termPredicates == null) {
+        termPredicates = new TermPredicates(rexBuilder, allPredicates());
       }
-      final int orPredicateCount = orPredicates.add(inverse);
+      final int termPredicateCount = termPredicates.add(inverse);
       simplify =
-          new RexSimplify(rexBuilder, orPredicates.base, orPredicates,
-              orPredicateCount, defaultUnknownAs, predicateElimination,
+          new RexSimplify(rexBuilder, termPredicates.base, termPredicates,
+              termPredicateCount, defaultUnknownAs, predicateElimination,
               paranoid, executor);
     }
     for (int i = 0; i < terms.size(); i++) {
@@ -1187,8 +1200,8 @@ public class RexSimplify {
       return null;
     }
 
-    if (orPredicates != null && orPredicates.isCurrent(orPredicateCount)) {
-      return orPredicates.isOperands(kind).contains(a)
+    if (termPredicates != null && termPredicates.isCurrent(termPredicateCount)) {
+      return termPredicates.isOperands(kind).contains(a)
           ? rexBuilder.makeLiteral(true)
           : null;
     }
@@ -2287,7 +2300,7 @@ public class RexSimplify {
 
   private <C extends Comparable<C>> RexNode simplifyUsingPredicates(RexNode e,
       Class<C> clazz, RexUnknownAs unknownAs) {
-    if (predicates.pulledUpPredicates.isEmpty() && orPredicateCount == 0) {
+    if (predicates.pulledUpPredicates.isEmpty() && termPredicateCount == 0) {
       return e;
     }
 
@@ -2390,8 +2403,8 @@ public class RexSimplify {
    * because it cannot be compared with the value of the term. */
   private <C extends Comparable<C>> RangeIndex<C> rangeIndex(RexNode ref,
       Class<C> clazz, Class<?> valueClass) {
-    if (orPredicates != null && orPredicates.isCurrent(orPredicateCount)) {
-      return orPredicates.rangeIndex(ref, clazz, valueClass);
+    if (termPredicates != null && termPredicates.isCurrent(termPredicateCount)) {
+      return termPredicates.rangeIndex(ref, clazz, valueClass);
     }
     final RangeIndex<C> rangeIndex = new RangeIndex<>(valueClass);
     for (RexNode predicate : allPredicates().pulledUpPredicates) {
@@ -2404,14 +2417,14 @@ public class RexSimplify {
   }
 
   /** Returns all predicates known to hold: {@link #predicates} plus those
-   * implied by the preceding operands of an OR. */
+   * implied by the preceding operands of an OR or AND. */
   private RelOptPredicateList allPredicates() {
-    if (orPredicates == null) {
+    if (termPredicates == null) {
       return predicates;
     }
     RelOptPredicateList allPredicates = this.allPredicates;
     if (allPredicates == null) {
-      allPredicates = orPredicates.toList(orPredicateCount);
+      allPredicates = termPredicates.toList(termPredicateCount);
       this.allPredicates = allPredicates;
     }
     return allPredicates;
@@ -2422,16 +2435,16 @@ public class RexSimplify {
    *
    * @see RelOptPredicateList#isEffectivelyNotNull(RexNode) */
   private boolean isEffectivelyNotNull(RexNode e) {
-    if (orPredicates != null && orPredicates.isCurrent(orPredicateCount)) {
-      return orPredicates.isEffectivelyNotNull(e);
+    if (termPredicates != null && termPredicates.isCurrent(termPredicateCount)) {
+      return termPredicates.isEffectivelyNotNull(e);
     }
     return allPredicates().isEffectivelyNotNull(e);
   }
 
   /** Returns whether a predicate is known to hold. */
   private boolean containsPredicate(RexNode e) {
-    if (orPredicates != null && orPredicates.isCurrent(orPredicateCount)) {
-      return orPredicates.contains(e);
+    if (termPredicates != null && termPredicates.isCurrent(termPredicateCount)) {
+      return termPredicates.contains(e);
     }
     return allPredicates().pulledUpPredicates.contains(e);
   }
@@ -3448,16 +3461,22 @@ public class RexSimplify {
       }
       return list;
     }
+
+    @Override public String toString() {
+      return "RangeIndex{intersection=" + intersection
+          + ", lastTight=" + lastTight + "}";
+    }
   }
 
-  /** Predicates that grow as {@link #simplifyOrTerms} visits the operands of
-   * an OR, indexed so that each question that {@link RexSimplify} asks about
-   * them takes constant or logarithmic time.
+  /** Predicates that grow as {@link #simplifyOrTerms} or
+   * {@link #simplifyAndTerms} visits the operands of an OR or AND, indexed
+   * so that each question that {@link RexSimplify} asks about them takes
+   * constant or logarithmic time.
    *
    * <p>Each {@link RexSimplify} that uses this object sees a prefix of the
    * added predicates, and may use the indexes only while that prefix is
    * all of them. */
-  private static final class OrPredicates {
+  private static final class TermPredicates {
     private final RexBuilder rexBuilder;
     final RelOptPredicateList base;
     private final List<RexNode> added = new ArrayList<>();
@@ -3473,7 +3492,7 @@ public class RexSimplify {
     private final Map<Pair<RexNode, Class<?>>, Pair<RangeIndex<?>, int[]>>
         rangeIndexes = new HashMap<>();
 
-    OrPredicates(RexBuilder rexBuilder, RelOptPredicateList base) {
+    TermPredicates(RexBuilder rexBuilder, RelOptPredicateList base) {
       this.rexBuilder = rexBuilder;
       this.base = base;
       base.pulledUpPredicates.forEach(this::index);
