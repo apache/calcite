@@ -156,9 +156,20 @@ class SqlTypeFactoryTest {
     RelDataType integer = factory.createSqlType(SqlTypeName.INTEGER);
     RelDataType date = factory.createSqlType(SqlTypeName.DATE);
     RelDataType nullType = factory.createSqlType(SqlTypeName.NULL);
+    assertEquals(geography,
+        factory.leastRestrictive(ImmutableList.of(geography, geography)));
+    assertEquals(nullableGeography,
+        factory.leastRestrictive(ImmutableList.of(geography, nullableGeography)));
     assertEquals(nullableGeography,
         factory.leastRestrictive(ImmutableList.of(geography, nullType)));
-    assertNull(factory.leastRestrictive(ImmutableList.of(integer, date, geography)));
+    assertEquals(nullableGeography,
+        factory.leastRestrictive(ImmutableList.of(nullType, geography)));
+    for (List<RelDataType> types : ImmutableList.of(
+        ImmutableList.of(geography, integer, date),
+        ImmutableList.of(integer, geography, date),
+        ImmutableList.of(integer, date, geography))) {
+      assertNull(factory.leastRestrictive(types));
+    }
 
     RelDataType geometry = factory.createSqlType(SqlTypeName.GEOMETRY);
     for (Function<RelDataType, RelDataType> container

@@ -351,12 +351,12 @@ public class SqlTypeFactoryImpl extends RelDataTypeFactoryImpl {
       return createTypeWithNullability(createSqlType(SqlTypeName.ANY),
           nullCount > 0 || nullableCount > 0);
     }
-    // For [INTEGER, DATE, GEOGRAPHY], the numeric/date shortcut below returns
-    // DATE while processing INTEGER, without reaching the GEOGRAPHY operand.
-    // Reject mixed GEOGRAPHY inputs before these early returns can skip the
-    // family check for a later operand.
-    if (geographyCount > 0 && geographyCount + nullCount < types.size()) {
-      return null;
+    // GEOGRAPHY combines only with GEOGRAPHY or NULL.
+    if (geographyCount > 0) {
+      return geographyCount + nullCount == types.size()
+          ? createTypeWithNullability(createSqlType(SqlTypeName.GEOGRAPHY),
+              nullCount > 0 || nullableCount > 0)
+          : null;
     }
 
     for (int i = 0; i < types.size(); ++i) {
