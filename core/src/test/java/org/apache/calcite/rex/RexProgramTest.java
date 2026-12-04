@@ -2015,6 +2015,36 @@ class RexProgramTest extends RexProgramTestBase {
         "true");
   }
 
+  /** Each operand of an AND is simplified using the operands before it; with
+   * 50,000 operands, a quadratic algorithm takes minutes. */
+  @Test void testSimplifyVeryLargeAndOfNotEqualities() {
+    final int n = 50_000;
+    final List<RexNode> terms = new ArrayList<>();
+    for (int i = 0; i < n; i++) {
+      terms.add(ne(vIntNotNull(), literal(i)));
+    }
+    final RexNode simplified =
+        simplify.withParanoid(false).simplifyUnknownAsFalse(and(terms));
+    assertThat(simplified.getKind(), is(SqlKind.SEARCH));
+    final Sarg<?> sarg =
+        ((RexLiteral) ((RexCall) simplified).getOperands().get(1))
+            .getValueAs(Sarg.class);
+    assertThat(sarg.isComplementedPoints(), is(true));
+  }
+
+  /** Each operand of an AND is simplified using the operands before it. */
+  @Test void testSimplifyAndTermsUsingPrecedingTerms() {
+    // "x < 20" is true given "x > 3" and "x <= 10"
+    checkSimplifyFilter(
+        and(gt(vIntNotNull(), literal(3)), le(vIntNotNull(), literal(10)),
+            vBool(), lt(vIntNotNull(), literal(20))),
+        "AND(SEARCH(?0.notNullInt0, Sarg[(3..10]]), ?0.bool0)");
+    // "x = 1" is false given "x <> 1"
+    checkSimplifyFilter(
+        and(ne(vIntNotNull(), literal(1)), vBool(), eq(vIntNotNull(), literal(1))),
+        "false");
+  }
+
   /** Unit test for
    * <a href="https://issues.apache.org/jira/browse/CALCITE-7032">[CALCITE-7032]
    * Simplify 'NULL > ALL (ARRAY[1,2,NULL])' to 'NULL'</a>. */
