@@ -107,7 +107,7 @@ public final class LogicalAsofJoin extends AsofJoin {
 
   //~ Methods ----------------------------------------------------------------
 
-  public LogicalAsofJoin copy(
+  @Override public LogicalAsofJoin copy(
       RelTraitSet traitSet, RexNode conditionExpr, RexNode matchConditionExpr,
       RelNode left, RelNode right) {
     assert traitSet.containsIfApplicable(Convention.NONE);

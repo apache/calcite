@@ -20,6 +20,8 @@ import org.apache.calcite.plan.hep.HepPlanner;
 import org.apache.calcite.plan.hep.HepProgram;
 import org.apache.calcite.plan.hep.HepProgramBuilder;
 import org.apache.calcite.rel.RelNode;
+import org.apache.calcite.rel.core.JoinRelType;
+import org.apache.calcite.rel.logical.LogicalAsofJoin;
 import org.apache.calcite.rel.logical.LogicalCalc;
 import org.apache.calcite.rel.rules.CoreRules;
 import org.apache.calcite.rel.type.RelDataType;
@@ -28,6 +30,7 @@ import org.apache.calcite.rex.RexInputRef;
 import org.apache.calcite.rex.RexLocalRef;
 import org.apache.calcite.rex.RexNode;
 import org.apache.calcite.rex.RexShuttle;
+import org.apache.calcite.sql.SqlKind;
 import org.apache.calcite.sql.fun.SqlStdOperatorTable;
 import org.apache.calcite.sql.type.SqlTypeName;
 import org.apache.calcite.tools.RelBuilder;
@@ -128,5 +131,51 @@ class RexShuttleTest {
                         builder.field("SAL"), builder.literal(20)), SqlTypeName.VARCHAR))
             .build();
     assertThat(calcWithCastViaRexShuttle.getRowType(), is(rootWithCast.getRowType()));
+  }
+
+  /** Applying a {@link RexShuttle} that changes the join condition of a
+   * {@link LogicalAsofJoin} should not throw. */
+  @Test void testAsofJoinUpdatesCondition() {
+    final RelBuilder b = RelBuilder.create(RelBuilderTest.config().build());
+    final RelNode root = b.scan("EMP").scan("DEPT")
+        .asofJoin(JoinRelType.ASOF,
+            b.equals(b.field(2, 0, "DEPTNO"), b.field(2, 1, "DEPTNO")),
+            b.lessThan(b.field(2, 1, "DEPTNO"), b.field(2, 0, "DEPTNO")))
+        .build();
+
+    // Rewrite "=" to "IS NOT DISTINCT FROM"
+    final RelNode rewritten = root.accept(new RexShuttle() {
+      @Override public RexNode visitCall(RexCall call) {
+        return call.getKind() == SqlKind.EQUALS
+            ? b.call(SqlStdOperatorTable.IS_NOT_DISTINCT_FROM, call.getOperands())
+            : call;
+      }
+    });
+
+    assertThat(((LogicalAsofJoin) rewritten).getCondition().getKind(),
+        is(SqlKind.IS_NOT_DISTINCT_FROM));
+  }
+
+  /** Applying a {@link RexShuttle} to a {@link LogicalAsofJoin} should
+   * rewrite the match condition. */
+  @Test void testAsofJoinUpdatesMatchCondition() {
+    final RelBuilder b = RelBuilder.create(RelBuilderTest.config().build());
+    final RelNode root = b.scan("EMP").scan("DEPT")
+        .asofJoin(JoinRelType.ASOF,
+            b.equals(b.field(2, 0, "DEPTNO"), b.field(2, 1, "DEPTNO")),
+            b.lessThan(b.field(2, 1, "DEPTNO"), b.field(2, 0, "DEPTNO")))
+        .build();
+
+    // Rewrite "<" to "<="
+    final RelNode rewritten = root.accept(new RexShuttle() {
+      @Override public RexNode visitCall(RexCall call) {
+        return call.getKind() == SqlKind.LESS_THAN
+            ? b.call(SqlStdOperatorTable.LESS_THAN_OR_EQUAL, call.getOperands())
+            : call;
+      }
+    });
+
+    assertThat(((LogicalAsofJoin) rewritten).getMatchCondition().getKind(),
+        is(SqlKind.LESS_THAN_OR_EQUAL));
   }
 }
