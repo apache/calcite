@@ -64,6 +64,10 @@ public final class AggregateProjectConstantToDummyJoinRule
   @Override public boolean matches(RelOptRuleCall call) {
     final Aggregate aggregate = call.rel(0);
     final Project project = call.rel(1);
+    // This rule does not preserve correlation variables; see guideline 6 in RelRule
+    if (!project.getVariablesSet().isEmpty()) {
+      return false;
+    }
 
     for (int groupKey : aggregate.getGroupSet().asList()) {
       if (groupKey >= aggregate.getRowType().getFieldCount()) {

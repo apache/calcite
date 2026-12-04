@@ -53,6 +53,14 @@ public class FilterMergeRule extends RelRule<FilterMergeRule.Config>
 
   //~ Methods ----------------------------------------------------------------
 
+  @Override public boolean matches(RelOptRuleCall call) {
+    final Filter topFilter = call.rel(0);
+    final Filter bottomFilter = call.rel(1);
+    // This rule does not preserve correlation variables; see guideline 6 in RelRule
+    return topFilter.getVariablesSet().isEmpty()
+        && bottomFilter.getVariablesSet().isEmpty();
+  }
+
   @Override public void onMatch(RelOptRuleCall call) {
     final Filter topFilter = call.rel(0);
     final Filter bottomFilter = call.rel(1);

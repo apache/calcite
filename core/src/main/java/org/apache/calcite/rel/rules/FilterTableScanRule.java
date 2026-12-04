@@ -89,6 +89,15 @@ public class FilterTableScanRule
         || table.unwrap(ProjectableFilterableTable.class) != null;
   }
 
+  @Override public boolean matches(RelOptRuleCall call) {
+    final Filter filter = call.rel(0);
+    // This rule does not preserve correlation variables; see guideline 6 in
+    // RelRule. Also, sub-query removal cannot find a sub-query in the filters
+    // of a scan.
+    return filter.getVariablesSet().isEmpty()
+        && !RexUtil.SubQueryFinder.containsSubQuery(filter);
+  }
+
   @Override public void onMatch(RelOptRuleCall call) {
     if (call.rels.length == 2) {
       // the ordinary variant

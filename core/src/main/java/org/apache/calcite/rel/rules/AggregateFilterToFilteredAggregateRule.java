@@ -60,6 +60,12 @@ import java.util.List;
     super(config);
   }
 
+  @Override public boolean matches(RelOptRuleCall call) {
+    final Filter filter = call.rel(1);
+    // This rule does not preserve correlation variables; see guideline 6 in RelRule
+    return filter.getVariablesSet().isEmpty();
+  }
+
   @Override public void onMatch(RelOptRuleCall call) {
     Aggregate aggregate = call.rel(0);
     Filter filter = call.rel(1);

@@ -62,6 +62,14 @@ public class SemiJoinFilterTransposeRule
 
   //~ Methods ----------------------------------------------------------------
 
+  @Override public boolean matches(RelOptRuleCall call) {
+    final Join semiJoin = call.rel(0);
+    final Filter filter = call.rel(1);
+    // This rule does not preserve correlation variables; see guideline 6 in RelRule
+    return semiJoin.getVariablesSet().isEmpty()
+        && filter.getVariablesSet().isEmpty();
+  }
+
   @Override public void onMatch(RelOptRuleCall call) {
     final Join semiJoin = call.rel(0);
     final Filter filter = call.rel(1);
