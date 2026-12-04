@@ -43,9 +43,12 @@ import org.apache.calcite.sql.validate.SqlValidator;
 import org.apache.calcite.sql2rel.SqlToRelConverter;
 
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableSet;
 
 import org.junit.jupiter.api.Test;
 
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.HashMap;
@@ -54,12 +57,44 @@ import java.util.Map;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.hasSize;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+import static java.util.Objects.requireNonNull;
 
 /**
  * Unit Tests for code generator.
  */
 public class CodeGeneratorTest {
+
+  /** Tests that a Bindable releases bytecode as its classes load
+   * (<a href="https://issues.apache.org/jira/browse/CALCITE-7985">[CALCITE-7985]</a>). */
+  @Test void testBindableReleasesBytecodeAsClassesLoad() throws Exception {
+    final ClassDeclaration bindableClass =
+        Expressions.classDecl(Modifier.PUBLIC, "BytecodeReleaseTestBindable", null,
+            ImmutableList.of(), ImmutableList.of());
+    final String classBody =
+        "static class Companion {\n"
+            + "  static int value() { return 42; }\n"
+            + "}\n"
+            + "public org.apache.calcite.linq4j.Enumerable bind(org.apache.calcite.DataContext root) {\n"
+            + "  return org.apache.calcite.linq4j.Linq4j.singletonEnumerable(Companion.value());\n"
+            + "}\n"
+            + "public java.lang.reflect.Type getElementType() { return Integer.class; }";
+    final Bindable<?> bindable = EnumerableInterpretable.getBindable(bindableClass, classBody, 1);
+    final ClassLoader loader = requireNonNull(bindable.getClass().getClassLoader());
+    final Field bytecodes = loader.getClass().getDeclaredField("pendingClasses");
+    bytecodes.setAccessible(true);
+    final Map<?, ?> pending = (Map<?, ?>) requireNonNull(bytecodes.get(loader));
+    assertEquals(ImmutableSet.of("BytecodeReleaseTestBindable$Companion"), pending.keySet(),
+        "pending bytecode before bind");
+    assertThrows(ClassNotFoundException.class,
+        () -> loader.loadClass("BytecodeReleaseTestBindable$MissingCompanion"));
+
+    assertEquals(ImmutableList.of(42), bindable.bind(DataContexts.EMPTY).toList());
+    assertEquals(ImmutableSet.of(), pending.keySet(), "pending bytecode after bind");
+  }
 
   /** Test case for
    * <a href="https://issues.apache.org/jira/browse/CALCITE-6740">[CALCITE-6740]
