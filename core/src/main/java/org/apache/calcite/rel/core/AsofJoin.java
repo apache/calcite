@@ -22,6 +22,7 @@ import org.apache.calcite.rel.RelNode;
 import org.apache.calcite.rel.RelWriter;
 import org.apache.calcite.rel.hint.RelHint;
 import org.apache.calcite.rex.RexNode;
+import org.apache.calcite.rex.RexShuttle;
 
 import java.util.List;
 import java.util.Set;
@@ -54,6 +55,25 @@ public abstract class AsofJoin extends Join {
 
   public RexNode getMatchCondition() {
     return matchCondition;
+  }
+
+  /** Creates a copy of this join, overriding condition, match condition
+   * and inputs.
+   *
+   * <p>Use this instead of
+   * {@link #copy(RelTraitSet, RexNode, RelNode, RelNode, JoinRelType, boolean)},
+   * which does not know about the match condition. */
+  public abstract AsofJoin copy(RelTraitSet traitSet, RexNode condition,
+      RexNode matchCondition, RelNode left, RelNode right);
+
+  @Override public RelNode accept(RexShuttle shuttle) {
+    final RexNode newCondition = condition.accept(shuttle);
+    final RexNode newMatchCondition = matchCondition.accept(shuttle);
+    if (newCondition == condition
+        && newMatchCondition == matchCondition) {
+      return this;
+    }
+    return copy(traitSet, newCondition, newMatchCondition, left, right);
   }
 
   @Override public RelWriter explainTerms(RelWriter pw) {

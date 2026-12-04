@@ -49,6 +49,12 @@ other software versions as specified in gradle.properties.
 #### Breaking Changes
 {: #breaking-1-43-0}
 
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7988">CALCITE-7988</a>]
+`AsofJoin` has a new abstract method
+`copy(RelTraitSet traitSet, RexNode condition, RexNode matchCondition, RelNode left, RelNode right)`,
+which subclasses of `AsofJoin` must implement. `AsofJoin.accept(RexShuttle)` uses it,
+and now rewrites the match condition as well as the join condition.
+
 * [<a href="https://issues.apache.org/jira/browse/CALCITE-7907">CALCITE-7907</a>]
   Extend `UnionToDistinctRule` to match `Union` instead of `LogicalUnion`.
   The default configuration of `UnionToDistinctRule` (`CoreRules.UNION_TO_DISTINCT`)
