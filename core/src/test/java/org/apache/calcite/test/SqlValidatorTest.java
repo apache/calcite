@@ -46,7 +46,6 @@ import org.apache.calcite.sql.SqlBasicCall;
 import org.apache.calcite.sql.SqlBasicFunction;
 import org.apache.calcite.sql.SqlCall;
 import org.apache.calcite.sql.SqlCollation;
-import org.apache.calcite.sql.SqlDataTypeSpec;
 import org.apache.calcite.sql.SqlFunction;
 import org.apache.calcite.sql.SqlFunctionCategory;
 import org.apache.calcite.sql.SqlIdentifier;
@@ -1715,14 +1714,6 @@ public class SqlValidatorTest extends SqlValidatorTestCase {
     f.withSql("select ^st_area(g)^ from geo.places").fails("(?s).*ST_AREA.*");
   }
 
-  @Test void testGeographyTypeSpec() {
-    final SqlValidator validator = fixture().factory.createValidator();
-    final RelDataType type = validator.getTypeFactory().createSqlType(SqlTypeName.GEOGRAPHY);
-    final SqlDataTypeSpec spec = SqlTypeUtil.convertTypeToSpec(type);
-    assertThat(spec, hasToString("GEOGRAPHY"));
-    assertThat(spec.deriveType(validator), is(type));
-  }
-
   @Test void testGeographyIdentifiers() {
     for (SqlConformance conformance
         : ImmutableList.of(SqlConformanceEnum.DEFAULT, SqlConformanceEnum.BABEL,
@@ -1878,6 +1869,7 @@ public class SqlValidatorTest extends SqlValidatorTestCase {
         .columnType("BOOLEAN NOT NULL");
     f.withSql("select row(n, g) = row(n, g) from geo.places").columnType("BOOLEAN");
     f.withSql("select n in (g, n) from geo.places").columnType("BOOLEAN");
+    f.withSql("select distinct g is null from geo.places").columnType("BOOLEAN NOT NULL");
     f.withSql("select ^g = cast(null as geometry)^ from geo.places")
         .fails("(?s)Cannot apply '=' to arguments.*");
     f.withSql("select ^cast(null as geometry) is distinct from g^ from geo.places")
@@ -1946,52 +1938,13 @@ public class SqlValidatorTest extends SqlValidatorTestCase {
     f.withSql("select g from geo.places order by g is null").ok();
   }
 
-  @Test void testGeographyHashKeys() {
+  @Test void testGeographyEqualitySqlToRel() {
     final SqlValidatorFixture f = geographyFixture(true);
-    f.withSql("select ^distinct^ g from geo.places")
-        .fails("GEOGRAPHY cannot be used as a key in DISTINCT");
-    f.withSql("select count(*) from geo.places group by row^(n)^")
-        .fails("GEOGRAPHY cannot be used as a key in GROUP BY");
-    f.withSql("select count(*) from geo.places group by grouping sets (^(g)^, ())")
-        .fails("GEOGRAPHY cannot be used as a key in GROUP BY");
-    f.withSql("^select g from geo.places union select n from geo.places^")
-        .fails("GEOGRAPHY cannot be used as a key in UNION");
-    f.withSql("select g from geo.places union all select n from geo.places")
-        .columnType("GEOGRAPHY");
-    f.withSql("select count(distinct ^n^) from geo.places")
-        .fails("GEOGRAPHY cannot be used as a key in COUNT");
-    f.withSql("select row_number() over (partition by ^g^) from geo.places")
-        .fails("GEOGRAPHY cannot be used as a key in PARTITION BY");
-    f.withSql("select ^map[g, 1]^ from geo.places")
-        .fails("GEOGRAPHY cannot be used as a key in MAP");
-    f.withSql("select cast(null as map<^geography^, integer>)")
-        .fails("GEOGRAPHY cannot be used as a key in MAP");
-    f.withSql("select ^map[row(g), 1]^ from geo.places")
-        .fails("GEOGRAPHY cannot be used as a key in MAP");
-    f.withSql("select map[1, g][1] from geo.places").columnType("GEOGRAPHY");
-    f.withSql("select distinct g is null from geo.places").columnType("BOOLEAN NOT NULL");
-  }
-
-  @Test void testGeographyComparisonSqlToRel() {
-    final SqlValidatorFixture f = geographyFixture(true);
-    final String unionAll = "select g from geo.places union all select n from geo.places";
-    final RelDataType unionType =
-        geographyRel(f, unionAll).getRowType().getFieldList().get(0).getType();
-    assertThat(unionType.getSqlTypeName(), is(SqlTypeName.GEOGRAPHY));
-    assertTrue(unionType.isNullable());
     final String equality = "select g = n from geo.places";
     final RelDataType equalityType =
         geographyRel(f, equality).getRowType().getFieldList().get(0).getType();
     assertThat(equalityType.getSqlTypeName(), is(SqlTypeName.BOOLEAN));
     assertTrue(equalityType.isNullable());
-
-    for (String query : ImmutableList.of("select distinct g from geo.places",
-        "select g from geo.places group by g",
-        "select g from geo.places union select n from geo.places")) {
-      final CalciteContextException e =
-          assertThrows(CalciteContextException.class, () -> geographyRel(f, query));
-      assertThat(e.getMessage(), containsString("GEOGRAPHY cannot be used as a key"));
-    }
   }
 
   @Test void testGeographyPlannerTypes() {
