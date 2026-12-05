@@ -103,6 +103,12 @@ public class EnumerableAsofJoin extends AsofJoin implements EnumerableRel {
     throw new RuntimeException("This method should not be called");
   }
 
+  @Override public EnumerableAsofJoin copy(RelTraitSet traitSet,
+      RexNode condition, RexNode matchCondition, RelNode left, RelNode right) {
+    return new EnumerableAsofJoin(getCluster(), traitSet, left, right,
+        condition, matchCondition, variablesSet, joinType);
+  }
+
   @Override public Join copy(RelTraitSet traitSet, List<RelNode> inputs) {
     assert inputs.size() == 2;
     return new EnumerableAsofJoin(
