@@ -2403,6 +2403,11 @@ When `FILTER` is used with window functions, it is applied in the following orde
 | NTH_VALUE(value, nth) OVER window         | Returns *value* evaluated at the row that is the *n*th row of the window frame
 | NTILE(value) OVER window                  | Returns an integer ranging from 1 to *value*, dividing the partition as equally as possible
 
+With `DOUBLE` operands, windowed `VAR_POP`, `VAR_SAMP`, `STDDEV_POP`, and `STDDEV_SAMP` use raw moments.
+When the values are large relative to their spread (for example, epoch timestamps), cancellation can erase all significant digits.
+Variance is invariant under translation, so use `VAR_POP(x - c)` for a constant `c` close to the data.
+An engine with its own stable variance accumulator can supply a [custom convertlet table](https://github.com/apache/calcite/blob/main/core/src/test/java/org/apache/calcite/tools/PlannerTest.java) as in `testWindowedVarianceWithCustomConvertlets`.
+
 Note:
 
 * You may specify null treatment (`IGNORE NULLS`, `RESPECT NULLS`) for
