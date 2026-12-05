@@ -2275,8 +2275,8 @@ public class RexSimplify {
       return e;
     }
     final RangeSet<C> rangeSet = rangeSet(comparison.kind, v0);
-    final RangeIndex<C> rangeIndex = rangeIndex(comparison.ref, clazz);
-    if (rangeIndex.implies(rangeSet)) {
+    final PredicateRanges<C> predicateRanges = predicateRanges(comparison.ref, clazz);
+    if (predicateRanges.implies(rangeSet)) {
       // Range is always satisfied given these predicates; but nullability might
       // be problematic
       if (unknownAs != UNKNOWN) {
@@ -2293,11 +2293,11 @@ public class RexSimplify {
     // The term is weakened to "rangeSet" intersected with the predicates.
     // Look at no more than two ranges of the intersection, so that the cost
     // does not depend on the number of predicates.
-    final List<Range<C>> ranges = rangeIndex.intersect(rangeSet, 2);
+    final List<Range<C>> ranges = predicateRanges.intersect(rangeSet, 2);
     if (ranges.isEmpty()) {
       // Term is impossible to satisfy given these predicates
       return rexBuilder.makeLiteral(false);
-    } else if (rangeIndex.enclosesAll(rangeSet)) {
+    } else if (predicateRanges.enclosesAll(rangeSet)) {
       // no change
       return e;
     } else if (ranges.size() == 1
@@ -2324,19 +2324,19 @@ public class RexSimplify {
    *     by {@code [$0 < 20, $0 > 0]}
    * </ul>
    */
-  private <C extends Comparable<C>> RangeIndex<C> rangeIndex(RexNode ref,
+  private <C extends Comparable<C>> PredicateRanges<C> predicateRanges(RexNode ref,
       Class<C> clazz) {
     if (termPredicates != null && termPredicates.isCurrent(termPredicateCount)) {
-      return termPredicates.rangeIndex(ref, clazz);
+      return termPredicates.predicateRanges(ref, clazz);
     }
-    final RangeIndex<C> rangeIndex = new RangeIndex<>();
+    final PredicateRanges<C> predicateRanges = new PredicateRanges<>();
     for (RexNode predicate : allPredicates().pulledUpPredicates) {
       final Comparison comparison = Comparison.of(predicate);
       if (comparison != null && comparison.ref.equals(ref)) {
-        rangeIndex.add(comparison, clazz);
+        predicateRanges.add(comparison, clazz);
       }
     }
-    return rangeIndex;
+    return predicateRanges;
   }
 
   /** Returns all predicates known to hold: {@link #predicates} plus those
@@ -3314,7 +3314,7 @@ public class RexSimplify {
    * the number of predicates.
    *
    * @param <C> Value type */
-  private static final class RangeIndex<C extends Comparable<C>> {
+  private static final class PredicateRanges<C extends Comparable<C>> {
     /** Intersection of the ranges of all predicates. */
     private final RangeSet<C> intersection =
         TreeRangeSet.create(ImmutableList.of(Range.all()));
@@ -3367,7 +3367,7 @@ public class RexSimplify {
     }
 
     @Override public String toString() {
-      return "RangeIndex{intersection=" + intersection
+      return "PredicateRanges{intersection=" + intersection
           + ", lastTight=" + lastTight + "}";
     }
   }
@@ -3389,10 +3389,10 @@ public class RexSimplify {
     private final Set<RexNode> notNullOperands = new HashSet<>();
     /** Comparisons, keyed by their left operand. */
     private final Map<RexNode, List<Comparison>> comparisons = new HashMap<>();
-    /** Range indexes keyed by expression and value type, each with the
+    /** Predicate ranges keyed by expression and value type, each with the
      * number of comparisons it has consumed. */
-    private final Map<Pair<RexNode, Class<?>>, Pair<RangeIndex<?>, int[]>>
-        rangeIndexes = new HashMap<>();
+    private final Map<Pair<RexNode, Class<?>>, Pair<PredicateRanges<?>, int[]>>
+        predicateRangesByRef = new HashMap<>();
 
     TermPredicates(RexBuilder rexBuilder, RelOptPredicateList base) {
       this.rexBuilder = rexBuilder;
@@ -3484,21 +3484,21 @@ public class RexSimplify {
 
     /** Returns the values of {@code ref} that the predicates allow. */
     @SuppressWarnings("unchecked")
-    <C extends Comparable<C>> RangeIndex<C> rangeIndex(RexNode ref,
+    <C extends Comparable<C>> PredicateRanges<C> predicateRanges(RexNode ref,
         Class<C> clazz) {
-      final Pair<RangeIndex<?>, int[]> pair =
-          rangeIndexes.computeIfAbsent(Pair.of(ref, clazz),
-              k -> Pair.of(new RangeIndex<C>(), new int[1]));
-      final RangeIndex<C> rangeIndex = (RangeIndex<C>) pair.left;
+      final Pair<PredicateRanges<?>, int[]> pair =
+          predicateRangesByRef.computeIfAbsent(Pair.of(ref, clazz),
+              k -> Pair.of(new PredicateRanges<C>(), new int[1]));
+      final PredicateRanges<C> predicateRanges = (PredicateRanges<C>) pair.left;
       final List<Comparison> list = comparisons.get(ref);
       if (list != null) {
         // Catch up with comparisons added since this index was last used
         final int[] consumed = pair.right;
         while (consumed[0] < list.size()) {
-          rangeIndex.add(list.get(consumed[0]++), clazz);
+          predicateRanges.add(list.get(consumed[0]++), clazz);
         }
       }
-      return rangeIndex;
+      return predicateRanges;
     }
   }
 
