@@ -21,7 +21,6 @@ import org.apache.calcite.sql.type.SqlTypeName;
 import org.apache.calcite.sql.validate.SqlNameMatcher;
 import org.apache.calcite.sql.validate.SqlNameMatchers;
 
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -42,8 +41,8 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** Tests declared field matching and single-field resolution. */
-class RelDataTypeFieldLookupTest {
+/** Tests field matching and resolution with case-sensitive and insensitive names. */
+class RelDataTypeFieldTest {
   private final RelDataTypeFactory factory = new SqlTypeFactoryImpl(RelDataTypeSystem.DEFAULT);
   private final RelDataType integer = factory.createSqlType(SqlTypeName.INTEGER);
 
@@ -174,18 +173,23 @@ class RelDataTypeFieldLookupTest {
     }
   }
 
-  @Test void testMutableFields() {
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void testMutableFields(boolean caseSensitive) {
     final DynamicRecordTypeImpl row = new DynamicRecordTypeImpl(factory);
-    final SqlNameMatcher matcher = SqlNameMatchers.withCaseSensitive(false);
+    final SqlNameMatcher matcher = SqlNameMatchers.withCaseSensitive(caseSensitive);
     for (int i = 0; i < 32; i++) {
-      row.getField("c" + i, false, false);
+      row.getField("c" + i, caseSensitive, false);
     }
     assertTrue(matcher.fields(row, "new_column").isEmpty());
-    final RelDataTypeField added = row.getField("new_column", false, false);
-    assertEquals(Arrays.asList(added), matcher.fields(row, "NEW_COLUMN"));
+    final RelDataTypeField added = row.getField("new_column", caseSensitive, false);
+    assertEquals(Arrays.asList(added),
+        matcher.fields(row, caseSensitive ? "new_column" : "NEW_COLUMN"));
   }
 
-  @Test void testInterfaceDefault() {
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void testInterfaceDefault(boolean caseSensitive) {
     final RelDataType original = factory.builder().add("c", integer).build();
     final RelDataType alias = factory.builder().add("alias", integer).build();
     final AtomicInteger calls = new AtomicInteger();
@@ -196,10 +200,74 @@ class RelDataTypeFieldLookupTest {
       }
     };
     assertEquals(original.getFieldList(),
-        SqlNameMatchers.withCaseSensitive(false).fields(row, "C"));
+        SqlNameMatchers.withCaseSensitive(caseSensitive).fields(row, caseSensitive ? "c" : "C"));
     assertEquals(1, calls.get(), "Matchers should dispatch through the RelDataType interface");
-    assertTrue(row.getFields("alias", false).isEmpty());
-    assertSame(alias.getFieldList().get(0), row.getField("alias", false, false));
+    assertTrue(row.getFields("alias", caseSensitive).isEmpty());
+    assertSame(alias.getFieldList().get(0), row.getField("alias", caseSensitive, false));
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void testUnicodeCaseMatching(boolean caseSensitive) {
+    final String[] specialNames = {"I", "i", "İ", "ı", "Σ", "σ", "ς", "ß", "ẞ", "SS",
+        "K", "K", "𐐀", "𐐨", "𐐀x", "𐐨X", "", "\uD800", "\uDC00",
+        "\uD800A", "\uD800a", "\uDC00I", "\uDC00i", "an", "c0"};
+    final List<String> names = new ArrayList<>(Arrays.asList(specialNames));
+    for (int variant = 0; variant < 256; variant++) {
+      final StringBuilder name = new StringBuilder();
+      for (int bit = 0; bit < 8; bit++) {
+        name.appendCodePoint((variant & (1 << bit)) == 0 ? 0x10400 : 0x10428);
+      }
+      names.add(name.toString());
+    }
+    final List<RelDataTypeField> fields = new ArrayList<>();
+    for (String name : names) {
+      fields.add(new RelDataTypeFieldImpl(name, fields.size(), integer));
+    }
+    final RelDataType row = new RelRecordType(fields);
+    for (String query : names) {
+      final List<RelDataTypeField> expected = scan(fields, query, caseSensitive);
+      assertEquals(expected, row.getFields(query, caseSensitive), query);
+      assertSame(expected.get(0), row.getField(query, caseSensitive, false), query);
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void testAllUnicodeCaseMappings(boolean caseSensitive) {
+    for (int codePoint = 0; codePoint <= Character.MAX_CODE_POINT; codePoint++) {
+      final int lower = Character.toLowerCase(codePoint);
+      final int upper = Character.toUpperCase(codePoint);
+      if (lower == codePoint && upper == codePoint) {
+        continue;
+      }
+      final String original = String.valueOf(Character.toChars(codePoint));
+      final String lowerName = String.valueOf(Character.toChars(lower));
+      final String upperName = String.valueOf(Character.toChars(upper));
+      final List<String> names = Arrays.asList(original, lowerName, upperName);
+      final List<RelDataTypeField> fields = new ArrayList<>();
+      for (String name : names) {
+        fields.add(new RelDataTypeFieldImpl(name, fields.size(), integer));
+      }
+      padFields(fields, 21);
+      final RelDataType row = new RelRecordType(fields);
+      for (String query : names) {
+        assertEquals(scan(fields, query, caseSensitive), row.getFields(query, caseSensitive),
+            () -> "Unicode field matching differs for " + original);
+      }
+    }
+  }
+
+  private static List<RelDataTypeField> scan(List<RelDataTypeField> fields,
+      String query, boolean caseSensitive) {
+    final List<RelDataTypeField> matches = new ArrayList<>();
+    for (RelDataTypeField field : fields) {
+      if (caseSensitive ? field.getName().equals(query)
+          : field.getName().equalsIgnoreCase(query)) {
+        matches.add(field);
+      }
+    }
+    return matches;
   }
 
   private void padFields(List<RelDataTypeField> fields, int width) {
