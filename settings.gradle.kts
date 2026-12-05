@@ -53,10 +53,30 @@ pluginManagement {
     }
 }
 
+buildscript {
+    if (JavaVersion.current() >= JavaVersion.VERSION_11 && settings.rootDir.resolve(".git").exists()) {
+        repositories {
+            gradlePluginPortal()
+        }
+        dependencies {
+            classpath("io.github.cribro-dev:cribro-gradle-plugin:${settings.extra["io.github.cribro-dev.cribro.version"]}")
+        }
+    }
+}
+
 plugins {
     id("org.gradle.toolchains.foojay-resolver-convention")
     id("com.gradle.develocity")
     id("com.gradle.common-custom-user-data-gradle-plugin")
+}
+
+// cribro reports test coverage of the lines a branch changed, so it is
+// applied only to a Git checkout of Calcite, not to a source distribution
+// unpacked inside another repository. It needs Gradle to run on JDK 11 or
+// later, and a plugins block cannot skip a plugin, so the buildscript block
+// above resolves it under the same condition.
+if (JavaVersion.current() >= JavaVersion.VERSION_11 && rootDir.resolve(".git").exists()) {
+    apply(plugin = "io.github.cribro-dev.cribro")
 }
 
 // This is the name of a current project
