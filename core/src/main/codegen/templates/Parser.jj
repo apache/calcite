@@ -2740,7 +2740,7 @@ SqlNode Tablesample(SqlNode tableRef) :
 {
     <TABLESAMPLE> { s = span(); checkNotJoin(tableRef); }
     (
-        <SUBSTITUTE> <LPAREN> sample = StringLiteral() <RPAREN>
+        <SUBSTITUTE> <LPAREN> sample = CharacterStringLiteral() <RPAREN>
         {
             String sampleName =
                 SqlLiteral.unchain(sample).getValueAs(String.class);
@@ -5492,11 +5492,7 @@ SqlLiteral SpecialLiteral() :
  */
 SqlNode StringLiteral() :
 {
-    String p;
-    final List<SqlLiteral> frags;
-    char unicodeEscapeChar = 0;
-    String charSet = null;
-    SqlCharStringLiteral literal;
+    final SqlNode e;
 }
 {
     // A continued string literal consists of a head fragment and one or more
@@ -5505,6 +5501,22 @@ SqlNode StringLiteral() :
     // or comments may not occur between the prefix and the first quote, the
     // head fragment, with any prefix, is one token.
 
+    (
+        e = BinaryStringLiteral()
+    |
+        e = CharacterStringLiteral()
+    )
+    { return e; }
+}
+
+/** Parses a binary string literal, such as {@code X'ABCD'}.
+ * The result has the same form as the result of {@link #StringLiteral}. */
+SqlNode BinaryStringLiteral() :
+{
+    String p;
+    final List<SqlLiteral> frags;
+}
+{
     <BINARY_STRING_LITERAL>
     {
         frags = new ArrayList<SqlLiteral>();
@@ -5543,7 +5555,19 @@ SqlNode StringLiteral() :
             return SqlStdOperatorTable.LITERAL_CHAIN.createCall(pos2, frags);
         }
     }
-|
+}
+
+/** Parses a character string literal, such as {@code 'abc'}.
+ * The result has the same form as the result of {@link #StringLiteral}. */
+SqlNode CharacterStringLiteral() :
+{
+    String p;
+    final List<SqlLiteral> frags;
+    char unicodeEscapeChar = 0;
+    String charSet = null;
+    SqlCharStringLiteral literal;
+}
+{
     (
         <PREFIXED_STRING_LITERAL>
         { charSet = SqlParserUtil.getCharacterSet(token.image); }
