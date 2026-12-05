@@ -535,6 +535,9 @@ import static org.apache.calcite.sql.fun.SqlStdOperatorTable.SOME_GT;
 import static org.apache.calcite.sql.fun.SqlStdOperatorTable.SOME_LE;
 import static org.apache.calcite.sql.fun.SqlStdOperatorTable.SOME_LT;
 import static org.apache.calcite.sql.fun.SqlStdOperatorTable.SOME_NE;
+import static org.apache.calcite.sql.fun.SqlStdOperatorTable.STDDEV;
+import static org.apache.calcite.sql.fun.SqlStdOperatorTable.STDDEV_POP;
+import static org.apache.calcite.sql.fun.SqlStdOperatorTable.STDDEV_SAMP;
 import static org.apache.calcite.sql.fun.SqlStdOperatorTable.STRUCT_ACCESS;
 import static org.apache.calcite.sql.fun.SqlStdOperatorTable.SUBMULTISET_OF;
 import static org.apache.calcite.sql.fun.SqlStdOperatorTable.SUBSTRING;
@@ -553,6 +556,9 @@ import static org.apache.calcite.sql.fun.SqlStdOperatorTable.UNARY_MINUS;
 import static org.apache.calcite.sql.fun.SqlStdOperatorTable.UNARY_PLUS;
 import static org.apache.calcite.sql.fun.SqlStdOperatorTable.UPPER;
 import static org.apache.calcite.sql.fun.SqlStdOperatorTable.USER;
+import static org.apache.calcite.sql.fun.SqlStdOperatorTable.VAR_POP;
+import static org.apache.calcite.sql.fun.SqlStdOperatorTable.VAR_SAMP;
+import static org.apache.calcite.sql.fun.SqlStdOperatorTable.VARIANCE;
 import static org.apache.calcite.sql.fun.SqlStdOperatorTable.VARIANTNULL;
 import static org.apache.calcite.util.ReflectUtil.isStatic;
 
@@ -1359,6 +1365,12 @@ public class RexImpTable implements RexImplementorTable {
       defineAgg(GROUPING, GroupingImplementor.class);
       defineAgg(GROUPING_ID, GroupingImplementor.class);
       defineAgg(LITERAL_AGG, LiteralAggImplementor.class);
+      defineAgg(STDDEV, VarianceImplementor.class);
+      defineAgg(STDDEV_POP, VarianceImplementor.class);
+      defineAgg(STDDEV_SAMP, VarianceImplementor.class);
+      defineAgg(VAR_POP, VarianceImplementor.class);
+      defineAgg(VAR_SAMP, VarianceImplementor.class);
+      defineAgg(VARIANCE, VarianceImplementor.class);
       defineWinAgg(RANK, RankImplementor.class);
       defineWinAgg(DENSE_RANK, DenseRankImplementor.class);
       defineWinAgg(ROW_NUMBER, RowNumberImplementor.class);
@@ -1835,6 +1847,105 @@ public class RexImpTable implements RexImplementorTable {
     @Override public Expression implementNotNullResult(AggContext info,
         AggResultContext result) {
       return super.implementNotNullResult(info, result);
+    }
+  }
+
+  /** Implementor for the {@code VAR_POP}, {@code VAR_SAMP},
+   * {@code STDDEV_POP} and {@code STDDEV_SAMP} aggregate functions.
+   *
+   * <p>Uses Welford's online algorithm, which computes the variance from the
+   * mean and the sum of squared deviations from the mean. Unlike the raw
+   * moment expansion ({@code (sum(x * x) - sum(x) * sum(x) / count(x))
+   * / count(x)}) it does not subtract nearly equal quantities, and therefore
+   * stays accurate for large-magnitude values such as epoch timestamps or
+   * counters. */
+  static class VarianceImplementor extends StrictAggImplementor {
+    /** State: count, center, mean (relative to the center), and sum of
+     * squared deviations from the mean. */
+    @Override public List<Type> getNotNullState(AggContext info) {
+      return ImmutableList.of(long.class, double.class, double.class,
+          double.class);
+    }
+
+    @Override public void implementNotNullAdd(AggContext info,
+        AggAddContext add) {
+      final List<Expression> acc = add.accumulator();
+      final BlockBuilder block = add.currentBlock();
+      final Expression arg =
+          EnumUtils.convert(add.arguments().get(0), double.class);
+      final Expression count = acc.get(0);
+      final Expression center = acc.get(1);
+      final Expression mean = acc.get(2);
+      final Expression m2 = acc.get(3);
+      // The values are accumulated relative to the center, which is the
+      // first value seen; this keeps the deviations small even when the
+      // values themselves are large, such as epoch timestamps.
+      // Welford update of the relative values:
+      //   count++;
+      //   delta = (x - center) - mean;
+      //   mean += delta / count;
+      //   m2 += delta * (x - center - mean);
+      final Expression newCenter =
+          block.append("center",
+              Expressions.condition(
+                  Expressions.equal(count, Expressions.constant(0L)),
+                  arg, center));
+      final Expression y =
+          block.append("y", Expressions.subtract(arg, newCenter));
+      final Expression newCount =
+          Expressions.add(count, Expressions.constant(1L));
+      final Expression delta =
+          block.append("delta", Expressions.subtract(y, mean));
+      final Expression newMean =
+          block.append("newMean",
+              Expressions.add(mean,
+                  Expressions.divide(delta,
+                      EnumUtils.convert(newCount, double.class))));
+      final Expression newM2 =
+          block.append("newM2",
+              Expressions.add(m2,
+                  Expressions.multiply(delta,
+                      Expressions.subtract(y, newMean))));
+      accAdvance(add, count, newCount);
+      accAdvance(add, center, newCenter);
+      accAdvance(add, mean, newMean);
+      accAdvance(add, m2, newM2);
+    }
+
+    @Override protected Expression implementNotNullResult(AggContext info,
+        AggResultContext result) {
+      final SqlKind kind = info.aggregation().kind;
+      final boolean biased =
+          kind == SqlKind.VAR_POP || kind == SqlKind.STDDEV_POP;
+      final boolean sqrt =
+          kind == SqlKind.STDDEV_POP || kind == SqlKind.STDDEV_SAMP;
+      final List<Expression> acc = result.accumulator();
+      final Expression count = acc.get(0);
+      final Expression m2 = acc.get(3);
+      Expression denominator = EnumUtils.convert(count, double.class);
+      if (!biased) {
+        denominator =
+            Expressions.subtract(denominator, Expressions.constant(1.0));
+      }
+      // M2 is non-negative up to rounding; clamp so that rounding cannot
+      // produce a tiny negative variance (and NaN for STDDEV_*)
+      final Expression variance =
+          Expressions.call(Math.class, "max",
+              Expressions.divide(m2, denominator),
+              Expressions.constant(0.0));
+      Expression resultExp = variance;
+      if (sqrt) {
+        resultExp = Expressions.call(Math.class, "sqrt", variance);
+      }
+      if (!biased) {
+        // the sample variance is undefined for a single value
+        resultExp =
+            Expressions.condition(
+                Expressions.lessThanOrEqual(count, Expressions.constant(1L)),
+                Expressions.constant(null, Double.class),
+                EnumUtils.convert(resultExp, Double.class));
+      }
+      return resultExp;
     }
   }
 

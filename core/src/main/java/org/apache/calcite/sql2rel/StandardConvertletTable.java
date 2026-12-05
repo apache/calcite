@@ -1876,9 +1876,14 @@ public class StandardConvertletTable extends ReflectiveConvertletTable {
     @Override public RexNode convertCall(SqlRexContext cx, SqlCall call) {
       assert call.operandCount() == 1;
       final SqlNode arg = call.operand(0);
-      final SqlNode expr;
       final RelDataType type =
           cx.getValidator().getValidatedNodeType(call);
+      if (kind != SqlKind.AVG && isApproximate(cx, arg)) {
+        return cx.getRexBuilder().makeCall(
+            call.getParserPosition(), type, call.getOperator(),
+            ImmutableList.of(cx.convertExpression(arg)));
+      }
+      final SqlNode expr;
       switch (kind) {
       case AVG:
         expr = expandAvg(arg, type, cx);
@@ -1900,6 +1905,14 @@ public class StandardConvertletTable extends ReflectiveConvertletTable {
       }
       RexNode rex = cx.convertExpression(expr);
       return cx.getRexBuilder().ensureType(call.getParserPosition(), type, rex, true);
+    }
+
+    /** Returns whether the validated type of {@code arg} is an approximate
+     * numeric type (DOUBLE, FLOAT, REAL). */
+    private static boolean isApproximate(SqlRexContext cx, SqlNode arg) {
+      final RelDataType argType =
+          cx.getValidator().getValidatedNodeTypeIfKnown(arg);
+      return argType != null && SqlTypeUtil.isApproximateNumeric(argType);
     }
 
     private static SqlNode expandAvg(

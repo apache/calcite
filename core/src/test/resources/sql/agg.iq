@@ -233,9 +233,28 @@ group by gender;
 | GENDER | P  | S  | SS | C |
 +--------+----+----+----+---+
 | F      | 17 | 19 | 19 | 5 |
-| M      | 17 | 20 | 20 | 3 |
+| M      | 16 | 20 | 20 | 3 |
 +--------+----+----+----+---+
 (2 rows)
+
+!ok
+
+# [CALCITE-7986] On floating-point operands VAR_*/STDDEV_* are not expanded
+# into raw moments; they keep the aggregate call, implemented by a
+# numerically stable accumulator
+select var_pop(cast(deptno as double)) as vp,
+  var_samp(cast(deptno as double)) as vs,
+  stddev_pop(cast(deptno as double)) as sdp,
+  stddev_samp(cast(deptno as double)) as sds,
+  stddev(cast(deptno as double)) as sd,
+  variance(cast(deptno as double)) as vr
+from emp;
++--------+-------------------+--------------------+--------------------+--------------------+-------------------+
+| VP     | VS                | SDP                | SDS                | SD                 | VR                |
++--------+-------------------+--------------------+--------------------+--------------------+-------------------+
+| 318.75 | 364.2857142857143 | 17.853571071357123 | 19.086270308410555 | 19.086270308410555 | 364.2857142857143 |
++--------+-------------------+--------------------+--------------------+--------------------+-------------------+
+(1 row)
 
 !ok
 

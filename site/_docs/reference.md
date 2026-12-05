@@ -2302,6 +2302,13 @@ and `LISTAGG`).
 | VAR_POP( [ ALL &#124; DISTINCT ] value)       | Returns the population variance (square of the population standard deviation) of *numeric* across all input values
 | VAR_SAMP( [ ALL &#124; DISTINCT ] numeric)    | Returns the sample variance (square of the sample standard deviation) of *numeric* across all input values
 
+`VAR_POP`, `VAR_SAMP`, `STDDEV_POP`, `STDDEV_SAMP` (and their synonyms) are
+computed with Welford's online algorithm rather than the raw-moment formula
+`(SUM(x * x) - SUM(x) * SUM(x) / COUNT(x)) / COUNT(x)`. The raw-moment formula
+loses all significant digits when the values are large compared with their
+spread (for example epoch timestamps or counters), whereas Welford's algorithm
+stays accurate. See [CALCITE-7986].
+
 Not implemented:
 
 * REGR_AVGX(numeric1, numeric2)

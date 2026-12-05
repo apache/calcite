@@ -1582,4 +1582,87 @@ X INTEGER(10) NOT NULL
 L INTEGER(10)
 !type
 
+# [CALCITE-7986] VAR_POP, STDDEV_POP over a window return badly wrong results
+# for large-magnitude DOUBLE values, such as epoch-millisecond timestamps.
+# The last window contains all five values, so the expected result is the
+# population variance of those values: 576554.
+WITH s(t, x) AS (VALUES
+  (0, CAST(1445191307978 AS DOUBLE)),
+  (1, CAST(1445191308963 AS DOUBLE)),
+  (2, CAST(1445191308963 AS DOUBLE)),
+  (3, CAST(1445191309228 AS DOUBLE)),
+  (4, CAST(1445191310353 AS DOUBLE)))
+SELECT VAR_POP(x) OVER w AS "var_pop", STDDEV_POP(x) OVER w AS "stddev_pop"
+FROM s WINDOW w AS (ORDER BY t ROWS BETWEEN 4 PRECEDING AND CURRENT ROW)
+ORDER BY t DESC LIMIT 1;
++----------+-------------------+
+| var_pop  | stddev_pop        |
++----------+-------------------+
+| 576554.0 | 759.3115302693618 |
++----------+-------------------+
+(1 row)
+
+!ok
+
+# A sliding window over epoch-millisecond timestamps. The last window is
+# [1609459229000, 1609459236000, 1609459243000, 1609459244000, 1609459247000],
+# whose population variance is 42160000.
+WITH s(t, x) AS (VALUES
+  (0, CAST(1609459228990 AS DOUBLE)), (1, CAST(1609459228991 AS DOUBLE)),
+  (2, CAST(1609459228992 AS DOUBLE)), (3, CAST(1609459228993 AS DOUBLE)),
+  (4, CAST(1609459228994 AS DOUBLE)), (5, CAST(1609459228995 AS DOUBLE)),
+  (6, CAST(1609459228996 AS DOUBLE)), (7, CAST(1609459228997 AS DOUBLE)),
+  (8, CAST(1609459228998 AS DOUBLE)), (9, CAST(1609459228999 AS DOUBLE)),
+  (10, CAST(1609459229000 AS DOUBLE)), (11, CAST(1609459236000 AS DOUBLE)),
+  (12, CAST(1609459243000 AS DOUBLE)), (13, CAST(1609459244000 AS DOUBLE)),
+  (14, CAST(1609459247000 AS DOUBLE)))
+SELECT VAR_POP(x) OVER w AS "var_pop", STDDEV_POP(x) OVER w AS "stddev_pop"
+FROM s WINDOW w AS (ORDER BY t ROWS BETWEEN 4 PRECEDING AND CURRENT ROW)
+ORDER BY t DESC LIMIT 1;
++---------+-------------------+
+| var_pop | stddev_pop        |
++---------+-------------------+
+| 4.216E7 | 6493.073232299171 |
++---------+-------------------+
+(1 row)
+
+!ok
+
+# VAR_SAMP and STDDEV_SAMP over the same values; the sample variance is
+# 720692.5.
+WITH s(t, x) AS (VALUES
+  (0, CAST(1445191307978 AS DOUBLE)),
+  (1, CAST(1445191308963 AS DOUBLE)),
+  (2, CAST(1445191308963 AS DOUBLE)),
+  (3, CAST(1445191309228 AS DOUBLE)),
+  (4, CAST(1445191310353 AS DOUBLE)))
+SELECT VAR_SAMP(x) OVER w AS "var_samp", STDDEV_SAMP(x) OVER w AS "stddev_samp"
+FROM s WINDOW w AS (ORDER BY t ROWS BETWEEN 4 PRECEDING AND CURRENT ROW)
+ORDER BY t DESC LIMIT 1;
++----------+-------------------+
+| var_samp | stddev_samp       |
++----------+-------------------+
+| 720692.5 | 848.9360988908411 |
++----------+-------------------+
+(1 row)
+
+!ok
+
+# The sample variance of a single value is NULL.
+WITH s(t, x) AS (VALUES
+  (0, CAST(1445191307978 AS DOUBLE)),
+  (1, CAST(1445191308963 AS DOUBLE)))
+SELECT t, VAR_SAMP(x) OVER w AS "var_samp", STDDEV_SAMP(x) OVER w AS "stddev_samp"
+FROM s WINDOW w AS (ORDER BY t ROWS BETWEEN 0 PRECEDING AND CURRENT ROW)
+ORDER BY t;
++---+----------+-------------+
+| T | var_samp | stddev_samp |
++---+----------+-------------+
+| 0 |          |             |
+| 1 |          |             |
++---+----------+-------------+
+(2 rows)
+
+!ok
+
 # End winagg.iq
