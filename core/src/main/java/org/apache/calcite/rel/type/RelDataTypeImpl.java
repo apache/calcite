@@ -105,19 +105,25 @@ public abstract class RelDataTypeImpl
       throw new IllegalStateException("Trying to access field " + fieldName
           + " in a type with no fields: " + this);
     }
-    final Map<String, RelDataTypeField> fieldMap = getFieldMap();
-    if (caseSensitive && fieldMap != null) {
-      RelDataTypeField field = fieldMap.get(fieldName);
-      if (field != null) {
+    for (RelDataTypeField field : fieldList) {
+      if (Util.matches(caseSensitive, field.getName(), fieldName)) {
         return field;
       }
-    } else {
-      for (RelDataTypeField field : fieldList) {
-        if (Util.matches(caseSensitive, field.getName(), fieldName)) {
-          return field;
-        }
-      }
     }
+    return resolveNestedOrDynamicField(fieldName, caseSensitive, elideRecord);
+  }
+
+  /** Searches nested fields, an {@code _extra} field, then a dynamic-star field
+   * after no declared field name matched.
+   *
+   * @param fieldName Name of field to find
+   * @param caseSensitive Whether names must match exactly
+   * @param elideRecord Whether to find fields nested within records
+   * @return Resolved field, or null if there is none
+   */
+  @Nullable RelDataTypeField resolveNestedOrDynamicField(String fieldName,
+      boolean caseSensitive, boolean elideRecord) {
+    final List<RelDataTypeField> fields = requireNonNull(fieldList, "fieldList");
     if (elideRecord) {
       final List<Slot> slots = new ArrayList<>();
       getFieldRecurse(slots, this, 0, fieldName, caseSensitive);
@@ -134,41 +140,42 @@ public abstract class RelDataTypeImpl
       }
     }
     // Extra field
-    if (!fieldList.isEmpty()) {
-      final RelDataTypeField lastField = Iterables.getLast(fieldList);
+    if (!fields.isEmpty()) {
+      final RelDataTypeField lastField = Iterables.getLast(fields);
       if (lastField.getName().equals("_extra")) {
         return new RelDataTypeFieldImpl(
             fieldName, -1, lastField.getType());
       }
     }
 
-    // a dynamic * field will match any field name.
-    if (fieldMap != null) {
-      return fieldMap.get("");
-    } else {
+    return getDynamicStarField();
+  }
+
+  /** Returns an optional case-sensitive map from field names to their first field.
+   *
+   * <p>This implementation returns null. The method is retained for source
+   * and binary compatibility, but field lookup no longer consults it.
+   * Subclasses should override {@link #getField} and {@link #getFields}
+   * to customize lookup behavior.
+   *
+   * @return Field map, or null if this type does not provide one
+   * @deprecated Use {@link #getField} for a single match or {@link #getFields}
+   *     for all declared matches
+   */
+  @Deprecated // to be removed before 2.0
+  protected @Nullable Map<String, RelDataTypeField> getFieldMap() {
+    return null;
+  }
+
+  /** Returns the first declared dynamic-star field, or null if there is none. */
+  @Nullable RelDataTypeField getDynamicStarField() {
+    if (fieldList != null) {
       for (RelDataTypeField field : fieldList) {
         if (field.isDynamicStar()) {
-          // the requested field could be in the unresolved star
           return field;
         }
       }
     }
-
-    return null;
-  }
-
-  /** Returns a map from field names to fields.
-   *
-   * <p>Matching is case-sensitive.
-   *
-   * <p>If several fields have the same name, the map contains the first.
-   *
-   * <p>A {@link RelDataTypeField#isDynamicStar() dynamic star field} is indexed
-   * under its own name and "" (the empty string).
-   *
-   * <p>If the map is null, the type must do lookup the long way.
-   */
-  protected @Nullable Map<String, RelDataTypeField> getFieldMap() {
     return null;
   }
 
