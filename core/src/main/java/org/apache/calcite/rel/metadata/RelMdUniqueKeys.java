@@ -287,8 +287,10 @@ public class RelMdUniqueKeys
         && rightUnique
         && (leftSet != null)
         && !rel.getJoinType().generatesNullsOnLeft()) {
-      ImmutableBitSet leftConstants =
-          getConstantJoinKeys(joinInfo.leftKeys, joinInfo.rightKeys, right, mq);
+      // For unmatched rows, the join column can differ from the constant in the other input.
+      ImmutableBitSet leftConstants = rel.getJoinType().isOuterJoin()
+          ? ImmutableBitSet.of()
+          : getConstantJoinKeys(joinInfo.leftKeys, joinInfo.rightKeys, right, mq);
       leftSet.stream()
           .map(set -> set.except(leftConstants))
           .forEach(retSet::add);
@@ -299,8 +301,11 @@ public class RelMdUniqueKeys
         && leftUnique
         && (rightSet != null)
         && !rel.getJoinType().generatesNullsOnRight()) {
-      ImmutableBitSet rightConstants =
-          getConstantJoinKeys(joinInfo.rightKeys, joinInfo.leftKeys, left, mq);
+      // rightSet uses join output positions, where the left input columns come first.
+      ImmutableBitSet rightConstants = rel.getJoinType().isOuterJoin()
+          ? ImmutableBitSet.of()
+          : getConstantJoinKeys(joinInfo.rightKeys, joinInfo.leftKeys, left, mq)
+              .shift(nFieldsOnLeft);
       rightSet.stream()
           .map(set -> set.except(rightConstants))
           .forEach(retSet::add);
