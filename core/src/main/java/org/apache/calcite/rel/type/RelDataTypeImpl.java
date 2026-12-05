@@ -111,7 +111,7 @@ public abstract class RelDataTypeImpl
         return field;
       }
     }
-    return resolveFieldFallback(fieldName, caseSensitive, elideRecord);
+    return resolveNestedOrDynamicField(fieldName, caseSensitive, elideRecord);
   }
 
   /** Searches nested fields, an {@code _extra} field, then a dynamic-star field
@@ -122,7 +122,7 @@ public abstract class RelDataTypeImpl
    * @param elideRecord Whether to find fields nested within records
    * @return Resolved field, or null if there is none
    */
-  @Nullable RelDataTypeField resolveFieldFallback(String fieldName,
+  @Nullable RelDataTypeField resolveNestedOrDynamicField(String fieldName,
       boolean caseSensitive, boolean elideRecord) {
     final List<RelDataTypeField> fields = requireNonNull(fieldList, "fieldList");
     if (elideRecord) {

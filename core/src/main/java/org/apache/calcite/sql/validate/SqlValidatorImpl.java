@@ -4700,7 +4700,7 @@ public class SqlValidatorImpl implements SqlValidatorWithHints {
       rowTypes = Collections.singleton(rowType);
     }
     for (RelDataType rowType0 : rowTypes) {
-      if (nameMatcher.countFields(rowType0, name) > 1) {
+      if (nameMatcher.fields(rowType0, name).size() > 1) {
         throw newValidationError(id, RESOURCE.columnInUsingNotUnique(name));
       }
     }

@@ -132,7 +132,7 @@ public class RelRecordType extends RelDataTypeImpl implements Serializable {
     if (!matches.isEmpty()) {
       return matches.get(0);
     }
-    return resolveFieldFallback(fieldName, caseSensitive, elideRecord);
+    return resolveNestedOrDynamicField(fieldName, caseSensitive, elideRecord);
   }
 
   @Override public List<RelDataTypeField> getFields(String fieldName, boolean caseSensitive) {

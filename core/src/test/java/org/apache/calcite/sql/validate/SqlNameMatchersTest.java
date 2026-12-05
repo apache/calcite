@@ -29,13 +29,12 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /** Tests indexed matching and custom name-matching extension points. */
 class SqlNameMatchersTest {
-  @Test void testCustomMatchingAndFrequencyArePreserved() {
+  @Test void testCustomMatchingPolicy() {
     final RelDataTypeFactory factory = new SqlTypeFactoryImpl(RelDataTypeSystem.DEFAULT);
     final RelDataTypeFactory.Builder builder = factory.builder();
     builder.add("a_b", SqlTypeName.INTEGER).add("ab", SqlTypeName.INTEGER);
@@ -43,7 +42,6 @@ class SqlNameMatchersTest {
       builder.add("c" + i, SqlTypeName.INTEGER);
     }
     final RelDataType row = builder.build();
-    final AtomicInteger frequencyCalls = new AtomicInteger();
     final SqlNameMatcher matcher = new SqlNameMatcher() {
       @Override public boolean isCaseSensitive() {
         return true;
@@ -67,7 +65,6 @@ class SqlNameMatchersTest {
       }
 
       @Override public int frequency(Iterable<String> names, String name) {
-        frequencyCalls.incrementAndGet();
         int count = 0;
         for (String candidate : names) {
           if (matches(candidate, name)) {
@@ -82,8 +79,8 @@ class SqlNameMatchersTest {
       }
     };
     assertEquals(row.getFieldList().subList(0, 2), matcher.fields(row, "ab"));
-    assertEquals(2, matcher.countFields(row, "ab"));
-    assertEquals(1, frequencyCalls.get());
+    assertEquals(2, matcher.fields(row, "ab").size());
+    assertEquals(2, matcher.frequency(row.getFieldNames(), "ab"));
   }
 
   @Test void testBuiltinMatchingCountsAllCaseCollisions() {
@@ -97,7 +94,7 @@ class SqlNameMatchersTest {
     for (SqlNameMatcher matcher : Arrays.asList(SqlNameMatchers.withCaseSensitive(true),
         SqlNameMatchers.withCaseSensitive(false), SqlNameMatchers.liberal())) {
       assertEquals(matcher.frequency(row.getFieldNames(), "a"),
-          matcher.countFields(row, "a"));
+          matcher.fields(row, "a").size());
     }
   }
 }

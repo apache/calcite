@@ -130,10 +130,6 @@ public class SqlNameMatchers {
       return rowType.getFields(fieldName, caseSensitive);
     }
 
-    @Override public int countFields(RelDataType rowType, String fieldName) {
-      return fields(rowType, fieldName).size();
-    }
-
     @Override public int frequency(Iterable<String> names, String name) {
       int n = 0;
       for (String s : names) {

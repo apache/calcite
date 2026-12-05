@@ -84,20 +84,6 @@ public interface SqlNameMatcher {
     return fields.build();
   }
 
-  /** Counts occurrences of a field name among a row type's declared fields.
-   *
-   * <p>Accepting a row type allows implementations to reuse indexed field
-   * lookup. The default delegates to {@link #frequency} to preserve custom
-   * implementations of that method.
-   *
-   * @param rowType Row type whose declared field names are counted
-   * @param fieldName Name to count
-   * @return Number of matching field names according to this matcher
-   */
-  default int countFields(RelDataType rowType, String fieldName) {
-    return frequency(rowType.getFieldNames(), fieldName);
-  }
-
   /** Returns how many times a string occurs in a collection.
    *
    * <p>Similar to {@link java.util.Collections#frequency}. */

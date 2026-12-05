@@ -82,9 +82,9 @@ class RelDataTypeFieldLookupTest {
       for (int i = 0; i < width; i++) {
         assertSame(fields.get(i), row.getField(prefix + i, caseSensitive, false));
         assertEquals(fields.subList(i, i + 1), matcher.fields(row, prefix + i));
-        assertEquals(1, matcher.countFields(row, prefix + i));
+        assertEquals(1, matcher.fields(row, prefix + i).size());
         assertTrue(row.getFields("missing" + i, caseSensitive).isEmpty());
-        assertEquals(0, matcher.countFields(row, "missing" + i));
+        assertEquals(0, matcher.fields(row, "missing" + i).size());
       }
       assertEquals(width, nameReads.get(), "Lookups should reuse the index");
       assertNull(row.getField("missing", caseSensitive, false));
