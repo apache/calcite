@@ -1964,9 +1964,8 @@ public class StandardConvertletTable extends ReflectiveConvertletTable {
       final SqlParserPos pos = SqlParserPos.ZERO;
       final RelDataType highPrecision = highPrecision(cx, varType);
 
-      final SqlNode arg =
-          getCastedSqlNode(argInput, highPrecision, pos,
-              cx.convertExpression(argInput));
+      final RexNode argRex = cx.convertExpression(argInput);
+      final SqlNode arg = getCastedSqlNode(argInput, highPrecision, pos, argRex);
 
       final SqlNode argSquared =
           SqlStdOperatorTable.MULTIPLY.createCall(pos, arg, arg);
@@ -1995,9 +1994,23 @@ public class StandardConvertletTable extends ReflectiveConvertletTable {
       final SqlNode avgSumSquaredCasted =
           getCastedSqlNode(avgSumSquared, highPrecision, pos,
               cx.convertExpression(avgSumSquared));
-      final SqlNode diff =
+      final SqlNode rawDiff =
           SqlStdOperatorTable.MINUS.createCall(pos, sumArgSquaredCasted,
               avgSumSquaredCasted);
+      final SqlNode diff;
+      switch (argRex.getType().getSqlTypeName()) {
+      case DOUBLE: case DECIMAL:
+        // As in AggregateReduceFunctionsRule, guard against a negative variance
+        // numerator caused by rounding.
+        final SqlNumericLiteral zero = SqlLiteral.createExactNumeric("0", pos);
+        diff =
+            new SqlCase(pos, null,
+                SqlNodeList.of(SqlStdOperatorTable.LESS_THAN.createCall(pos, rawDiff, zero)),
+                SqlNodeList.of(zero), rawDiff);
+        break;
+      default:
+        diff = rawDiff;
+      }
       final SqlNode diffCasted =
           getCastedSqlNode(diff, highPrecision, pos, cx.convertExpression(diff));
       final SqlNode denominator;

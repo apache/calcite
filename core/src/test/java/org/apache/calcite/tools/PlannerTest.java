@@ -77,7 +77,9 @@ import org.apache.calcite.sql.type.SqlTypeName;
 import org.apache.calcite.sql.util.SqlOperatorTables;
 import org.apache.calcite.sql.validate.SqlValidator;
 import org.apache.calcite.sql.validate.SqlValidatorScope;
+import org.apache.calcite.sql2rel.SqlRexConvertletTable;
 import org.apache.calcite.sql2rel.SqlToRelConverter;
+import org.apache.calcite.sql2rel.StandardConvertletTable;
 import org.apache.calcite.test.CalciteAssert;
 import org.apache.calcite.test.RelBuilderTest;
 import org.apache.calcite.test.schemata.tpch.TpchSchema;
@@ -103,6 +105,7 @@ import static org.apache.calcite.test.Matchers.sortsAs;
 import static org.hamcrest.CoreMatchers.containsString;
 import static org.hamcrest.CoreMatchers.equalTo;
 import static org.hamcrest.CoreMatchers.is;
+import static org.hamcrest.CoreMatchers.not;
 import static org.hamcrest.CoreMatchers.notNullValue;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -279,6 +282,39 @@ class PlannerTest {
         .programs(programs)
         .build();
     return Frameworks.getPlanner(config);
+  }
+
+  @Test void testWindowedVarianceWithCustomConvertlets() throws Exception {
+    // An engine with native variance accumulators can preserve these calls
+    // while delegating all other operators to Calcite's standard table.
+    final SqlRexConvertletTable convertlets = call -> {
+      switch (call.getKind()) {
+      case VAR_POP:
+      case VAR_SAMP:
+      case STDDEV_POP:
+      case STDDEV_SAMP:
+        return StandardConvertletTable.INSTANCE::convertCall;
+      default:
+        return StandardConvertletTable.INSTANCE.get(call);
+      }
+    };
+    final FrameworkConfig config = Frameworks.newConfigBuilder()
+        .defaultSchema(Frameworks.createRootSchema(true))
+        .convertletTable(convertlets)
+        .build();
+    final String sql = "SELECT VAR_POP(x) OVER w, VAR_SAMP(x) OVER w, "
+        + "STDDEV_POP(x) OVER w, STDDEV_SAMP(x) OVER w "
+        + "FROM (VALUES (0, CAST(1 AS DOUBLE)), (1, CAST(2 AS DOUBLE))) AS t(i, x) "
+        + "WINDOW w AS (ORDER BY i ROWS BETWEEN 1 PRECEDING AND CURRENT ROW)";
+    try (Planner planner = Frameworks.getPlanner(config)) {
+      final RelNode rel = planner.rel(planner.validate(planner.parse(sql))).rel;
+      final String plan = RelOptUtil.toString(rel);
+      assertThat(plan, containsString("VAR_POP("));
+      assertThat(plan, containsString("VAR_SAMP("));
+      assertThat(plan, containsString("STDDEV_POP("));
+      assertThat(plan, containsString("STDDEV_SAMP("));
+      assertThat(plan, not(containsString("SUM")));
+    }
   }
 
   /** Tests that planner throws an error if you pass to
