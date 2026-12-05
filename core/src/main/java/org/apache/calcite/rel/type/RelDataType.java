@@ -22,6 +22,9 @@ import org.apache.calcite.sql.SqlIntervalQualifier;
 import org.apache.calcite.sql.type.MeasureSqlType;
 import org.apache.calcite.sql.type.SqlTypeName;
 import org.apache.calcite.sql.type.SqlTypeUtil;
+import org.apache.calcite.util.Util;
+
+import com.google.common.collect.ImmutableList;
 
 import org.apiguardian.api.API;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -52,12 +55,6 @@ public interface RelDataType {
    */
   @Pure
   boolean isStruct();
-
-  // NOTE jvs 17-Dec-2004:  once we move to Java generics, getFieldList()
-  // will be declared to return a read-only List<RelDataTypeField>,
-  // and getFields() will be eliminated.  Currently,
-  // anyone can mutate a type by poking into the array returned
-  // by getFields!
 
   /**
    * Gets the fields in a struct type. The field count is equal to the size of
@@ -110,6 +107,25 @@ public interface RelDataType {
    */
   @Nullable RelDataTypeField getField(String fieldName, boolean caseSensitive,
       boolean elideRecord);
+
+  /** Returns declared fields whose names match, in field order.
+   *
+   * <p>Duplicate matches are retained. The returned list is immutable and is
+   * empty if no declared field has a matching name.
+   *
+   * @param fieldName Name to match
+   * @param caseSensitive Whether names must match exactly
+   * @return All matching declared fields
+   */
+  default List<RelDataTypeField> getFields(String fieldName, boolean caseSensitive) {
+    final ImmutableList.Builder<RelDataTypeField> matches = ImmutableList.builder();
+    for (RelDataTypeField field : getFieldList()) {
+      if (Util.matches(caseSensitive, field.getName(), fieldName)) {
+        matches.add(field);
+      }
+    }
+    return matches.build();
+  }
 
   /**
    * Queries whether this type allows null values.

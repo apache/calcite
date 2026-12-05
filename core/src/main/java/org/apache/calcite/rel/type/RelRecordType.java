@@ -43,9 +43,13 @@ public class RelRecordType extends RelDataTypeImpl implements Serializable {
   private final boolean nullable;
 
   /** First dynamic star on a wide record, or -1. */
-  private final int fallbackFieldIndex;
+  private final int dynamicStarFieldIndex;
 
-  /** Candidate indexes are derived from the fields and rebuilt on demand. */
+  /** Candidate indexes are derived from the fields and rebuilt on demand.
+   *
+   * <p>Type factories share canonical types through a global cache. Volatile
+   * publishes each completed, immutable index to readers that do not acquire
+   * the initialization lock. */
   private transient volatile @Nullable Map<String, List<RelDataTypeField>> fieldNameMap;
   private transient volatile @Nullable Map<CaseInsensitiveFieldName, List<RelDataTypeField>>
       insensitiveFieldNameMap;
@@ -53,6 +57,7 @@ public class RelRecordType extends RelDataTypeImpl implements Serializable {
   /** Minimum number of fields where it is worth populating {@link #fieldNameMap}
    * to accelerate lookups by field name. */
   private static final int THRESHOLD = 20;
+  private static final String FIELD_LIST_NAME = "fieldList";
 
   //~ Constructors -----------------------------------------------------------
 
@@ -68,16 +73,16 @@ public class RelRecordType extends RelDataTypeImpl implements Serializable {
     super(fields);
     this.nullable = nullable;
     this.kind = requireNonNull(kind, "kind");
-    int fallback = -1;
+    int dynamicStar = -1;
     if (fields.size() > THRESHOLD) {
-      for (Ord<RelDataTypeField> field : Ord.zip(requireNonNull(fieldList, "fieldList"))) {
+      for (Ord<RelDataTypeField> field : Ord.zip(requireNonNull(fieldList, FIELD_LIST_NAME))) {
         if (field.e.isDynamicStar()) {
-          fallback = field.i;
+          dynamicStar = field.i;
           break;
         }
       }
     }
-    this.fallbackFieldIndex = fallback;
+    this.dynamicStarFieldIndex = dynamicStar;
     computeDigest();
   }
 
@@ -135,11 +140,11 @@ public class RelRecordType extends RelDataTypeImpl implements Serializable {
     return matches != null ? matches : super.getFields(fieldName, caseSensitive);
   }
 
-  @Override protected @Nullable RelDataTypeField getFieldFallback() {
+  @Override @Nullable RelDataTypeField getDynamicStarField() {
     if (fieldList != null && fieldList.size() > THRESHOLD) {
-      return fallbackFieldIndex < 0 ? null : fieldList.get(fallbackFieldIndex);
+      return dynamicStarFieldIndex < 0 ? null : fieldList.get(dynamicStarFieldIndex);
     }
-    return super.getFieldFallback();
+    return super.getDynamicStarField();
   }
 
   private @Nullable List<RelDataTypeField> indexedFields(String fieldName,
@@ -174,7 +179,7 @@ public class RelRecordType extends RelDataTypeImpl implements Serializable {
 
   private <K> Map<K, List<RelDataTypeField>> createFieldIndex(Function<String, K> keyFactory) {
     final Map<K, List<RelDataTypeField>> entries = new HashMap<>();
-    for (RelDataTypeField field : requireNonNull(fieldList, "fieldList")) {
+    for (RelDataTypeField field : requireNonNull(fieldList, FIELD_LIST_NAME)) {
       final K key = keyFactory.apply(field.getName());
       entries.computeIfAbsent(key, k -> new ArrayList<>()).add(field);
     }
@@ -198,7 +203,7 @@ public class RelRecordType extends RelDataTypeImpl implements Serializable {
       break;
     }
     sb.append("(");
-    for (Ord<RelDataTypeField> ord : Ord.zip(requireNonNull(fieldList, "fieldList"))) {
+    for (Ord<RelDataTypeField> ord : Ord.zip(requireNonNull(fieldList, FIELD_LIST_NAME))) {
       if (ord.i > 0) {
         sb.append(", ");
       }
@@ -256,7 +261,7 @@ public class RelRecordType extends RelDataTypeImpl implements Serializable {
    * it back to a RelRecordType during deserialization.
    */
   private Object writeReplace() {
-    return new SerializableRelRecordType(requireNonNull(fieldList, "fieldList"));
+    return new SerializableRelRecordType(requireNonNull(fieldList, FIELD_LIST_NAME));
   }
 
   //~ Inner Classes ----------------------------------------------------------
@@ -271,7 +276,8 @@ public class RelRecordType extends RelDataTypeImpl implements Serializable {
     private CaseInsensitiveFieldName(String name) {
       this.name = name;
       int h = name.length();
-      for (int offset = 0; offset < name.length();) {
+      int offset = 0;
+      while (offset < name.length()) {
         final int codePoint = name.codePointAt(offset);
         h = 31 * h + Character.toLowerCase(Character.toUpperCase(codePoint));
         offset += Character.charCount(codePoint);
@@ -291,7 +297,7 @@ public class RelRecordType extends RelDataTypeImpl implements Serializable {
 
     @Override public int compareTo(CaseInsensitiveFieldName other) {
       final int c = Integer.compare(name.length(), other.name.length());
-      return c != 0 ? c : name.compareToIgnoreCase(other.name);
+      return c == 0 ? name.compareToIgnoreCase(other.name) : c;
     }
   }
 

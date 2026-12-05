@@ -82,7 +82,7 @@ class SqlNameMatchersTest {
       }
     };
     assertEquals(row.getFieldList().subList(0, 2), matcher.fields(row, "ab"));
-    assertEquals(2, matcher.fieldFrequency(row, "ab"));
+    assertEquals(2, matcher.countFields(row, "ab"));
     assertEquals(1, frequencyCalls.get());
   }
 
@@ -97,7 +97,7 @@ class SqlNameMatchersTest {
     for (SqlNameMatcher matcher : Arrays.asList(SqlNameMatchers.withCaseSensitive(true),
         SqlNameMatchers.withCaseSensitive(false), SqlNameMatchers.liberal())) {
       assertEquals(matcher.frequency(row.getFieldNames(), "a"),
-          matcher.fieldFrequency(row, "a"));
+          matcher.countFields(row, "a"));
     }
   }
 }

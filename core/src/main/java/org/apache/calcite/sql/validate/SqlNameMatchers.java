@@ -18,7 +18,6 @@ package org.apache.calcite.sql.validate;
 
 import org.apache.calcite.rel.type.RelDataType;
 import org.apache.calcite.rel.type.RelDataTypeField;
-import org.apache.calcite.rel.type.RelDataTypeImpl;
 import org.apache.calcite.sql.SqlIdentifier;
 import org.apache.calcite.util.Util;
 
@@ -128,13 +127,10 @@ public class SqlNameMatchers {
     }
 
     @Override public List<RelDataTypeField> fields(RelDataType rowType, String fieldName) {
-      if (rowType instanceof RelDataTypeImpl) {
-        return ((RelDataTypeImpl) rowType).getFields(fieldName, caseSensitive);
-      }
-      return SqlNameMatcher.super.fields(rowType, fieldName);
+      return rowType.getFields(fieldName, caseSensitive);
     }
 
-    @Override public int fieldFrequency(RelDataType rowType, String fieldName) {
+    @Override public int countFields(RelDataType rowType, String fieldName) {
       return fields(rowType, fieldName).size();
     }
 

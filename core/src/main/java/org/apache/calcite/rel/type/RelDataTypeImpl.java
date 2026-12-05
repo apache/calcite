@@ -114,15 +114,15 @@ public abstract class RelDataTypeImpl
     return resolveFieldFallback(fieldName, caseSensitive, elideRecord);
   }
 
-  /** Resolves a name after no explicitly declared field matched.
-   * Preserves nested-record, extra-field, and dynamic-field fallback order.
+  /** Searches nested fields, an {@code _extra} field, then a dynamic-star field
+   * after no declared field name matched.
    *
    * @param fieldName Name of field to find
    * @param caseSensitive Whether names must match exactly
    * @param elideRecord Whether to find fields nested within records
-   * @return Matching fallback field, or null if there is none
+   * @return Resolved field, or null if there is none
    */
-  protected @Nullable RelDataTypeField resolveFieldFallback(String fieldName,
+  @Nullable RelDataTypeField resolveFieldFallback(String fieldName,
       boolean caseSensitive, boolean elideRecord) {
     final List<RelDataTypeField> fields = requireNonNull(fieldList, "fieldList");
     if (elideRecord) {
@@ -149,30 +149,7 @@ public abstract class RelDataTypeImpl
       }
     }
 
-    return getFieldFallback();
-  }
-
-  /** Returns all explicitly declared fields matching a name, in field order.
-   *
-   * <p>Unlike {@link #getField}, this method does not resolve nested fields or
-   * synthesize matches for an extra field or a dynamic star. Duplicate fields
-   * are retained, so callers can distinguish a first match from an ambiguous
-   * reference. The returned list is immutable.
-   *
-   * <p>Matching uses {@link Util#matches(boolean, String, String)}.
-   *
-   * @param fieldName Name to match
-   * @param caseSensitive Whether names must match exactly
-   * @return Matching fields, or an empty list if there are none
-   */
-  public List<RelDataTypeField> getFields(String fieldName, boolean caseSensitive) {
-    final ImmutableList.Builder<RelDataTypeField> matches = ImmutableList.builder();
-    for (RelDataTypeField field : getFieldList()) {
-      if (Util.matches(caseSensitive, field.getName(), fieldName)) {
-        matches.add(field);
-      }
-    }
-    return matches.build();
+    return getDynamicStarField();
   }
 
   /** Returns an optional case-sensitive map from field names to their first field.
@@ -191,9 +168,8 @@ public abstract class RelDataTypeImpl
     return null;
   }
 
-  /** Returns a fallback after declared, nested, and extra-field lookup fail.
-   * The default implementation returns the first dynamic star, if present. */
-  protected @Nullable RelDataTypeField getFieldFallback() {
+  /** Returns the first declared dynamic-star field, or null if there is none. */
+  @Nullable RelDataTypeField getDynamicStarField() {
     if (fieldList != null) {
       for (RelDataTypeField field : fieldList) {
         if (field.isDynamicStar()) {

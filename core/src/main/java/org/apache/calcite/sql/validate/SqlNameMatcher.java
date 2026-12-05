@@ -64,16 +64,15 @@ public interface SqlNameMatcher {
    */
   @Nullable RelDataTypeField field(RelDataType rowType, String fieldName);
 
-  /** Returns all declared fields matching a name, in field order.
+  /** Returns declared fields whose names match, in field order.
    *
-   * <p>Duplicate matches are retained. This method does not synthesize matches
-   * for dynamic stars or extra fields, or search nested record fields.
-   * The default implementation uses {@link #matches}, preserving custom name
-   * matching policies. The returned list is immutable.
+   * <p>Duplicate matches are retained. The returned list is immutable and is
+   * empty if no declared field has a matching name. The default implementation
+   * uses {@link #matches}.
    *
    * @param rowType Row type whose declared fields are inspected
    * @param fieldName Name to match
-   * @return All matching fields, or an empty list
+   * @return All matching declared fields
    */
   default List<RelDataTypeField> fields(RelDataType rowType, String fieldName) {
     final ImmutableList.Builder<RelDataTypeField> fields = ImmutableList.builder();
@@ -87,15 +86,15 @@ public interface SqlNameMatcher {
 
   /** Counts occurrences of a field name among a row type's declared fields.
    *
-   * <p>The default implementation delegates to {@link #frequency} using the
-   * row type's field names, preserving existing custom frequency policies.
-   * Nested fields and dynamic-star or extra-field fallbacks are not searched.
+   * <p>Accepting a row type allows implementations to reuse indexed field
+   * lookup. The default delegates to {@link #frequency} to preserve custom
+   * implementations of that method.
    *
    * @param rowType Row type whose declared field names are counted
    * @param fieldName Name to count
    * @return Number of matching field names according to this matcher
    */
-  default int fieldFrequency(RelDataType rowType, String fieldName) {
+  default int countFields(RelDataType rowType, String fieldName) {
     return frequency(rowType.getFieldNames(), fieldName);
   }
 
