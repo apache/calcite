@@ -6742,6 +6742,14 @@ SqlTypeNameSpec SqlTypeName1(Span s) :
 }
 {
     (
+        <GEOGRAPHY> {
+            if (!this.conformance.allowGeography()) {
+                throw SqlUtil.newContextException(getPos(), RESOURCE.geographyDisabled());
+            }
+            s.add(this);
+            sqlTypeName = SqlTypeName.GEOGRAPHY;
+        }
+    |
         <GEOMETRY> {
             if (!this.conformance.allowGeometry()) {
                 throw SqlUtil.newContextException(getPos(), RESOURCE.geometryDisabled());
@@ -9175,6 +9183,7 @@ SqlPostfixOperator PostfixRowOperator() :
 |   < G: "G" >
 |   < GENERAL: "GENERAL" >
 |   < GENERATED: "GENERATED" >
+|   < GEOGRAPHY: "GEOGRAPHY" >
 |   < GEOMETRY: "GEOMETRY" >
 |   < GET: "GET" >
 |   < GLOBAL: "GLOBAL" >
