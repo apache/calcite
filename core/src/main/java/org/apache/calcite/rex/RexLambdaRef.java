@@ -27,6 +27,13 @@ import static org.apache.calcite.linq4j.Nullness.castNonNull;
 
 /**
  * Variable that references a field of a lambda expression.
+ *
+ * <p>The parameters of a nested lambda continue the numbering of the
+ * parameters of the enclosing lambdas. For example, in
+ * {@code x -> EXISTS(b, y -> y > x)}, X has index 0 and Y has index 1.
+ * Thus, in a lambda body, each index refers to one parameter, and two
+ * references are equal only if they refer to the same parameter.
+ * {@link RexLambda} checks this rule.
  */
 public class RexLambdaRef extends RexSlot {
 

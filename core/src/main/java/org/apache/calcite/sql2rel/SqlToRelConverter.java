@@ -2577,7 +2577,14 @@ public class SqlToRelConverter {
     final List<RexLambdaRef> parameters = new ArrayList<>(scope.getParameterTypes().size());
     final Map<String, RelDataType> parameterTypes = scope.getParameterTypes();
 
+    // The parameters of a nested lambda continue the numbering of the
+    // enclosing lambdas; see RexLambdaRef
     int i = 0;
+    for (RexNode visible : nameToNodeMap.values()) {
+      if (visible instanceof RexLambdaRef) {
+        i = Math.max(i, ((RexLambdaRef) visible).getIndex() + 1);
+      }
+    }
     for (SqlNode p : call.getParameters()) {
       final String name = p.toString();
       final RexLambdaRef parameter =

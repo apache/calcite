@@ -648,3 +648,91 @@ from (select x, row_number() over (order by x) as rn
 (3 rows)
 
 !ok
+
+# [CALCITE-7982] Wrong results when nested lambda uses outer lambda parameter
+#
+# Each test says which engines validated its result, with the translation
+# described for CALCITE-7933.
+
+# R1 is true when an element of B is greater than an element of A.
+# R2 compares each element of B with itself, thus it is false.
+# The two expressions differ only in the inner lambda body.
+# Result validated with Spark 3.5.9 and DuckDB 2.0.0.
+select "EXISTS"(a, x -> "EXISTS"(b, y -> y > x)) as r1,
+  "EXISTS"(a, x -> "EXISTS"(b, y -> y > y)) as r2
+from (values (array[1, 5], array[3]), (array[2], array[4])) as t(a, b);
++------+-------+
+| R1   | R2    |
++------+-------+
+| true | false |
+| true | false |
++------+-------+
+(2 rows)
+
+!ok
+
+# As above, but each expression is the filter of an aggregate.
+# C1 counts the rows where R1 is true, C2 the rows where R2 is true.
+# Result validated with Spark 3.5.9 and DuckDB 2.0.0.
+select count(*) filter (where "EXISTS"(a, x -> "EXISTS"(b, y -> y > x))) as c1,
+  count(*) filter (where "EXISTS"(a, x -> "EXISTS"(b, y -> y > y))) as c2
+from (values (array[1, 5], array[3]), (array[2], array[4])) as t(a, b);
++----+----+
+| C1 | C2 |
++----+----+
+|  2 |  0 |
++----+----+
+(1 row)
+
+!ok
+
+# As above, but the WHERE clause requires R1 to be true and R2 to be false.
+# This is the case for both rows.
+# Result validated with Spark 3.5.9 and DuckDB 2.0.0.
+select count(*) as n
+from (values (array[1, 5], array[3]), (array[2], array[4])) as t(a, b)
+where "EXISTS"(a, x -> "EXISTS"(b, y -> y > x))
+  and not "EXISTS"(a, x -> "EXISTS"(b, y -> y > y));
++---+
+| N |
++---+
+| 2 |
++---+
+(1 row)
+
+!ok
+
+# The inner lambda body reads both Y and X.
+# "not (y > y)" is always true, thus R is true when an element of B is
+# greater than an element of A.
+# Result validated with Spark 3.5.9 and DuckDB 2.0.0.
+select a, b,
+  "EXISTS"(a, x -> "EXISTS"(b, y -> y > x and not (y > y))) as r
+from (values (array[1, 5], array[3]), (array[2], array[4]),
+  (array[5], array[4])) as t(a, b);
++--------+-----+-------+
+| A      | B   | R     |
++--------+-----+-------+
+| [1, 5] | [3] | true  |
+| [2]    | [4] | true  |
+| [5]    | [4] | false |
++--------+-----+-------+
+(3 rows)
+
+!ok
+
+# Three nested lambdas. In R1 the innermost lambda reads X, the parameter
+# of the outermost lambda; in R2 it reads Y, the parameter of the middle
+# lambda. 3 > 1 is true, 3 > 5 is false.
+# Result validated with DuckDB 2.0.0.
+select "EXISTS"(a, x -> "EXISTS"(b, y -> "EXISTS"(c, z -> z > x))) as r1,
+  "EXISTS"(a, x -> "EXISTS"(b, y -> "EXISTS"(c, z -> z > y))) as r2
+from (values (array[1], array[5], array[3])) as t(a, b, c);
++------+-------+
+| R1   | R2    |
++------+-------+
+| true | false |
++------+-------+
+(1 row)
+
+!ok

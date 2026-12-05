@@ -6746,6 +6746,23 @@ LogicalProject(EXPR$0=[EXISTS(ARRAY(1, 2, 3), (X) -> EXISTS(ARRAY(1, 2, 3), (Y) 
 ]]>
     </Resource>
   </TestCase>
+  <TestCase name="testNestedLambdaReadsOuterParameter">
+    <Resource name="sql">
+      <![CDATA[select
+  count(*) filter (where "EXISTS"(a, x -> "EXISTS"(b, y -> y > x))) as c1,
+  count(*) filter (where "EXISTS"(a, x -> "EXISTS"(b, y -> y > y))) as c2,
+  count(*) filter (where "EXISTS"(a, p -> "EXISTS"(b, q -> q > p))) as c3
+from (values (array[1, 5], array[3])) as t(a, b)]]>
+    </Resource>
+    <Resource name="plan">
+      <![CDATA[
+LogicalProject(C1=[$0], C2=[$1], C3=[$0])
+  LogicalAggregate(group=[{}], C1=[COUNT() FILTER $0], C2=[COUNT() FILTER $1])
+    LogicalProject($f0=[IS TRUE(EXISTS(ARRAY(1, 5), (X) -> EXISTS(ARRAY(3), (Y) -> >(Y, X))))], $f1=[IS TRUE(EXISTS(ARRAY(1, 5), (X) -> EXISTS(ARRAY(3), (Y) -> >(Y, Y))))])
+      LogicalValues(tuples=[[{ 0 }]])
+]]>
+    </Resource>
+  </TestCase>
   <TestCase name="testNestedPrimitiveFieldAccess">
     <Resource name="sql">
       <![CDATA[select dn.skill['desc']
