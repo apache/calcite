@@ -2276,7 +2276,7 @@ public class RexSimplify {
     }
     final RangeSet<C> rangeSet = rangeSet(comparison.kind, v0);
     final PredicateRanges<C> predicateRanges = predicateRanges(comparison.ref, clazz);
-    // The term is implied if the predicates allow no value outside it.
+
     if (!predicateRanges.allowsAny(rangeSet.complement())) {
       // Range is always satisfied given these predicates; but nullability might
       // be problematic
@@ -2291,20 +2291,13 @@ public class RexSimplify {
           rexBuilder.makeCall(RexUtil.getPos(e), SqlStdOperatorTable.IS_NOT_NULL, comparison.ref),
           RexUnknownAs.UNKNOWN);
     }
-    // The term is weakened to "rangeSet" intersected with the predicates.
-    // Look at no more than two ranges of the intersection, so that the cost
-    // does not depend on the number of predicates.
+
     final List<Range<C>> ranges = predicateRanges.intersect(rangeSet, 2);
     if (ranges.isEmpty()) {
-      // Term is impossible to satisfy given these predicates
       return rexBuilder.makeLiteral(false);
     } else if (predicateRanges.enclosesAll(rangeSet)) {
-      // no change
       return e;
-    } else if (ranges.size() == 1
-        && ranges.get(0).hasLowerBound()
-        && ranges.get(0).hasUpperBound()
-        && ranges.get(0).lowerEndpoint().equals(ranges.get(0).upperEndpoint())) {
+    } else if (isPoint(ranges)) {
       final Range<C> r = ranges.get(0);
       // range is now a point; it's worth simplifying
       return rexBuilder.makeCall(RexUtil.getPos(e), SqlStdOperatorTable.EQUALS, comparison.ref,
@@ -2314,6 +2307,11 @@ public class RexSimplify {
       // range has been reduced but it's not worth simplifying
       return e;
     }
+  }
+
+  /** Returns whether a list of ranges is a single point. */
+  private static <C extends Comparable<C>> boolean isPoint(List<Range<C>> ranges) {
+    return ranges.size() == 1 && RangeSets.isPoint(ranges.get(0));
   }
 
   /** Returns the ranges of {@code ref} that the predicates allow.
