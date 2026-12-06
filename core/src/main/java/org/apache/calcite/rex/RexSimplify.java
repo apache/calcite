@@ -2318,7 +2318,8 @@ public class RexSimplify {
     final RangeSet<C> rangeSet = rangeSet(comparison.kind, v0);
     final PredicateRanges<C> predicateRanges =
         predicateRanges(comparison.ref, clazz, v0.getClass());
-    if (predicateRanges.implies(rangeSet)) {
+    // The term is implied if the predicates allow no value outside it.
+    if (!predicateRanges.allowsAny(rangeSet.complement())) {
       // Range is always satisfied given these predicates; but nullability might
       // be problematic
       if (unknownAs != UNKNOWN) {
@@ -3391,15 +3392,9 @@ public class RexSimplify {
   /** The values of an expression that a list of comparison predicates on it
    * allow.
    *
-   * <p>A term "ref IN r0" is implied by the predicates if some predicate that
-   * is at least as strong as all of the predicates before it lies within r0.
-   * Such "tight" predicates are nested, so it is enough to remember the last
-   * one. This gives the same answer as visiting the predicates in order,
-   * narrowing r0 by each, and stopping as soon as the narrowed range encloses
-   * the next predicate.
-   *
    * <p>Adding a predicate, and testing a term, each take time logarithmic in
-   * the number of predicates.
+   * the number of predicates, because a term's range set and its complement
+   * each have at most two ranges.
    *
    * @param <C> Value type */
   private static final class PredicateRanges<C extends Comparable<C>> {
@@ -3410,9 +3405,6 @@ public class RexSimplify {
     /** Intersection of the ranges of all predicates. */
     private final RangeSet<C> intersection =
         TreeRangeSet.create(ImmutableList.of(Range.all()));
-    /** The last predicate that was enclosed by the intersection of the
-     * predicates before it; null if there are no predicates. */
-    private @Nullable RangeSet<C> lastTight;
 
     PredicateRanges(Class<?> valueClass) {
       this.valueClass = valueClass;
@@ -3423,22 +3415,22 @@ public class RexSimplify {
       if (c == null || c.getClass() != valueClass) {
         return; // ignoring a predicate is safe
       }
-      final RangeSet<C> r = rangeSet(comparison.kind, c);
-      if (intersection.enclosesAll(r)) {
-        lastTight = r;
-      }
       if (comparison.kind == SqlKind.NOT_EQUALS) {
         intersection.remove(range(SqlKind.EQUALS, c));
       } else {
-        intersection.removeAll(r.complement());
+        intersection.removeAll(rangeSet(comparison.kind, c).complement());
       }
     }
 
-    /** Returns whether every value that the predicates allow is in
+    /** Returns whether the predicates allow at least one value in
      * {@code rangeSet}. */
-    boolean implies(RangeSet<C> rangeSet) {
-      final RangeSet<C> lastTight = this.lastTight;
-      return lastTight != null && rangeSet.enclosesAll(lastTight);
+    boolean allowsAny(RangeSet<C> rangeSet) {
+      for (Range<C> range : rangeSet.asRanges()) {
+        if (intersection.intersects(range)) {
+          return true;
+        }
+      }
+      return false;
     }
 
     /** Returns whether the predicates allow every value in
@@ -3463,8 +3455,7 @@ public class RexSimplify {
     }
 
     @Override public String toString() {
-      return "PredicateRanges{intersection=" + intersection
-          + ", lastTight=" + lastTight + "}";
+      return "PredicateRanges{intersection=" + intersection + "}";
     }
   }
 
