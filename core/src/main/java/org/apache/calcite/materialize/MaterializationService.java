@@ -259,6 +259,9 @@ public class MaterializationService {
           }
         }
       }
+      if (bestCandidate != null) {
+        return bestCandidate;
+      }
     }
 
     // What we need is not there. If we can't create, we're done.
