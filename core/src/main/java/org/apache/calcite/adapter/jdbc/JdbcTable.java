@@ -62,6 +62,7 @@ import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.Objects;
 import java.util.function.Supplier;
 
 import static java.util.Objects.requireNonNull;
@@ -99,6 +100,26 @@ public class JdbcTable extends AbstractQueryableTable
 
   @Override public String toString() {
     return "JdbcTable {" + jdbcTableName + "}";
+  }
+
+  @Override public boolean equals(@Nullable Object obj) {
+    if (this == obj) {
+      return true;
+    }
+    if (obj == null || getClass() != obj.getClass()) {
+      return false;
+    }
+    final JdbcTable other = (JdbcTable) obj;
+    return jdbcSchema == other.jdbcSchema
+        && Objects.equals(jdbcCatalogName, other.jdbcCatalogName)
+        && Objects.equals(jdbcSchemaName, other.jdbcSchemaName)
+        && jdbcTableName.equals(other.jdbcTableName)
+        && jdbcTableType == other.jdbcTableType;
+  }
+
+  @Override public int hashCode() {
+    return Objects.hash(System.identityHashCode(jdbcSchema), jdbcCatalogName,
+        jdbcSchemaName, jdbcTableName, jdbcTableType);
   }
 
   @Override public Schema.TableType getJdbcTableType() {
