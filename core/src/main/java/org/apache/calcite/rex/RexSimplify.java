@@ -963,7 +963,7 @@ public class RexSimplify {
     // terms, we append each term to an index that the simplifier can query
     // in logarithmic time.
     RexSimplify simplify = this;
-    @Nullable TermPredicates termPredicates = null;
+    TermPredicates termPredicates = null;
     for (int i = 0; i < terms.size(); i++) {
       RexNode t = terms.get(i);
       if (t.getKind() == SqlKind.IS_TRUE && unknownAs == FALSE) {
@@ -1012,7 +1012,7 @@ public class RexSimplify {
     // inverse to an index that the simplifier can query in logarithmic time.
     // The simplifier for each term sees only the inverses of the terms before
     // it.
-    @Nullable TermPredicates termPredicates = null;
+    TermPredicates termPredicates = null;
     final BitSet doneTerms = new BitSet();
     for (int i = 0; i < terms.size(); i++) {
       final RexNode t = terms.get(i);
