@@ -32,7 +32,7 @@ adapters.
 ## Building from a source distribution
 
 Prerequisite is Java (JDK 8, 11, 17, 21 or 24)
-and Gradle (version 8.14.4) on your path.
+and Gradle (version 8.14.8) on your path.
 The build compiles the code with JDK 25;
 see [the JDK that compiles Calcite](#the-jdk-that-compiles-calcite).
 
@@ -90,7 +90,7 @@ so `JAVA_HOME` selects the JDK the tests run on.
 
 Gradle finds JDK 25 when it is installed in a standard location,
 or in a directory listed in `org.gradle.java.installations.paths`
-(see [toolchain auto-detection](https://docs.gradle.org/8.14.4/userguide/toolchains.html#sec:auto_detection)).
+(see [toolchain auto-detection](https://docs.gradle.org/8.14.8/userguide/toolchains.html#sec:auto_detection)).
 Otherwise, Gradle downloads it.
 The download works only when Gradle runs on Java 11 or later,
 so if you run Gradle on Java 8, install JDK 25 yourself.
