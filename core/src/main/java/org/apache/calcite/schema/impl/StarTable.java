@@ -41,6 +41,7 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
 import static org.apache.calcite.linq4j.Nullness.castNonNull;
 
@@ -118,7 +119,7 @@ public class StarTable extends AbstractTable implements TranslatableTable {
   public int columnOffset(Table table) {
     int n = 0;
     for (Pair<Table, Integer> pair : Pair.zip(tables, castNonNull(fieldCounts))) {
-      if (pair.left == table) {
+      if (Objects.equals(table, pair.left)) {
         return n;
       }
       n += pair.right;
