@@ -144,6 +144,20 @@ abstract class JSpecifyJava8Transform : TransformAction<TransformParameters.None
     }
 }
 
+fun DependencyHandler.registerJSpecifyJava8Transform() {
+    attributesSchema {
+        attribute(jspecifyJava8Compatible)
+    }
+    artifactTypes.getByName(ArtifactTypeDefinition.JAR_TYPE)
+        .attributes.attribute(jspecifyJava8Compatible, false)
+    registerTransform(JSpecifyJava8Transform::class) {
+        from.attribute(ArtifactTypeDefinition.ARTIFACT_TYPE_ATTRIBUTE, ArtifactTypeDefinition.JAR_TYPE)
+            .attribute(jspecifyJava8Compatible, false)
+        to.attribute(ArtifactTypeDefinition.ARTIFACT_TYPE_ATTRIBUTE, ArtifactTypeDefinition.JAR_TYPE)
+            .attribute(jspecifyJava8Compatible, true)
+    }
+}
+
 fun reportsForHumans() = !(System.getenv()["CI"]?.toBoolean() ?: false)
 
 val lastEditYear by extra(lastEditYear())
@@ -279,37 +293,114 @@ reporting {
     }
 }
 
-fun Javadoc.setAggregateSources(sourceSets: List<Provider<SourceSet>>) {
-    setSource(sourceSets.map { set ->
-        set.map { it.allJava.matching { exclude("**/package-info.java") } }
+fun Javadoc.setAggregateSources(sourceDirectories: FileTree) {
+    setSource(sourceDirectories.matching {
+        include("**/*.java")
+        exclude("**/package-info.java")
     })
     // Split packages must have only one annotation declaration in aggregate Javadoc.
-    // Prefer main-source documentation over test-source documentation.
+    // The caller supplies main sources first so they take precedence over test sources.
     source(provider {
         val packageInfos = linkedMapOf<String, File>()
-        sourceSets.sortedBy { it.get().name != SourceSet.MAIN_SOURCE_SET_NAME }
-            .forEach { set ->
-                set.get().allJava.matching { include("**/package-info.java") }.visit {
-                    if (!isDirectory) {
-                        packageInfos.putIfAbsent(relativePath.pathString, file)
-                    }
-                }
+        sourceDirectories.matching { include("**/package-info.java") }.visit {
+            if (!isDirectory) {
+                packageInfos.putIfAbsent(relativePath.pathString, file)
             }
+        }
         packageInfos.values
     })
+}
+
+val javadocProjects = subprojects.map { it.path } - setOf(":bom", ":example", ":release")
+val javadocInputsFeature = "javadoc-inputs"
+val javadocSourceSet = Attribute.of("org.apache.calcite.javadoc.source-set", String::class.java)
+
+val javadocInputProjects = configurations.dependencyScope("javadocInputProjects") {
+    javadocProjects.forEach { path ->
+        val dependency = project.dependencies.project(path = path)
+        dependency.capabilities {
+            requireFeature(javadocInputsFeature)
+        }
+        dependencies.add(dependency)
+    }
+}
+
+fun Configuration.javadocSourcesAttributes(sourceSet: String) {
+    attributes {
+        attribute(Category.CATEGORY_ATTRIBUTE, objects.named(Category.VERIFICATION))
+        attribute(VerificationType.VERIFICATION_TYPE_ATTRIBUTE, objects.named("javadoc-sources"))
+        attribute(javadocSourceSet, sourceSet)
+    }
+}
+
+fun Configuration.javadocClasspathAttributes(sourceSet: String) {
+    attributes {
+        attribute(Category.CATEGORY_ATTRIBUTE, objects.named(Category.LIBRARY))
+        attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage.JAVA_API))
+        attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(LibraryElements.CLASSES))
+        attribute(Bundling.BUNDLING_ATTRIBUTE, objects.named(Bundling.EXTERNAL))
+        attribute(TargetJvmVersion.TARGET_JVM_VERSION_ATTRIBUTE, 8)
+        attribute(javadocSourceSet, sourceSet)
+    }
+}
+
+fun javadocSources(configurationName: String, sourceSet: String) =
+    configurations.resolvable(configurationName) {
+        extendsFrom(javadocInputProjects.get())
+        javadocSourcesAttributes(sourceSet)
+    }
+
+fun javadocClasspath(configurationName: String, sourceSet: String) =
+    configurations.resolvable(configurationName) {
+        extendsFrom(javadocInputProjects.get())
+        javadocClasspathAttributes(sourceSet)
+        attributes.attribute(jspecifyJava8Compatible, true)
+    }
+
+val javadocMainSources = javadocSources("javadocMainSources", SourceSet.MAIN_SOURCE_SET_NAME)
+val javadocTestSources = javadocSources("javadocTestSources", SourceSet.TEST_SOURCE_SET_NAME)
+val javadocMainClasspath = javadocClasspath("javadocMainClasspath", SourceSet.MAIN_SOURCE_SET_NAME)
+val javadocTestClasspath = javadocClasspath("javadocTestClasspath", SourceSet.TEST_SOURCE_SET_NAME)
+
+dependencies {
+    registerJSpecifyJava8Transform()
+}
+
+if (enableMavenLocal) {
+    repositories.mavenLocal()
+}
+
+fun Project.publishJavadocInputs(sourceSet: SourceSet) {
+    // The Javadoc classpath can also contain regular Java API variants.
+    val capability = "$group:$name-$javadocInputsFeature:$version"
+    val prefix = "javadoc${sourceSet.name.replaceFirstChar { it.uppercaseChar() }}"
+    configurations.consumable("${prefix}SourceElements") {
+        javadocSourcesAttributes(sourceSet.name)
+        outgoing.capability(capability)
+        val javaSources = sourceSet.allJava.sourceDirectories
+        outgoing.artifacts(provider { javaSources.files }) {
+            type = ArtifactTypeDefinition.DIRECTORY_TYPE
+            builtBy(javaSources)
+        }
+    }
+    configurations.consumable("${prefix}ClasspathElements") {
+        javadocClasspathAttributes(sourceSet.name)
+        outgoing.capability(capability)
+        extendsFrom(configurations.getByName(sourceSet.compileClasspathConfigurationName))
+        val classes = sourceSet.output.classesDirs
+        outgoing.artifacts(provider { classes.files }) {
+            type = ArtifactTypeDefinition.JVM_CLASS_DIRECTORY
+            builtBy(classes)
+        }
+    }
 }
 
 val javadocAggregate by tasks.registering(Javadoc::class) {
     group = JavaBasePlugin.DOCUMENTATION_GROUP
     description = "Generates aggregate javadoc for all the artifacts"
 
-    val sourceSets = subprojects
-        .mapNotNull { it.extensions.findByType<SourceSetContainer>() }
-        .filter { it.names.contains("main") }
-        .map { it.named("main") }
-
-    classpath = files(sourceSets.map { set -> set.map { it.output.classesDirs + it.compileClasspath } })
-    setAggregateSources(sourceSets)
+    classpath = files(javadocMainClasspath)
+    setAggregateSources(files(javadocMainSources).asFileTree)
     setDestinationDir(file(layout.buildDirectory.get().file("docs/javadocAggregate")))
 }
 
@@ -317,13 +408,8 @@ val javadocAggregate by tasks.registering(Javadoc::class) {
 val javadocAggregateIncludingTests by tasks.registering(Javadoc::class) {
     description = "Generates aggregate javadoc including test sources"
 
-    val sourceSets = subprojects
-        .filter { it.name != "bom" }
-        .mapNotNull { it.extensions.findByType<SourceSetContainer>() }
-        .flatMap { listOf(it.named("main"), it.named("test")) }
-
-    classpath = files(sourceSets.map { set -> set.map { it.output.classesDirs + it.compileClasspath } })
-    setAggregateSources(sourceSets)
+    classpath = files(javadocMainClasspath, javadocTestClasspath)
+    setAggregateSources(files(javadocMainSources).asFileTree + files(javadocTestSources).asFileTree)
     setDestinationDir(file(layout.buildDirectory.get().file("docs/javadocAggregateIncludingTests")))
 }
 
@@ -349,33 +435,12 @@ val sqllineClasspath by configurations.creating {
     }
 }
 
-@CacheableRule
-abstract class AddDependenciesRule @Inject constructor(val dependencies: List<String>) : ComponentMetadataRule {
-    override fun execute(context: ComponentMetadataContext) {
-        listOf("compile", "runtime").forEach { base ->
-            context.details.withVariant(base) {
-                withDependencies {
-                    dependencies.forEach {
-                        add(it)
-                    }
-                }
-            }
-        }
-    }
-}
-
 dependencies {
     sqllineClasspath(platform(project(":bom")))
     sqllineClasspath(project(":testkit"))
     sqllineClasspath("sqlline:sqlline")
     for (p in adaptersForSqlline) {
         sqllineClasspath(project(p))
-    }
-
-    components {
-        for (m in dataSetsForSqlline) {
-            withModule<AddDependenciesRule>(m)
-        }
     }
 
     for (m in dataSetsForSqlline) {
@@ -678,17 +743,7 @@ allprojects {
             }
         }
         dependencies {
-            attributesSchema {
-                attribute(jspecifyJava8Compatible)
-            }
-            artifactTypes.getByName(ArtifactTypeDefinition.JAR_TYPE)
-                .attributes.attribute(jspecifyJava8Compatible, false)
-            registerTransform(JSpecifyJava8Transform::class) {
-                from.attribute(ArtifactTypeDefinition.ARTIFACT_TYPE_ATTRIBUTE, ArtifactTypeDefinition.JAR_TYPE)
-                    .attribute(jspecifyJava8Compatible, false)
-                to.attribute(ArtifactTypeDefinition.ARTIFACT_TYPE_ATTRIBUTE, ArtifactTypeDefinition.JAR_TYPE)
-                    .attribute(jspecifyJava8Compatible, true)
-            }
+            registerJSpecifyJava8Transform()
         }
         configure<JavaPluginExtension> {
             sourceCompatibility = JavaVersion.VERSION_1_8
@@ -707,6 +762,10 @@ allprojects {
             mavenCentral()
         }
         val sourceSets: SourceSetContainer by project
+        if (path in javadocProjects) {
+            publishJavadocInputs(sourceSets["main"])
+            publishJavadocInputs(sourceSets["test"])
+        }
 
         apply(plugin = "de.thetaphi.forbiddenapis")
         apply(plugin = "maven-publish")
