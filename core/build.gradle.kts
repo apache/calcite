@@ -289,9 +289,10 @@ for (db in listOf("h2", "mysql", "oracle", "postgresql")) {
         include("org/apache/calcite/test/JdbcAdapterTest.class")
         include("org/apache/calcite/test/JdbcTest.class")
         systemProperty("calcite.test.db", db)
+        testClassesDirs = sourceSets.test.get().output.classesDirs
         // Include the jars from the custom configuration to the classpath
         // otherwise the JDBC drivers for each DBMS will be missing
-        classpath += configurations.getAt("test" + capitalize(db))
+        classpath = sourceSets.test.get().runtimeClasspath + configurations.getAt("test" + capitalize(db))
     }
     integTestAll {
         dependsOn(task)

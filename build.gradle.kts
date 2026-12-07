@@ -1050,7 +1050,9 @@ allprojects {
                     false
                 }
                 useJUnitPlatform {
-                    excludeTags("slow")
+                    if (name != "testSlow") {
+                        excludeTags("slow")
+                    }
                 }
                 testLogging {
                     exceptionFormat = TestExceptionFormat.FULL
@@ -1092,7 +1094,9 @@ allprojects {
             register<Test>("testSlow") {
                 group = LifecycleBasePlugin.VERIFICATION_GROUP
                 description = "Runs the slow unit tests."
-                useJUnitPlatform() {
+                testClassesDirs = sourceSets["test"].output.classesDirs
+                classpath = sourceSets["test"].runtimeClasspath
+                useJUnitPlatform {
                     includeTags("slow")
                 }
                 jvmArgs("-Xmx6g")
