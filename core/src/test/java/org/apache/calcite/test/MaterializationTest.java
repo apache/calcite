@@ -245,7 +245,7 @@ public class MaterializationTest {
           + "      name: 'hr',\n"
           + "      factory: 'org.apache.calcite.adapter.java.ReflectiveSchema$Factory',\n"
           + "      operand: {\n"
-          + "        class: '" + HrSchema.class.getName() + "'\n"
+          + "        class: '" + ReflectiveHrSchema.class.getName() + "'\n"
           + "      }\n"
           + "    }\n"
           + "  ]\n"
@@ -407,9 +407,15 @@ public class MaterializationTest {
     }
   }
 
+  /** HR schema fixture for models that use {@link ReflectiveSchema.Factory}. */
+  @ReflectiveSchema.Input
+  public static class ReflectiveHrSchema extends HrSchema {
+  }
+
   /**
    * Hr schema with FK-UK relationship.
    */
+  @ReflectiveSchema.Input
   public static class HrFKUKSchema {
     @Override public String toString() {
       return "HrFKUKSchema";
