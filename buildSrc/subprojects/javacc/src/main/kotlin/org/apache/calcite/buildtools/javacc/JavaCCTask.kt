@@ -30,10 +30,12 @@ import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
 import org.gradle.kotlin.dsl.property
+import org.gradle.process.ExecOperations
 
 @CacheableTask
 open class JavaCCTask @Inject constructor(
-    objectFactory: ObjectFactory
+    objectFactory: ObjectFactory,
+    private val execOperations: ExecOperations
 ) : DefaultTask() {
     @Classpath
     val javaCCClasspath = objectFactory.property<Configuration>()
@@ -60,7 +62,7 @@ open class JavaCCTask @Inject constructor(
     @TaskAction
     fun run() {
         project.delete(output.asFileTree)
-        project.javaexec {
+        execOperations.javaexec {
             classpath = javaCCClasspath.get()
             // The class is in the top-level package
             getMainClass().set("javacc")
