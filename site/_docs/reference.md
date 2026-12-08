@@ -2403,6 +2403,12 @@ When `FILTER` is used with window functions, it is applied in the following orde
 | NTH_VALUE(value, nth) OVER window         | Returns *value* evaluated at the row that is the *n*th row of the window frame
 | NTILE(value) OVER window                  | Returns an integer ranging from 1 to *value*, dividing the partition as equally as possible
 
+With `DOUBLE` operands, windowed `VAR_POP`, `VAR_SAMP`, `STDDEV_POP`, and `STDDEV_SAMP` are expanded into raw moments (`SUM(x * x)`, `SUM(x)`, and `COUNT(x)`).
+When the values are large relative to their spread (for example, epoch timestamps), cancellation can erase all significant digits, and the result can be zero or far from the true value.
+We recommend that systems built on Calcite that need accurate results evaluate these functions with a numerically stable algorithm instead of this expansion, by supplying a [custom convertlet table](https://github.com/apache/calcite/blob/main/core/src/test/java/org/apache/calcite/tools/PlannerTest.java) as in `testWindowedVarianceWithCustomConvertlets`.
+In a sliding window frame, such an algorithm should not remove departing rows by subtraction, because rounding errors from rows that have left the frame can persist; recomputing each frame, for example with a two-pass algorithm, avoids this.
+Users who cannot change their engine can reduce the cancellation by subtracting a constant `c` close to the data, because variance is invariant under translation: use `VAR_POP(x - c)` instead of `VAR_POP(x)`.
+
 Note:
 
 * You may specify null treatment (`IGNORE NULLS`, `RESPECT NULLS`) for
