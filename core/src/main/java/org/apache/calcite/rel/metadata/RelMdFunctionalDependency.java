@@ -432,8 +432,10 @@ public class RelMdFunctionalDependency
    * Adds functional dependencies to a builder, translating their column
    * ordinals from an input row type to a containing row type.
    *
-   * <p>If {@code nullGenerated} is true, dependencies whose determinants can
-   * coincide with an all-NULL row are omitted.
+   * <p>If {@code nullGenerated} is true, a dependency is kept only if every
+   * determinant ordinal is valid for the input row type and at least one
+   * determinant field is non-nullable. Such a determinant cannot have the same
+   * values as an all-NULL row.
    *
    * @param inputFdSet Functional dependencies expressed in input ordinals
    * @param input Relational expression that defines the input row type
@@ -444,38 +446,18 @@ public class RelMdFunctionalDependency
    */
   private static void addJoinInputFDs(ArrowSet inputFdSet, RelNode input,
       int offset, boolean nullGenerated, ArrowSet.Builder fdBuilder) {
+    final List<RelDataTypeField> fields = input.getRowType().getFieldList();
     for (Arrow inputFd : inputFdSet.getArrows()) {
-      if (nullGenerated && !hasNonNullableDeterminant(inputFd, input)) {
+      final ImmutableBitSet determinants = inputFd.getDeterminants();
+      if (nullGenerated
+          && !(determinants.length() <= fields.size()
+              && determinants.stream()
+                  .anyMatch(i -> !fields.get(i).getType().isNullable()))) {
         continue;
       }
-      fdBuilder.addArrow(inputFd.getDeterminants().shift(offset),
+      fdBuilder.addArrow(determinants.shift(offset),
           inputFd.getDependents().shift(offset));
     }
-  }
-
-  /**
-   * Returns whether every determinant ordinal is valid for an input row type
-   * and at least one determinant field is non-nullable.
-   *
-   * <p>Such a determinant cannot have the same values as an all-NULL row.
-   *
-   * @param fd Functional dependency expressed in input ordinals
-   * @param input Relational expression that defines the input row type
-   * @return Whether the determinant is valid and contains a non-nullable field
-   */
-  private static boolean hasNonNullableDeterminant(Arrow fd, RelNode input) {
-    final int fieldCount = input.getRowType().getFieldCount();
-    boolean hasNonNullableField = false;
-    for (int determinant : fd.getDeterminants()) {
-      if (determinant >= fieldCount) {
-        return false;
-      }
-      if (!input.getRowType().getFieldList().get(determinant)
-          .getType().isNullable()) {
-        hasNonNullableField = true;
-      }
-    }
-    return hasNonNullableField;
   }
 
   /**
