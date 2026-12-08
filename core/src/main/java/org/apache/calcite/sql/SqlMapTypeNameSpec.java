@@ -20,6 +20,7 @@ import org.apache.calcite.rel.type.RelDataType;
 import org.apache.calcite.sql.parser.SqlParserPos;
 import org.apache.calcite.sql.type.SqlTypeName;
 import org.apache.calcite.sql.validate.SqlValidator;
+import org.apache.calcite.sql.validate.SqlValidatorUtil;
 import org.apache.calcite.util.Litmus;
 
 /**
@@ -58,6 +59,8 @@ public class SqlMapTypeNameSpec extends SqlTypeNameSpec {
     boolean keyCanBeNullable = validator.getTypeFactory().getTypeSystem().mapKeysCanBeNullable();
     RelDataType kType =
         keyType.deriveType(validator, keyCanBeNullable);
+
+    SqlValidatorUtil.validateGeographyHashKey(validator, keyType, kType, "MAP");
 
     RelDataType valueType = valType.deriveType(validator, true);
 
