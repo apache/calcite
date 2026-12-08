@@ -1289,7 +1289,7 @@ public interface CalciteResource {
   @BaseMessage("SELECT BY cannot be used with ORDER BY")
   ExInst<SqlValidatorException> selectByCannotWithOrderBy();
 
-  @BaseMessage("The argument of DESCRIPTOR must be an identifier")
+  @BaseMessage("The argument of DESCRIPTOR must be a simple identifier")
   ExInst<SqlValidatorException> descriptorMustBeIdentifier();
 
   @BaseMessage("Duplicate name ''{0}'' in MATCH_RECOGNIZE MEASURE alias list")

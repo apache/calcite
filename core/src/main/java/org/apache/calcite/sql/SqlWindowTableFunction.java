@@ -185,13 +185,15 @@ public class SqlWindowTableFunction extends SqlFunction
     /**
      * Checks whether the heading operands are in the form
      * {@code (ROW, DESCRIPTOR, DESCRIPTOR ..., other params)},
-     * returning whether successful, and throwing if any columns are not found.
+     * returning whether successful, and throwing if a descriptor has an
+     * argument that is not a simple identifier or names a column that is not
+     * found.
      *
      * @param callBinding The call binding
      * @param descriptorCount The number of descriptors following the first
      * operand (e.g. the table)
      *
-     * @return true if validation passes; throws if any columns are not found
+     * @return true if validation passes
      */
     boolean checkTableAndDescriptorOperands(SqlCallBinding callBinding,
         int descriptorCount) {
