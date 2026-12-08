@@ -9532,6 +9532,74 @@ public class SqlValidatorTest extends SqlValidatorTestCase {
   }
 
   /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7984">[CALCITE-7984]
+   * Lambda in ORDER BY rejects a function without parentheses</a>. Such a
+   * function looks like an identifier, but it is not a column, so a lambda in
+   * ORDER BY can call it. {@code UdfTest#testNiladicUdfInLambdaInOrderBy}
+   * tests a user-defined function. */
+  @Test void testNiladicFunctionInLambdaInOrderBy() {
+    final SqlValidatorFixture s = fixture()
+        .withOperatorTable(operatorTableFor(SqlLibrary.SPARK));
+    s.withSql("select empno from emp\n"
+            + "order by \"EXISTS\"(array[1, 2],"
+            + " e -> e < extract(year from current_date))")
+        .ok();
+    s.withSql("select empno from emp\n"
+            + "order by \"EXISTS\"(array['a'], e -> e = user)")
+        .ok();
+    // The function is in the body of an inner lambda
+    s.withSql("select empno from emp\n"
+            + "order by \"EXISTS\"(array[array[1]],"
+            + " a -> \"EXISTS\"(a, e -> e < extract(year from current_date)))")
+        .ok();
+    // PI is a constant; the default conformance allows it without parentheses
+    s.withSql("select empno from emp\n"
+            + "order by \"EXISTS\"(array[1.0], e -> e < pi)")
+        .ok();
+    // A conformance that requires parentheses for PI still rejects it
+    s.withConformance(SqlConformanceEnum.STRICT_2003)
+        .withSql("select empno from emp\n"
+            + "order by \"EXISTS\"(array[1.0], e -> e < ^pi^)")
+        .fails("No match found for function signature PI\\(\\)");
+    // A conformance where a lambda cannot read columns still allows such a
+    // function
+    s.withConformance(SqlConformanceEnum.STRICT_2003)
+        .withSql("select empno from emp\n"
+            + "order by \"EXISTS\"(array[1, 2],"
+            + " e -> e < extract(year from current_date))")
+        .ok();
+    // A quoted identifier is a name, not a function, and EMP has no such column
+    s.withSql("select empno from emp\n"
+            + "order by \"EXISTS\"(array['a'], e -> e = ^\"USER\"^)")
+        .fails("Column 'USER' not found in any table");
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7984">[CALCITE-7984]
+   * Lambda in ORDER BY rejects a function without parentheses</a>. The fix
+   * applies only if the name is in a lambda in ORDER BY, is not a column, and
+   * is a function without parentheses. If one of these does not hold, the
+   * behavior is unchanged. */
+  @Test void testNiladicFunctionInLambdaInOrderByLimits() {
+    final SqlValidatorFixture s = fixture()
+        .withOperatorTable(operatorTableFor(SqlLibrary.SPARK));
+    // 1. Not in a lambda in ORDER BY: the fix does not apply
+    s.withSql("select empno from emp\n"
+            + "order by extract(year from current_date)")
+        .ok();
+    s.withSql("select \"EXISTS\"(array[1],"
+            + " e -> e < extract(year from current_date))\n"
+            + "from emp")
+        .ok();
+    // 2. The name is a column or an alias: the lookup succeeds, so the fix
+    // does not apply. lambda.iq tests a column and an alias named PI.
+    // 3. The name is not a function: the column is still not found
+    s.withSql("select empno from emp\n"
+            + "order by \"EXISTS\"(array[1], e -> e < ^foo^)")
+        .fails("Column 'FOO' not found in any table");
+  }
+
+  /** Test case for
    * <a href="https://issues.apache.org/jira/browse/CALCITE-6242">[CALCITE-6242]
    * Enhance lambda closure parsing</a>.
    * Tests that lambda parameter names follow the same case-sensitivity

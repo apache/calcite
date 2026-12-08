@@ -558,6 +558,66 @@ order by "EXISTS"(a, e -> e = 2) desc, "EXISTS"(array[1, 2], e -> e = 1);
 
 !ok
 
+# [CALCITE-7984] Lambda in ORDER BY rejects a function without parentheses
+#
+# CURRENT_DATE looks like an identifier, but it is not a column, so a lambda
+# in ORDER BY can call it. The result is the same for any date before the
+# year 3000.
+# Result validated with Spark 4.0.1.
+select x from (values (1, array[3000]), (3, array[1])) as t(x, a)
+order by "EXISTS"(a, e -> e < extract(year from current_date)) desc;
++---+
+| X |
++---+
+| 3 |
+| 1 |
++---+
+(2 rows)
+
+!ok
+
+# PI is both a function without parentheses and an alias. A lambda in
+# ORDER BY reads an alias or a column first, and a function only if there is
+# none, so PI is the alias: 2.0 < 5.0 is true and 2.0 < 1.0 is false, so 5.0
+# comes first. Spark gives the same result (it requires parentheses for PI).
+select x as pi from (values (1.0), (5.0)) as t(x)
+order by "EXISTS"(array[2.0], e -> e < pi) desc, x;
++-----+
+| PI  |
++-----+
+| 5.0 |
+| 1.0 |
++-----+
+(2 rows)
+
+!ok
+
+# As above, but PI is a column that is not in the select list.
+select x from (values (1, 1.0), (2, 5.0)) as t(x, pi)
+order by "EXISTS"(array[2.0], e -> e < pi) desc, x;
++---+
+| X |
++---+
+| 2 |
+| 1 |
++---+
+(2 rows)
+
+!ok
+
+# A quoted name is never a function, so "PI" is the alias too.
+select x as pi from (values (1.0), (5.0)) as t(x)
+order by "EXISTS"(array[2.0], e -> e < "PI") desc, x;
++-----+
+| PI  |
++-----+
+| 5.0 |
+| 1.0 |
++-----+
+(2 rows)
+
+!ok
+
 # [CALCITE-7945] Lambda next to a window function produces an assertion
 # failure
 #

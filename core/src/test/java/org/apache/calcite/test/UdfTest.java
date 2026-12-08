@@ -18,6 +18,7 @@ package org.apache.calcite.test;
 
 import org.apache.calcite.adapter.enumerable.CallImplementor;
 import org.apache.calcite.adapter.java.ReflectiveSchema;
+import org.apache.calcite.config.CalciteConnectionProperty;
 import org.apache.calcite.jdbc.CalciteConnection;
 import org.apache.calcite.linq4j.Ord;
 import org.apache.calcite.linq4j.function.SemiStrict;
@@ -542,6 +543,23 @@ class UdfTest {
         .query("select \"adhoc\".my_niladic_parentheses() as p\n"
             + "from \"adhoc\".EMPLOYEES limit 1")
         .throws_("No match found for function signature MY_NILADIC_PARENTHESES()");
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7984">[CALCITE-7984]
+   * Lambda in ORDER BY rejects a function without parentheses</a>. A lambda in
+   * ORDER BY calls a user-defined function without parameters, written
+   * without parentheses. */
+  @Test void testNiladicUdfInLambdaInOrderBy() {
+    // MY_NILADIC_PARENTHESES returns 'foo'. Only SEBASTIAN and THEODORE sort
+    // after FOO, so they come first.
+    withUdf()
+        .with(CalciteConnectionProperty.FUN, "spark")
+        .query("select \"empid\" from \"adhoc\".EMPLOYEES\n"
+            + "order by \"EXISTS\"(array[\"name\"],\n"
+            + "  s -> upper(s) > upper(\"adhoc\".my_niladic_parentheses)) desc,\n"
+            + "  \"empid\"")
+        .returns("empid=110\nempid=150\nempid=100\nempid=200\n");
   }
 
   /** Tests a user-defined function that has multiple overloads. */
