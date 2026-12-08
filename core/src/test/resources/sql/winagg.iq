@@ -42,6 +42,28 @@ FROM It;
 
 !ok
 
+# Windowed variance and standard deviation must stay non-negative and finite.
+# The exact population and sample variances are 1/4 and 1/2. The guard
+# prevents negative variance and NaN without restoring lost precision.
+with s(t, x) as (
+  values (0, cast(134217729 as double)), (1, cast(134217730 as double)))
+select vp >= 0 and vs >= 0
+  and dp between 0 and 1.7976931348623157E308
+  and ds between 0 and 1.7976931348623157E308 as ok
+from (
+  select t, var_pop(x) over w as vp, var_samp(x) over w as vs,
+    stddev_pop(x) over w as dp, stddev_samp(x) over w as ds
+  from s window w as (order by t rows between 1 preceding and current row))
+where t = 1;
++------+
+| OK   |
++------+
+| true |
++------+
+(1 row)
+
+!ok
+
 # Multiple window functions sharing a single window
 select count(*) over(partition by gender order by ename) as count1,
   count(*) over(partition by deptno order by ename) as count2,
