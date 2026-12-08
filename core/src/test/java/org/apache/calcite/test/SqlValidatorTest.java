@@ -14463,10 +14463,13 @@ public class SqlValidatorTest extends SqlValidatorTestCase {
     // function when it is not an identifier
     sql("select * from table(tumble(table orders, descriptor(^1+2^), "
         + "interval '2' hour))")
-        .fails("The argument of DESCRIPTOR must be an identifier");
+        .fails("The argument of DESCRIPTOR must be a simple identifier");
     sql("select * from table(tumble(table orders, descriptor(^orders.rowtime^), "
         + "interval '2' hour))")
-        .fails("The argument of DESCRIPTOR must be an identifier");
+        .fails("The argument of DESCRIPTOR must be a simple identifier");
+    sql("select * from table(tumble(table orders, descriptor(^*^), "
+        + "interval '2' hour))")
+        .fails("The argument of DESCRIPTOR must be a simple identifier");
   }
 
   @Test void testTumbleTableFunction() {
@@ -14636,7 +14639,11 @@ public class SqlValidatorTest extends SqlValidatorTestCase {
     // when it is not an identifier
     sql("select * from table(\n"
         + "hop(table orders, descriptor(^1 + 2^), interval '2' hour, interval '1' hour))")
-        .fails("The argument of DESCRIPTOR must be an identifier");
+        .fails("The argument of DESCRIPTOR must be a simple identifier");
+    sql("select * from table(\n"
+        + "hop(table orders, descriptor(rowtime, ^1 + 2^), interval '2' hour, "
+        + "interval '1' hour))")
+        .fails("The argument of DESCRIPTOR must be a simple identifier");
   }
 
   @Test void testSessionTableFunction() {
@@ -14691,6 +14698,10 @@ public class SqlValidatorTest extends SqlValidatorTestCase {
     sql("select * from table(\n"
         + "session(TABLE ^tabler_not_exist^, descriptor(rowtime), descriptor(productid), interval '1' hour))")
         .fails("Object 'TABLER_NOT_EXIST' not found");
+    sql("select * from table(\n"
+        + "session(table orders, descriptor(rowtime), "
+        + "descriptor(productid, ^orders.rowtime^), interval '1' hour))")
+        .fails("The argument of DESCRIPTOR must be a simple identifier");
   }
 
   @Test void testStreamTumble() {
