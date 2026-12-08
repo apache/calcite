@@ -831,7 +831,8 @@ allprojects {
                         "static java",
                         "static "
                     )
-                    removeUnusedImports()
+                    // Autostyle's default requires additional jdk.compiler exports on modern JDKs.
+                    removeUnusedImports("1.7")
                     replaceRegex("Avoid 2+ blank lines after package", "^package\\s+([^;]+)\\s*;\\n{3,}", "package \$1;\n\n")
                     replaceRegex("Avoid 2+ blank lines after import", "^import\\s+([^;]+)\\s*;\\n{3,}", "import \$1;\n\n")
                     indentWithSpaces(2)
