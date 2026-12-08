@@ -30,6 +30,7 @@ import org.apache.calcite.rel.core.Project;
 import org.apache.calcite.rel.core.SetOp;
 import org.apache.calcite.rel.core.TableScan;
 import org.apache.calcite.rel.type.RelDataType;
+import org.apache.calcite.rel.type.RelDataTypeField;
 import org.apache.calcite.rex.RexCall;
 import org.apache.calcite.rex.RexInputRef;
 import org.apache.calcite.rex.RexLiteral;
@@ -40,6 +41,7 @@ import org.apache.calcite.sql.type.SqlTypeUtil;
 import org.apache.calcite.util.Arrow;
 import org.apache.calcite.util.ArrowSet;
 import org.apache.calcite.util.ImmutableBitSet;
+import org.apache.calcite.util.mapping.IntPair;
 import org.apache.calcite.util.mapping.Mappings;
 
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -501,14 +503,25 @@ public class RelMdFunctionalDependency
   private static void addOuterJoinFDs(Join rel, int leftFieldCount,
       ArrowSet.Builder fdBuilder) {
     final JoinInfo joinInfo = rel.analyzeCondition();
-    if (!joinInfo.isEqui() || joinInfo.leftKeys.isEmpty()
-        || !fieldsSupportEqualityInference(rel.getLeft(), joinInfo.leftSet())
-        || !fieldsSupportEqualityInference(rel.getRight(), joinInfo.rightSet())) {
+    if (!joinInfo.isEqui() || joinInfo.leftKeys.isEmpty()) {
       return;
     }
 
-    final ImmutableBitSet leftKeys = joinInfo.leftSet();
-    final ImmutableBitSet rightKeys = joinInfo.rightSet().shift(leftFieldCount);
+    final List<RelDataTypeField> leftFields = rel.getLeft().getRowType().getFieldList();
+    final List<RelDataTypeField> rightFields = rel.getRight().getRowType().getFieldList();
+    final ImmutableBitSet.Builder leftKeysBuilder = ImmutableBitSet.builder();
+    final ImmutableBitSet.Builder rightKeysBuilder = ImmutableBitSet.builder();
+    for (IntPair pair : joinInfo.pairs()) {
+      if (!typeSupportsGroupKeyInference(leftFields.get(pair.source).getType())
+          || !typeSupportsGroupKeyInference(rightFields.get(pair.target).getType())) {
+        return;
+      }
+      leftKeysBuilder.set(pair.source);
+      rightKeysBuilder.set(pair.target + leftFieldCount);
+    }
+
+    final ImmutableBitSet leftKeys = leftKeysBuilder.build();
+    final ImmutableBitSet rightKeys = rightKeysBuilder.build();
     if (rel.getJoinType() == JoinRelType.LEFT) {
       fdBuilder.addArrow(leftKeys, rightKeys);
     } else {
@@ -554,21 +567,6 @@ public class RelMdFunctionalDependency
         }
       }
     }
-  }
-
-  /**
-   * Returns whether equality on the given fields can safely imply a functional
-   * dependency for grouping purposes.
-   */
-  private static boolean fieldsSupportEqualityInference(RelNode input,
-      ImmutableBitSet fields) {
-    for (int field : fields) {
-      if (!typeSupportsGroupKeyInference(
-          input.getRowType().getFieldList().get(field).getType())) {
-        return false;
-      }
-    }
-    return true;
   }
 
   /**
