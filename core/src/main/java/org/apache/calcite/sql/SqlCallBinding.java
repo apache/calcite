@@ -360,7 +360,7 @@ public class SqlCallBinding extends SqlOperatorBinding {
   }
 
   @Override public RelDataType getOperandType(int ordinal) {
-    final SqlNode operand = call.operand(ordinal);
+    final SqlNode operand = operand(ordinal);
     final RelDataType type = SqlTypeUtil.deriveType(this, operand);
     final SqlValidatorNamespace namespace = validator.getNamespace(operand);
     if (namespace != null) {
@@ -370,7 +370,7 @@ public class SqlCallBinding extends SqlOperatorBinding {
   }
 
   @Override public @Nullable RelDataType getCursorOperand(int ordinal) {
-    final SqlNode operand = call.operand(ordinal);
+    final SqlNode operand = operand(ordinal);
     if (!SqlUtil.isCallTo(operand, SqlStdOperatorTable.CURSOR)) {
       return null;
     }

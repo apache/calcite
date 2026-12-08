@@ -17,23 +17,50 @@
 package org.apache.calcite.test;
 
 import org.apache.calcite.DataContext;
+import org.apache.calcite.DataContexts;
+import org.apache.calcite.adapter.enumerable.CallImplementor;
+import org.apache.calcite.adapter.enumerable.NullPolicy;
+import org.apache.calcite.adapter.enumerable.RexImpTable;
+import org.apache.calcite.adapter.java.AbstractQueryableTable;
+import org.apache.calcite.config.CalciteConnectionConfig;
 import org.apache.calcite.config.CalciteConnectionProperty;
 import org.apache.calcite.jdbc.CalciteConnection;
+import org.apache.calcite.jdbc.CalciteSchema;
+import org.apache.calcite.linq4j.AbstractEnumerable;
 import org.apache.calcite.linq4j.Enumerable;
+import org.apache.calcite.linq4j.Enumerator;
 import org.apache.calcite.linq4j.Linq4j;
+import org.apache.calcite.linq4j.QueryProvider;
+import org.apache.calcite.linq4j.Queryable;
+import org.apache.calcite.linq4j.function.Parameter;
+import org.apache.calcite.linq4j.tree.Expressions;
 import org.apache.calcite.linq4j.tree.Primitive;
 import org.apache.calcite.linq4j.tree.Types;
+import org.apache.calcite.prepare.CalciteCatalogReader;
 import org.apache.calcite.rel.type.RelDataType;
 import org.apache.calcite.rel.type.RelDataTypeFactory;
+import org.apache.calcite.rel.type.RelDataTypeSystem;
+import org.apache.calcite.runtime.CalciteContextException;
+import org.apache.calcite.schema.FunctionParameter;
+import org.apache.calcite.schema.ImplementableFunction;
+import org.apache.calcite.schema.QueryableTable;
 import org.apache.calcite.schema.ScannableTable;
 import org.apache.calcite.schema.SchemaPlus;
 import org.apache.calcite.schema.Table;
 import org.apache.calcite.schema.TableFunction;
 import org.apache.calcite.schema.impl.AbstractSchema;
 import org.apache.calcite.schema.impl.AbstractTable;
+import org.apache.calcite.schema.impl.ReflectiveFunctionBase;
 import org.apache.calcite.schema.impl.TableFunctionImpl;
+import org.apache.calcite.sql.SqlNode;
+import org.apache.calcite.sql.fun.SqlStdOperatorTable;
+import org.apache.calcite.sql.parser.SqlParser;
+import org.apache.calcite.sql.type.SqlTypeFactoryImpl;
 import org.apache.calcite.sql.type.SqlTypeName;
+import org.apache.calcite.sql.util.SqlOperatorTables;
 import org.apache.calcite.sql.validate.SqlConformanceEnum;
+import org.apache.calcite.sql.validate.SqlValidator;
+import org.apache.calcite.sql.validate.SqlValidatorUtil;
 import org.apache.calcite.util.Smalls;
 import org.apache.calcite.util.TestUtil;
 
@@ -43,6 +70,7 @@ import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
+import java.lang.reflect.Type;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
@@ -50,6 +78,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.sql.Timestamp;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -57,6 +86,7 @@ import static org.hamcrest.CoreMatchers.containsString;
 import static org.hamcrest.CoreMatchers.equalTo;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.fail;
 
 /**
@@ -66,6 +96,414 @@ import static org.junit.jupiter.api.Assertions.fail;
  * @see Smalls
  */
 class TableFunctionTest {
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7664">[CALCITE-7664]
+   * Support CURSOR for table functions</a>. */
+  @Test void testCursorInput() {
+    withCursorFunctions()
+        .query("select * from table(\"s\".\"echo\"("
+            + "cursor(select * from (values (1), (2)) as t(n))))")
+        .returnsUnordered("N=1", "N=2");
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7664">[CALCITE-7664]
+   * Support CURSOR for table functions</a>. */
+  @Test void testCursorInputCustomTableFunction() {
+    withCursorFunctions()
+        .query("select * from table(\"s\".\"customAdd\"(10,"
+            + "cursor(select n as x from (values (1), (2)) as t(n))))")
+        .returnsUnordered("X=11", "X=12");
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7664">[CALCITE-7664]
+   * Support CURSOR for table functions</a>. */
+  @Test void testCursorInputNamedArguments() {
+    withCursorFunctions()
+        .query("select * from table(\"s\".\"add\"("
+            + "\"input\" => cursor(select n as x from (values (1), (2)) as t(n)), "
+            + "\"offset\" => 10))")
+        .returnsUnordered("X=11", "X=12");
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7664">[CALCITE-7664]
+   * Support CURSOR for table functions</a>. */
+  @Test void testCursorInputNamedArgumentsReversed() {
+    withCursorFunctions()
+        .query("select * from table(\"s\".\"add\"("
+            + "\"offset\" => 10, "
+            + "\"input\" => cursor(select n as x from (values (1), (2)) as t(n))))")
+        .returnsUnordered("X=11", "X=12");
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7664">[CALCITE-7664]
+   * Support CURSOR for table functions</a>. */
+  @Test void testCursorInputNull() {
+    for (boolean typeCoercion : new boolean[] {false, true}) {
+      withCursorFunctions()
+          .with(CalciteConnectionProperty.TYPE_COERCION, typeCoercion)
+          .query("select * from table(\"s\".\"echo\"(null))")
+          .failsAtValidation("Argument 1 of function 'echo' must be CURSOR(query)");
+    }
+    withCursorFunctions()
+        .query("select * from table(\"s\".\"concat\"("
+            + "cursor(select * from (values (1)) as t(n)), null))")
+        .failsAtValidation("Argument 2 of function 'concat' must be CURSOR(query)");
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7664">[CALCITE-7664]
+   * Support CURSOR for table functions</a>. */
+  @Test void testCursorInputRejectsNumber() {
+    withCursorFunctions()
+        .query("select * from table(\"s\".\"echo\"(42))")
+        .failsAtValidation("No match found for function signature echo(<NUMERIC>)");
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7664">[CALCITE-7664]
+   * Support CURSOR for table functions</a>. */
+  @Test void testCursorInputRejectsString() {
+    withCursorFunctions()
+        .query("select * from table(\"s\".\"echo\"('abc'))")
+        .failsAtValidation("No match found for function signature echo(<CHARACTER>)");
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7664">[CALCITE-7664]
+   * Support CURSOR for table functions</a>. */
+  @Test void testCursorInputRejectedForIntegerParameter() {
+    withCursorFunctions()
+        .query("select * from table(\"s\".\"add\"("
+            + "cursor(select * from (values (1)) as t(n)),"
+            + "cursor(select * from (values (2)) as t(n))))")
+        .failsAtValidation("No match found for function signature add(<CURSOR>, <CURSOR>)");
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7664">[CALCITE-7664]
+   * Support CURSOR for table functions</a>. */
+  @Test void testCursorInputRequiresJavaTypeFactory() throws Exception {
+    final RelDataTypeFactory typeFactory = new SqlTypeFactoryImpl(RelDataTypeSystem.DEFAULT);
+    final CalciteSchema rootSchema = CalciteSchema.createRootSchema(false);
+    rootSchema.plus().add("echo", TableFunctionImpl.create(CursorTable.class));
+    final CalciteCatalogReader catalogReader =
+        new CalciteCatalogReader(rootSchema, ImmutableList.of(), typeFactory,
+            CalciteConnectionConfig.DEFAULT);
+    final SqlValidator validator =
+        SqlValidatorUtil.newValidator(
+            SqlOperatorTables.chain(SqlStdOperatorTable.instance(), catalogReader),
+            catalogReader, typeFactory, SqlValidator.Config.DEFAULT);
+    final SqlNode query = SqlParser.create("select * from table(\"echo\"("
+        + "cursor(select * from (values (1)) as t(n))))").parseQuery();
+    final CalciteContextException exception =
+        assertThrows(CalciteContextException.class, () -> validator.validate(query));
+    assertThat(exception.getMessage(),
+        containsString("Function 'echo' requires a JavaTypeFactory for CURSOR arguments"));
+  }
+
+  private CalciteAssert.AssertThat withCursorFunctions() {
+    return CalciteAssert.that()
+        .withSchema("s", new AbstractSchema())
+        .with(connection -> {
+          final SchemaPlus schema = connection.unwrap(CalciteConnection.class)
+              .getRootSchema().subSchemas().get("s");
+          schema.add("echo", TableFunctionImpl.create(CursorTable.class));
+          schema.add("customAdd", new CustomCursorTableFunction());
+          schema.add("queryable", TableFunctionImpl.create(CursorTable.class, "queryable"));
+          schema.add("add", TableFunctionImpl.create(CursorTable.class, "add"));
+          schema.add("concat", TableFunctionImpl.create(CursorTable.class, "concat"));
+          schema.add("byName", TableFunctionImpl.create(CursorTable.class, "byName"));
+          schema.add("temporalMillis",
+              TableFunctionImpl.create(CursorTable.class, "temporalMillis"));
+          return connection;
+        });
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7664">[CALCITE-7664]
+   * Support CURSOR for table functions</a>. */
+  @Test void testCursorInputMultipleColumns() {
+    withCursorFunctions()
+        .query("select * from table(\"s\".\"echo\"("
+            + "cursor(select * from (values (1, 'a'), (2, 'b')) as t(n, s))))")
+        .returnsUnordered("N=1; S=a", "N=2; S=b");
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7664">[CALCITE-7664]
+   * Support CURSOR for table functions</a>. */
+  @Test void testCursorInputTemporalValuesInNonUtcTimeZone() {
+    withCursorFunctions()
+        .with(CalciteConnectionProperty.TIME_ZONE, "America/Los_Angeles")
+        .query("select * from table(\"s\".\"temporalMillis\"("
+            + "cursor(select * from (values"
+            + " (date '2024-01-15', timestamp '2024-01-15 00:30:00'),"
+            + " (date '2024-07-15', timestamp '2024-07-15 00:30:00')) as t(d, ts))))")
+        .returnsUnordered(
+            "D=" + Instant.parse("2024-01-15T08:00:00Z").toEpochMilli()
+                + "; TS=" + Instant.parse("2024-01-15T08:30:00Z").toEpochMilli(),
+            "D=" + Instant.parse("2024-07-15T07:00:00Z").toEpochMilli()
+                + "; TS=" + Instant.parse("2024-07-15T07:30:00Z").toEpochMilli());
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7664">[CALCITE-7664]
+   * Support CURSOR for table functions</a>. */
+  @Test void testCursorInputColumnAlias() {
+    withCursorFunctions()
+        .query("select * from table(\"s\".\"byName\"("
+            + "cursor(select n as x from (values (1), (2)) as t(n)), 'X'))")
+        .returnsUnordered("X=1", "X=2");
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7664">[CALCITE-7664]
+   * Support CURSOR for table functions</a>. */
+  @Test void testCursorInputQueryableTable() {
+    withCursorFunctions()
+        .query("select * from table(\"s\".\"queryable\"("
+            + "cursor(select * from (values (1, 'a'), (2, 'b')) as t(n, s))))")
+        .returnsUnordered("N=1; S=a", "N=2; S=b");
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7664">[CALCITE-7664]
+   * Support CURSOR for table functions</a>. */
+  @Test void testCursorInputEmpty() {
+    withCursorFunctions()
+        .query("select * from table(\"s\".\"echo\"("
+            + "cursor(select * from (values (1)) as t(n) where n < 0)))")
+        .returnsCount(0);
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7664">[CALCITE-7664]
+   * Support CURSOR for table functions</a>. */
+  @Test void testCursorInputScalarQuery() {
+    withCursorFunctions()
+        .query("select * from table(\"s\".\"add\"("
+            + "cursor(select * from (values (1), (2)) as t(n)),"
+            + " (select max(x) from (values (10), (20)) as d(x))))")
+        .returnsUnordered("N=21", "N=22");
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7664">[CALCITE-7664]
+   * Support CURSOR for table functions</a>. */
+  @Test void testCursorInputMultipleCursors() {
+    withCursorFunctions()
+        .query("select * from table(\"s\".\"concat\"("
+            + "cursor(select * from (values (1), (2)) as t(n)),"
+            + "cursor(select * from (values (3), (4)) as t(n))))")
+        .returnsUnordered("N=1", "N=2", "N=3", "N=4");
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7664">[CALCITE-7664]
+   * Support CURSOR for table functions</a>. */
+  @Test void testCursorInputNestedAndNull() {
+    withCursorFunctions()
+        .query("select * from table(\"s\".\"echo\"(cursor("
+            + "select * from table(\"s\".\"echo\"(cursor("
+            + "select * from (values (1), (cast(null as integer))) as t(n)))))))")
+        .returnsUnordered("N=1", "N=null");
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7664">[CALCITE-7664]
+   * Support CURSOR for table functions</a>. */
+  @Test void testCursorInputPrepared() throws Exception {
+    withCursorFunctions().doWithConnection(connection -> {
+      try (PreparedStatement statement =
+          connection.prepareStatement("select * from table(\"s\".\"echo\"("
+              + "cursor(select * from (values (1), (2)) as t(n) where n > ?)))")) {
+        statement.setInt(1, 0);
+        try (ResultSet result = statement.executeQuery()) {
+          assertThat(CalciteAssert.toString(result), equalTo("N=1\nN=2\n"));
+        }
+        statement.setInt(1, 1);
+        try (ResultSet result = statement.executeQuery()) {
+          assertThat(CalciteAssert.toString(result), equalTo("N=2\n"));
+        }
+      } catch (SQLException e) {
+        throw TestUtil.rethrow(e);
+      }
+    });
+  }
+
+  /** Table function with a ResultSet parameter, independent of {@link TableFunctionImpl}. */
+  public static class CustomCursorTableFunction implements TableFunction, ImplementableFunction {
+    @Override public List<FunctionParameter> getParameters() {
+      return ReflectiveFunctionBase.builder()
+          .add(Integer.class, "offset")
+          .add(ResultSet.class, "input")
+          .build();
+    }
+
+    @Override public RelDataType getRowType(RelDataTypeFactory typeFactory,
+        List<? extends @Nullable Object> arguments) {
+      return CursorTable.eval((ResultSet) arguments.get(1)).getRowType(typeFactory);
+    }
+
+    @Override public Type getElementType(List<? extends @Nullable Object> arguments) {
+      return Object[].class;
+    }
+
+    @Override public CallImplementor getImplementor() {
+      return RexImpTable.createImplementor(
+          (translator, call, operands) ->
+              Expressions.call(
+                  Expressions.call(CursorTable.class, "add",
+                      operands.get(1), Expressions.box(operands.get(0))),
+                  "scan", translator.getRoot()),
+          NullPolicy.NONE, false);
+    }
+  }
+
+  /** Java table function that receives its cursor arguments as result sets. */
+  public static class CursorTable extends AbstractTable implements ScannableTable {
+    private final ResultSet input;
+
+    private CursorTable(ResultSet input) {
+      this.input = input;
+    }
+
+    public static ScannableTable eval(ResultSet input) {
+      return new CursorTable(input);
+    }
+
+    public static ScannableTable byName(ResultSet input, String columnName) {
+      return new CursorTable(input) {
+        @Override public Enumerable<Object[]> scan(DataContext root) {
+          return super.scan(root).select(row -> {
+            try {
+              assertThat(input.getObject(columnName), equalTo(row[0]));
+              return row;
+            } catch (SQLException e) {
+              throw TestUtil.rethrow(e);
+            }
+          });
+        }
+      };
+    }
+
+    public static QueryableTable queryable(ResultSet input) {
+      return new AbstractQueryableTable(Object[].class) {
+        @Override public RelDataType getRowType(RelDataTypeFactory typeFactory) {
+          return new CursorTable(input).getRowType(typeFactory);
+        }
+
+        @Override public <T> Queryable<T> asQueryable(QueryProvider provider,
+            SchemaPlus schema, String tableName) {
+          return (Queryable<T>) new CursorTable(input).scan(DataContexts.EMPTY).asQueryable();
+        }
+      };
+    }
+
+    public static ScannableTable add(@Parameter(name = "input") ResultSet input,
+        @Parameter(name = "offset") Integer offset) {
+      return new CursorTable(input) {
+        @Override public Enumerable<Object[]> scan(DataContext root) {
+          return super.scan(root).select(row -> new Object[] {(Integer) row[0] + offset});
+        }
+      };
+    }
+
+    public static ScannableTable concat(ResultSet first, ResultSet second) {
+      return new CursorTable(first) {
+        @Override public Enumerable<Object[]> scan(DataContext root) {
+          return super.scan(root).concat(new CursorTable(second).scan(root));
+        }
+      };
+    }
+
+    public static ScannableTable temporalMillis(ResultSet input) {
+      return new CursorTable(input) {
+        @Override public RelDataType getRowType(RelDataTypeFactory typeFactory) {
+          return typeFactory.builder()
+              .add("D", SqlTypeName.BIGINT)
+              .add("TS", SqlTypeName.BIGINT)
+              .build();
+        }
+
+        @Override public Enumerable<Object[]> scan(DataContext root) {
+          return super.scan(root).select(row -> {
+            try {
+              return new Object[] {
+                  input.getDate(1).getTime(), input.getTimestamp(2).getTime()};
+            } catch (SQLException e) {
+              throw TestUtil.rethrow(e);
+            }
+          });
+        }
+      };
+    }
+
+    @Override public RelDataType getRowType(RelDataTypeFactory typeFactory) {
+      final RelDataTypeFactory.Builder builder = typeFactory.builder();
+      try {
+        final java.sql.ResultSetMetaData metadata = input.getMetaData();
+        for (int i = 1; i <= metadata.getColumnCount(); i++) {
+          final SqlTypeName type = SqlTypeName.getNameForJdbcType(metadata.getColumnType(i));
+          final RelDataType columnType = type.allowsPrecNoScale()
+              ? typeFactory.createSqlType(type, metadata.getPrecision(i))
+              : typeFactory.createSqlType(type);
+          builder.add(metadata.getColumnLabel(i), columnType)
+              .nullable(metadata.isNullable(i) != java.sql.ResultSetMetaData.columnNoNulls);
+        }
+        return builder.build();
+      } catch (SQLException e) {
+        throw TestUtil.rethrow(e);
+      }
+    }
+
+    @Override public Enumerable<Object[]> scan(DataContext root) {
+      return new AbstractEnumerable<Object[]>() {
+        @Override public Enumerator<Object[]> enumerator() {
+          final int columnCount;
+          try {
+            columnCount = input.getMetaData().getColumnCount();
+          } catch (SQLException e) {
+            throw TestUtil.rethrow(e);
+          }
+          return new Enumerator<Object[]>() {
+            @Override public Object[] current() {
+              try {
+                final Object[] row = new Object[columnCount];
+                for (int i = 0; i < row.length; i++) {
+                  row[i] = input.getObject(i + 1);
+                }
+                return row;
+              } catch (SQLException e) {
+                throw TestUtil.rethrow(e);
+              }
+            }
+
+            @Override public boolean moveNext() {
+              try {
+                return input.next();
+              } catch (SQLException e) {
+                throw TestUtil.rethrow(e);
+              }
+            }
+
+            @Override public void reset() {
+              throw new UnsupportedOperationException();
+            }
+
+            @Override public void close() {
+              // The engine owns and closes the input ResultSet.
+            }
+          };
+        }
+      };
+    }
+  }
+
   private CalciteAssert.AssertThat with() {
     final String c = Smalls.class.getName();
     final String m = Smalls.MULTIPLICATION_TABLE_METHOD.getName();
@@ -429,8 +867,7 @@ class TableFunctionTest {
   /**
    * Tests a table function that takes cursor input.
    */
-  @Disabled("CannotPlanException: Node [rel#18:Subset#4.ENUMERABLE.[]] "
-      + "could not be implemented")
+  @Disabled("CALCITE-5309")
   @Test void testTableFunctionCursorInputs() throws SQLException {
     try (Connection connection =
              DriverManager.getConnection("jdbc:calcite:")) {
@@ -463,8 +900,7 @@ class TableFunctionTest {
   /**
    * Tests a table function that takes multiple cursor inputs.
    */
-  @Disabled("CannotPlanException: Node [rel#24:Subset#6.ENUMERABLE.[]] "
-      + "could not be implemented")
+  @Disabled("CALCITE-5309")
   @Test void testTableFunctionCursorsInputs() throws SQLException {
     try (Connection connection = getConnectionWithMultiplyFunction()) {
       CalciteConnection calciteConnection =
