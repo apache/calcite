@@ -16,11 +16,22 @@
  */
 package org.apache.calcite.test;
 
+import org.apache.calcite.jdbc.JavaCollation;
+import org.apache.calcite.rel.core.JoinRelType;
 import org.apache.calcite.rel.rules.AggregateRemoveDuplicateKeysRule;
 import org.apache.calcite.rel.rules.CoreRules;
+import org.apache.calcite.rel.type.RelDataType;
+import org.apache.calcite.rel.type.RelDataTypeFactory;
+import org.apache.calcite.sql.SqlCollation;
+import org.apache.calcite.sql.fun.SqlStdOperatorTable;
+import org.apache.calcite.sql.type.SqlTypeName;
+import org.apache.calcite.util.Util;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
+
+import java.text.Collator;
+import java.util.Locale;
 
 /**
  * Tests for {@link AggregateRemoveDuplicateKeysRule}.
@@ -158,6 +169,72 @@ class AggregateRemoveDuplicateKeysRuleTest {
         + "group by x, x[1]";
 
     sql(sql).withRule(CoreRules.AGGREGATE_REMOVE_DUPLICATE_KEYS)
+        .checkUnchanged();
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7757">[CALCITE-7757]
+   * RelMdFunctionalDependency can infer unsound dependencies and cause
+   * incorrect query results</a>. Verifies that equality under a collation
+   * that equates distinct strings does not create a grouping-key
+   * dependency. */
+  @Test void testKeepsCollatedGroupKeyInferredFromEquality() {
+    // The primary-strength collation considers "abc" and "ABC" equal, so
+    // x = y does not prove that x determines y.
+    fixture().relFn(b -> {
+      final RelDataTypeFactory typeFactory = b.getTypeFactory();
+      final JavaCollation collation =
+          new JavaCollation(SqlCollation.Coercibility.IMPLICIT, Locale.US,
+              Util.getDefaultCharset(), Collator.PRIMARY);
+      final RelDataType varchar =
+          typeFactory.createTypeWithCharsetAndCollation(
+              typeFactory.createSqlType(SqlTypeName.VARCHAR),
+              typeFactory.getDefaultCharset(), collation);
+      final RelDataType rowType =
+          typeFactory.builder()
+              .add("X", varchar)
+              .add("Y", varchar)
+              .build();
+      return b.values(rowType, "abc", "abc", "abc", "ABC")
+          .filter(b.equals(b.field("X"), b.field("Y")))
+          .aggregate(b.groupKey("X", "Y"), b.countStar("C"))
+          .build();
+    }).withRule(CoreRules.AGGREGATE_REMOVE_DUPLICATE_KEYS)
+        .checkUnchanged();
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7757">[CALCITE-7757]
+   * RelMdFunctionalDependency can infer unsound dependencies and cause
+   * incorrect query results</a>. Verifies that a collated join equality does
+   * not let a key determine an expression that distinguishes collation-equal
+   * values. */
+  @Test void testKeepsExpressionOverCollatedJoinKey() {
+    // With a primary-strength collation, a = 'A' matches both b = 'A' and
+    // b = 'a', but ASCII(b) returns 65 and 97 respectively. Thus a = b does
+    // not establish a -> ASCII(b).
+    fixture().relFn(b -> {
+      final RelDataTypeFactory typeFactory = b.getTypeFactory();
+      final JavaCollation collation =
+          new JavaCollation(SqlCollation.Coercibility.IMPLICIT, Locale.US,
+              Util.getDefaultCharset(), Collator.PRIMARY);
+      final RelDataType varchar =
+          typeFactory.createTypeWithCharsetAndCollation(
+              typeFactory.createSqlType(SqlTypeName.VARCHAR),
+              typeFactory.getDefaultCharset(), collation);
+      final RelDataType leftType =
+          typeFactory.builder().add("A", varchar).build();
+      final RelDataType rightType =
+          typeFactory.builder().add("B", varchar).build();
+      return b.values(leftType, "A")
+          .values(rightType, "A", "a")
+          .join(JoinRelType.INNER,
+              b.equals(b.field(2, 0, "A"), b.field(2, 1, "B")))
+          .project(b.field("A"),
+              b.alias(b.call(SqlStdOperatorTable.ASCII, b.field("B")), "C"))
+          .aggregate(b.groupKey("A", "C"), b.countStar("N"))
+          .build();
+    }).withRule(CoreRules.AGGREGATE_REMOVE_DUPLICATE_KEYS)
         .checkUnchanged();
   }
 

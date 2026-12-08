@@ -35,6 +35,15 @@ LogicalAggregate(group=[{0, 1}], C=[COUNT()])
 ]]>
     </Resource>
   </TestCase>
+  <TestCase name="testKeepsCollatedGroupKeyInferredFromEquality">
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalAggregate(group=[{0, 1}], C=[COUNT()])
+  LogicalFilter(condition=[=($0, $1)])
+    LogicalValues(tuples=[[{ 'abc', 'abc' }, { 'abc', 'ABC' }]])
+]]>
+    </Resource>
+  </TestCase>
   <TestCase name="testKeepsDoubleGroupKeyInferredFromEquality">
     <Resource name="sql">
       <![CDATA[select x, y, count(*) as c
@@ -53,6 +62,17 @@ LogicalAggregate(group=[{0, 1}], C=[COUNT()])
         LogicalValues(tuples=[[{ 0.0E0, 0.0E0 }]])
         LogicalProject(EXPR$0=[0.0E0:DOUBLE], EXPR$1=[-(0.0E0:DOUBLE)])
           LogicalValues(tuples=[[{ 0 }]])
+]]>
+    </Resource>
+  </TestCase>
+  <TestCase name="testKeepsExpressionOverCollatedJoinKey">
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalAggregate(group=[{0, 1}], N=[COUNT()])
+  LogicalProject(A=[$0], C=[ASCII($1)])
+    LogicalJoin(condition=[=($0, $1)], joinType=[inner])
+      LogicalValues(tuples=[[{ 'A' }]])
+      LogicalValues(tuples=[[{ 'A' }, { 'a' }]])
 ]]>
     </Resource>
   </TestCase>

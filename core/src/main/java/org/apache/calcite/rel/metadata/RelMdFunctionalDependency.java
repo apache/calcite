@@ -36,6 +36,7 @@ import org.apache.calcite.rex.RexInputRef;
 import org.apache.calcite.rex.RexLiteral;
 import org.apache.calcite.rex.RexNode;
 import org.apache.calcite.rex.RexUtil;
+import org.apache.calcite.sql.SqlCollation;
 import org.apache.calcite.sql.SqlKind;
 import org.apache.calcite.sql.type.SqlTypeUtil;
 import org.apache.calcite.util.Arrow;
@@ -553,11 +554,19 @@ public class RelMdFunctionalDependency
 
   /**
    * Returns whether a type can safely be used to infer that one grouping key
-   * determines another. Approximate numerics are unsafe, including when nested
-   * in rows, collections, or maps.
+   * determines another.
+   *
+   * <p>Inference is unsafe if SQL equality can consider two values equal that
+   * grouping or a downstream expression can distinguish: approximate numerics
+   * ({@code 0.0 = -0.0}) and character types whose collation has a
+   * {@link java.text.Collator} ({@code 'a' = 'A'} under a case-insensitive
+   * collation), including when nested in rows, collections, or maps.
    */
   private static boolean typeSupportsGroupKeyInference(RelDataType type) {
-    return !SqlTypeUtil.containsMatchingType(type,
-        SqlTypeUtil::isApproximateNumeric);
+    return !SqlTypeUtil.containsMatchingType(type, t -> {
+      final SqlCollation collation = t.getCollation();
+      return SqlTypeUtil.isApproximateNumeric(t)
+          || (collation != null && collation.getCollator() != null);
+    });
   }
 }
