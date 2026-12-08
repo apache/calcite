@@ -9153,8 +9153,20 @@ public class SqlValidatorImpl implements SqlValidatorWithHints {
         }
       }
 
-      // No match. Return identifier unchanged.
-      return getScope().fullyQualify(id).identifier;
+      // Otherwise, look up the name as a column
+      try {
+        return getScope().fullyQualify(id).identifier;
+      } catch (CalciteContextException e) {
+        // The lookup failed, but the name may be a function without
+        // parentheses, such as CURRENT_DATE. Expander handles these, but it
+        // skips lambda bodies.
+        if (getScope() instanceof SqlLambdaScope && makeNullaryCall(id) != null) {
+          // Keep the name. Type derivation and SqlToRelConverter turn it into
+          // a call later, as they do for lambdas in SELECT.
+          return id;
+        }
+        throw e;
+      }
     }
 
     /** Returns whether a lambda scope belongs to the ORDER BY clause. A lambda
