@@ -924,19 +924,19 @@ public class RelBuilder {
    * FROM Emps
    * WHERE commission > ALL (SELECT sal FROM Emps WHERE job = 'Manager')
    * }</pre>
-   */
+   *
+   * <p>Calcite translates {@code ALL} predicates to {@code NOT SOME}. The
+   * following SQL is equivalent to the previous:
+   *
+   * <pre>{@code
+   * SELECT *
+   * FROM Emps
+   * WHERE NOT (commission <= SOME (SELECT sal FROM Emps WHERE job = 'Manager'))
+   * }</pre> */
   @Experimental
-  public RexSubQuery all(RexNode node, SqlOperator op,
+  public RexNode all(RexNode node, SqlOperator op,
       Function<RelBuilder, RelNode> f) {
-    return all_(node, op.kind, f);
-  }
-
-  private RexSubQuery all_(RexNode node, SqlKind kind,
-      Function<RelBuilder, RelNode> f) {
-    final RelNode rel = f.apply(this);
-    final SqlQuantifyOperator quantifyOperator =
-        SqlStdOperatorTable.all(kind);
-    return RexSubQuery.all(rel, ImmutableList.of(node), quantifyOperator);
+    return not(some_(node, op.kind.negateNullSafe(), f));
   }
 
   /** Creates an EXISTS predicate.
