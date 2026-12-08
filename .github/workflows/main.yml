@@ -111,7 +111,7 @@ jobs:
       - name: 'Clone Avatica main'
         if: ${{ matrix.avatica == 'main' }}
         run: git clone --branch main --depth 100 https://github.com/apache/calcite-avatica.git ../calcite-avatica
-      - uses: burrunan/gradle-cache-action@v1
+      - uses: burrunan/gradle-cache-action@v3
         name: 'Build Avatica main'
         if: ${{ matrix.avatica == 'main' }}
         with:
@@ -133,7 +133,7 @@ jobs:
           # testExtraJvmArgs is unquoted on purpose: each argument is a separate word
           "$JAVA_HOME/bin/java" $ORG_GRADLE_PROJECT_testExtraJvmArgs -XshowSettings:properties -version 2>&1 \
             | grep -E '^ *(java\.version|java\.vendor|java\.vm\.name|user\.language|user\.country|user\.timezone|file\.encoding|os\.name|os\.arch) ='
-      - uses: burrunan/gradle-cache-action@v1
+      - uses: burrunan/gradle-cache-action@v3
         name: Test
         with:
           job-id: jdk${{ matrix.java_version }}
@@ -184,7 +184,7 @@ jobs:
             25
             21
           distribution: 'zulu'
-      - uses: burrunan/gradle-cache-action@v1
+      - uses: burrunan/gradle-cache-action@v3
         name: Test
         with:
           job-id: errprone
@@ -230,7 +230,7 @@ jobs:
       with:
         fetch-depth: 1
         path: calcite
-    - uses: burrunan/gradle-cache-action@v1
+    - uses: burrunan/gradle-cache-action@v3
       name: 'Run Druid tests'
       timeout-minutes: 10
       with:

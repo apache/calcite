@@ -52,7 +52,7 @@ jobs:
         with:
           java-version: 8
           distribution: 'zulu'
-      - uses: burrunan/gradle-cache-action@v1
+      - uses: burrunan/gradle-cache-action@v3
         name: Test
         with:
           job-id: jdk8
