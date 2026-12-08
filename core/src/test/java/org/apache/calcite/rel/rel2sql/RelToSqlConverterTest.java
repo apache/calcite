@@ -11429,6 +11429,70 @@ class RelToSqlConverterTest {
   }
 
   /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7996">[CALCITE-7996]
+   * Lambda parameter names leak in generated code</a>. */
+  @Test void testLambdaParameterNameClash() {
+    // The lambda parameter has the name of the column that the lambda body
+    // reads. In the generated SQL, the parameter must have another name, else
+    // the body reads the parameter instead of the column.
+    final String sql = "select \"EXISTS\"(array[1, 2],\n"
+        + "  \"product_id\" -> \"product_id\" > p.\"product_id\") as r\n"
+        + "from \"foodmart\".\"product\" as p";
+    final String expected = "SELECT EXISTS(ARRAY[1, 2], "
+        + "\"product_id0\" -> \"product_id0\" > \"product_id\") AS \"R\"\n"
+        + "FROM \"foodmart\".\"product\"";
+    sql(sql)
+        .withLibrary(SqlLibrary.SPARK)
+        .ok(expected);
+
+    // The lambda of D moves into the body of the lambda of R, and both
+    // lambdas have a parameter X. In the generated SQL, the parameters must
+    // have different names, else the SQL is not valid.
+    final String sql2 = "select \"EXISTS\"(array[1], x -> x > 0 and d) as r\n"
+        + "from (select \"EXISTS\"(array[2], x -> x > 1) as d\n"
+        + "  from \"foodmart\".\"product\")";
+    final String expected2 = "SELECT EXISTS(ARRAY[1], \"X\" -> \"X\" > 0 AND "
+        + "EXISTS(ARRAY[2], \"X0\" -> \"X0\" > 1)) AS \"R\"\n"
+        + "FROM \"foodmart\".\"product\"";
+    sql(sql2)
+        .withLibrary(SqlLibrary.SPARK)
+        .ok(expected2);
+
+    // As in the first query, the outer parameter "product_id" must have
+    // another name. The new name may not be "product_id0", the name of the
+    // parameter of the inner lambda, else in "product_id0" > "product_id",
+    // the inner lambda would read its own parameter twice.
+    final String sql3 = "select \"EXISTS\"(array[1, 2],\n"
+        + "  \"product_id\" -> \"EXISTS\"(array[3],\n"
+        + "    \"product_id0\" -> \"product_id0\" > \"product_id\")\n"
+        + "  and \"product_id\" > p.\"product_id\") as r\n"
+        + "from \"foodmart\".\"product\" as p";
+    final String expected3 = "SELECT EXISTS(ARRAY[1, 2], \"product_id1\" -> "
+        + "EXISTS(ARRAY[3], \"product_id0\" -> \"product_id0\" > \"product_id1\") "
+        + "AND \"product_id1\" > \"product_id\") AS \"R\"\n"
+        + "FROM \"foodmart\".\"product\"";
+    sql(sql3)
+        .withLibrary(SqlLibrary.SPARK)
+        .ok(expected3);
+
+    // The lambda parameter has the name of a table alias that the generated
+    // SQL uses in a qualified column name, such as "product0"."product_id".
+    // In the generated SQL, the parameter must have another name, else the
+    // qualified name would read a field of the parameter.
+    final String sql4 = "select \"EXISTS\"(array[1, 2],\n"
+        + "  \"product0\" -> \"product0\" > p2.\"product_id\") as r\n"
+        + "from \"foodmart\".\"product\" as p1\n"
+        + "join \"foodmart\".\"product\" as p2 on true";
+    final String expected4 = "SELECT EXISTS(ARRAY[1, 2], "
+        + "\"product00\" -> \"product00\" > \"product0\".\"product_id\") AS \"R\"\n"
+        + "FROM \"foodmart\".\"product\",\n"
+        + "\"foodmart\".\"product\" AS \"product0\"";
+    sql(sql4)
+        .withLibrary(SqlLibrary.SPARK)
+        .ok(expected4);
+  }
+
+  /** Test case for
    * <a href="https://issues.apache.org/jira/browse/CALCITE-5265">[CALCITE-5265]
    * JDBC adapter sometimes adds unnecessary parentheses around SELECT in INSERT</a>. */
   @Test void testInsertUnionThenIntersect() {

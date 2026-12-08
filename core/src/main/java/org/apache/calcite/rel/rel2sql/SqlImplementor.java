@@ -135,10 +135,12 @@ import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -694,6 +696,15 @@ public abstract class SqlImplementor {
     final int fieldCount;
     private final boolean ignoreCast;
 
+    /** Identifiers that this context created for references to lambda
+     * parameters. */
+    private final Set<SqlIdentifier> lambdaRefIdentifiers =
+        Collections.newSetFromMap(new IdentityHashMap<>());
+
+    /** Names of the parameters of the lambdas that contain the expression
+     * that this context converts. */
+    private final List<String> lambdaParameterNames = new ArrayList<>();
+
     protected Context(SqlDialect dialect, int fieldCount) {
       this(dialect, fieldCount, false);
     }
@@ -738,6 +749,79 @@ public abstract class SqlImplementor {
             Integer.toString(ordinal + 1), SqlParserPos.ZERO);
       }
       return node;
+    }
+
+    /** Converts a lambda, keeping the names of its parameters. */
+    private SqlLambda lambdaToSqlWithNames(@Nullable RexProgram program,
+        RexLambda lambda) {
+      final SqlNodeList parameters = new SqlNodeList(POS);
+      for (RexLambdaRef parameter : lambda.getParameters()) {
+        parameters.add(toSql(program, parameter));
+        lambdaParameterNames.add(parameter.getName());
+      }
+      try {
+        final SqlNode expression = toSql(program, lambda.getExpression());
+        return new SqlLambda(POS, parameters, expression);
+      } finally {
+        // Remove the names added above: outside the body of the lambda, its
+        // parameters are not in scope
+        final int size = lambdaParameterNames.size();
+        lambdaParameterNames.subList(size - lambda.getParameters().size(), size)
+            .clear();
+      }
+    }
+
+    /** Converts a lambda. Renames a parameter if its name is the name of
+     * a parameter of an enclosing lambda, or the first name of an identifier
+     * in the body that is not a parameter, such as a column; else, in the
+     * generated SQL, the parameter would hide that name. */
+    private SqlNode lambdaToSql(@Nullable RexProgram program,
+        RexLambda lambda) {
+      // Upper-case names that the parameters must not have
+      final Set<String> usedNames = new HashSet<>();
+      for (String name : lambdaParameterNames) {
+        usedNames.add(name.toUpperCase(Locale.ROOT));
+      }
+      final SqlLambda sqlLambda = lambdaToSqlWithNames(program, lambda);
+      sqlLambda.getExpression().accept(new SqlBasicVisitor<@Nullable Void>() {
+        @Override public @Nullable Void visit(SqlIdentifier id) {
+          if (!lambdaRefIdentifiers.contains(id)) {
+            usedNames.add(id.names.get(0).toUpperCase(Locale.ROOT));
+          }
+          return null;
+        }
+      });
+      boolean clash = false;
+      for (RexLambdaRef parameter : lambda.getParameters()) {
+        clash |= usedNames.contains(parameter.getName().toUpperCase(Locale.ROOT));
+      }
+      if (!clash) {
+        return sqlLambda;
+      }
+      // A new name must also differ from the names of the parameters of this
+      // lambda, and be fresh (see RexLambda.withParameterNames): else it
+      // would capture references
+      final Set<String> avoidedNames = new HashSet<>(usedNames);
+      for (RexLambdaRef parameter : lambda.getParameters()) {
+        avoidedNames.add(parameter.getName().toUpperCase(Locale.ROOT));
+      }
+      for (String name : lambda.getUsedNames()) {
+        avoidedNames.add(name.toUpperCase(Locale.ROOT));
+      }
+      // A parameter without a clash keeps its name
+      final List<String> names = new ArrayList<>();
+      for (RexLambdaRef parameter : lambda.getParameters()) {
+        String name = parameter.getName();
+        if (usedNames.contains(name.toUpperCase(Locale.ROOT))) {
+          for (int i = 0; avoidedNames.contains(name.toUpperCase(Locale.ROOT));
+               i++) {
+            name = parameter.getName() + i;
+          }
+          avoidedNames.add(name.toUpperCase(Locale.ROOT));
+        }
+        names.add(name);
+      }
+      return lambdaToSqlWithNames(program, lambda.withParameterNames(names));
     }
 
     /** Converts an expression from {@link RexNode} to {@link SqlNode}
@@ -947,17 +1031,14 @@ public abstract class SqlImplementor {
         }
 
       case LAMBDA:
-        final RexLambda lambda = (RexLambda) rex;
-        final SqlNodeList parameters = new SqlNodeList(POS);
-        for (RexLambdaRef parameter : lambda.getParameters()) {
-          parameters.add(toSql(program, parameter));
-        }
-        final SqlNode expression = toSql(program, lambda.getExpression());
-        return new SqlLambda(POS, parameters, expression);
+        return lambdaToSql(program, (RexLambda) rex);
 
       case LAMBDA_REF:
         final RexLambdaRef lambdaRef = (RexLambdaRef) rex;
-        return new SqlIdentifier(lambdaRef.getName(), POS);
+        final SqlIdentifier lambdaRefIdentifier =
+            new SqlIdentifier(lambdaRef.getName(), POS);
+        lambdaRefIdentifiers.add(lambdaRefIdentifier);
+        return lambdaRefIdentifier;
 
       default:
         if (rex instanceof RexOver) {
