@@ -399,29 +399,31 @@ public class RelMdFunctionalDependency
    * Preserves and combines dependencies based on join type.
    */
   private ArrowSet getJoinFD(Join rel, RelMetadataQuery mq) {
-    ArrowSet leftFdSet = mq.getFDs(rel.getLeft());
-    ArrowSet rightFdSet = mq.getFDs(rel.getRight());
-
-    int leftFieldCount = rel.getLeft().getRowType().getFieldCount();
-    JoinRelType joinType = rel.getJoinType();
+    final int leftFieldCount = rel.getLeft().getRowType().getFieldCount();
+    final JoinRelType joinType = rel.getJoinType();
+    final ArrowSet.Builder joinFdBuilder = new ArrowSet.Builder();
 
     switch (joinType) {
     case INNER:
+      addBidirectionalFDsFromEqualityCondition(rel.getCondition(),
+          joinFdBuilder);
+      break;
     case LEFT:
     case RIGHT:
-      ArrowSet.Builder joinFdBuilder = new ArrowSet.Builder();
-      addJoinInputFDs(leftFdSet, rel.getLeft(), 0,
-          joinType.generatesNullsOnLeft(), joinFdBuilder);
-      addJoinInputFDs(rightFdSet, rel.getRight(), leftFieldCount,
-          joinType.generatesNullsOnRight(), joinFdBuilder);
-      addFDsFromJoinCondition(rel, leftFieldCount, joinFdBuilder);
-      return joinFdBuilder.build();
+      addOuterJoinFDs(rel, leftFieldCount, joinFdBuilder);
+      break;
     case SEMI:
     case ANTI:
-      return leftFdSet.clone();
+      return mq.getFDs(rel.getLeft()).clone();
     default:
       return ArrowSet.EMPTY;
     }
+
+    addJoinInputFDs(mq.getFDs(rel.getLeft()), rel.getLeft(), 0,
+        joinType.generatesNullsOnLeft(), joinFdBuilder);
+    addJoinInputFDs(mq.getFDs(rel.getRight()), rel.getRight(), leftFieldCount,
+        joinType.generatesNullsOnRight(), joinFdBuilder);
+    return joinFdBuilder.build();
   }
 
   /**
@@ -483,46 +485,35 @@ public class RelMdFunctionalDependency
   }
 
   /**
-   * Adds functional dependencies implied by a join's condition and join type
-   * to a builder.
+   * Adds functional dependencies implied by a left or right outer join's
+   * condition to a builder.
    *
-   * <p>Inner joins contribute bidirectional dependencies for supported
-   * equality predicates. Left and right outer equijoins contribute a
-   * dependency from the preserved input's join keys to the null-generating
-   * input's join keys.
+   * <p>An outer equijoin contributes a dependency from the preserved input's
+   * join keys to the null-generating input's join keys. The reverse dependency
+   * does not hold, because many preserved rows can share an all-NULL
+   * null-generated side.
    *
-   * @param rel Join whose condition is analyzed
+   * @param rel Left or right outer join whose condition is analyzed
    * @param leftFieldCount Number of fields in the left input, and therefore
    *     the offset of right-input fields in the join output
    * @param fdBuilder Builder that receives the inferred dependencies
    */
-  private static void addFDsFromJoinCondition(Join rel, int leftFieldCount,
+  private static void addOuterJoinFDs(Join rel, int leftFieldCount,
       ArrowSet.Builder fdBuilder) {
-    final JoinRelType joinType = rel.getJoinType();
-    if (joinType == JoinRelType.INNER) {
-      addBidirectionalFDsFromEqualityCondition(rel.getCondition(), fdBuilder);
+    final JoinInfo joinInfo = rel.analyzeCondition();
+    if (!joinInfo.isEqui() || joinInfo.leftKeys.isEmpty()
+        || !fieldsSupportEqualityInference(rel.getLeft(), joinInfo.leftSet())
+        || !fieldsSupportEqualityInference(rel.getRight(), joinInfo.rightSet())) {
       return;
     }
 
-    if (joinType == JoinRelType.LEFT || joinType == JoinRelType.RIGHT) {
-      final JoinInfo joinInfo = rel.analyzeCondition();
-      if (!joinInfo.isEqui() || joinInfo.leftKeys.isEmpty()
-          || !fieldsSupportEqualityInference(rel.getLeft(), joinInfo.leftSet())
-          || !fieldsSupportEqualityInference(rel.getRight(), joinInfo.rightSet())) {
-        return;
-      }
-
-      final ImmutableBitSet leftKeys = joinInfo.leftSet();
-      final ImmutableBitSet rightKeys = joinInfo.rightSet().shift(leftFieldCount);
-      if (joinType == JoinRelType.LEFT) {
-        fdBuilder.addArrow(leftKeys, rightKeys);
-      } else {
-        fdBuilder.addArrow(rightKeys, leftKeys);
-      }
-      return;
+    final ImmutableBitSet leftKeys = joinInfo.leftSet();
+    final ImmutableBitSet rightKeys = joinInfo.rightSet().shift(leftFieldCount);
+    if (rel.getJoinType() == JoinRelType.LEFT) {
+      fdBuilder.addArrow(leftKeys, rightKeys);
+    } else {
+      fdBuilder.addArrow(rightKeys, leftKeys);
     }
-
-    throw new AssertionError("unsupported join type: " + joinType);
   }
 
   /**
