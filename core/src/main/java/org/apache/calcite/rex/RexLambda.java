@@ -25,8 +25,11 @@ import com.google.common.collect.ImmutableList;
 
 import org.jspecify.annotations.Nullable;
 
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 
 import static java.util.Objects.requireNonNull;
 
@@ -136,6 +139,116 @@ public class RexLambda extends RexNode {
 
   public List<RexLambdaRef> getParameters() {
     return parameters;
+  }
+
+  /** Returns the names used in the body of this lambda
+   * (see {@link #withParameterNames}): the names of the parameters of the
+   * inner lambdas, and the names of the references to parameters of outer
+   * lambdas. For the lambda {@code x -> EXISTS(b, y -> y > w)} in
+   * {@code w -> EXISTS(a, x -> EXISTS(b, y -> y > w))}, they are Y and W. */
+  public Set<String> getUsedNames() {
+    final Set<String> parameterNames = new HashSet<>();
+    for (RexLambdaRef parameter : parameters) {
+      parameterNames.add(parameter.getName());
+    }
+    final Set<String> names = new HashSet<>();
+    expression.accept(new RexVisitorImpl<@Nullable Void>(true) {
+      @Override public @Nullable Void visitLambda(RexLambda lambda) {
+        for (RexLambdaRef parameter : lambda.getParameters()) {
+          names.add(parameter.getName());
+        }
+        return super.visitLambda(lambda);
+      }
+
+      @Override public @Nullable Void visitLambdaRef(RexLambdaRef ref) {
+        // A reference with another name refers to a parameter of an inner
+        // lambda, whose name is added above, or of an outer lambda
+        if (!parameterNames.contains(ref.getName())) {
+          names.add(ref.getName());
+        }
+        return null;
+      }
+    });
+    return names;
+  }
+
+  /** Returns this lambda with its parameters alpha-renamed.
+   *
+   * <p>Each new name must be fresh, unless it is the current name of the
+   * parameter: it differs from the other new names and from the names in
+   * {@link #getUsedNames()}, that is, from the names of the parameters of
+   * inner lambdas and of the references to parameters of outer lambdas.
+   * A name that is not fresh would capture references. Renaming X to Y in
+   * {@code x -> EXISTS(b, y -> y > x)} would give
+   * {@code y -> EXISTS(b, y -> y > y)}, where the inner lambda captures the
+   * renamed reference. Renaming X to W in {@code w -> EXISTS(b, x -> x > w)}
+   * would give {@code w -> EXISTS(b, w -> w > w)}, where the renamed
+   * parameter captures the reference to W. This method throws if a name is
+   * not fresh.
+   *
+   * <p>Each reference in the body to a parameter of this lambda gets the new
+   * name, and keeps its index. For example, renaming X in
+   * {@code x -> EXISTS(b, y -> y > x)} renames the reference to X in
+   * {@code y > x}.
+   *
+   * @param freshNames New names of the parameters, one for each parameter,
+   *                   in order */
+  public RexLambda withParameterNames(List<String> freshNames) {
+    final Set<String> usedNames = getUsedNames();
+    final Set<String> newNames = new HashSet<>();
+    for (Ord<RexLambdaRef> p : Ord.zip(parameters)) {
+      final String name = freshNames.get(p.i);
+      Litmus.THROW.check(newNames.add(name),
+          "Cannot give the name {} to two parameters of a lambda", name);
+      Litmus.THROW.check(name.equals(p.e.getName())
+              || !usedNames.contains(name),
+          "Cannot rename lambda parameter {} to {}: the name is not fresh",
+          p.e.getName(), name);
+    }
+    final List<RexLambdaRef> newParameters = new ArrayList<>();
+    for (Ord<RexLambdaRef> p : Ord.zip(parameters)) {
+      newParameters.add(
+          new RexLambdaRef(p.e.getIndex(), freshNames.get(p.i),
+              p.e.getType()));
+    }
+    final RexNode newExpression = expression.accept(new RexShuttle() {
+      // TODO: remove innerNames when it's known that it's illegal to build a
+      // lambda whose parameter has the name of a parameter of an inner lambda
+
+      /** Names of the parameters of the inner lambdas whose scope contains
+       * the current node. */
+      final List<String> innerNames = new ArrayList<>();
+
+      @Override public RexNode visitLambda(RexLambda lambda) {
+        final int size = innerNames.size();
+        for (RexLambdaRef parameter : lambda.getParameters()) {
+          innerNames.add(parameter.getName());
+        }
+        final RexNode e = super.visitLambda(lambda);
+        // Remove the names added above: outside the scope of the inner
+        // lambda, its parameters are not visible
+        innerNames.subList(size, innerNames.size()).clear();
+        return e;
+      }
+
+      @Override public RexNode visitLambdaRef(RexLambdaRef ref) {
+        if (innerNames.contains(ref.getName())) {
+          // A parameter of an inner lambda has this name and hides the
+          // parameter of this lambda
+          return ref;
+        }
+        for (int i = 0; i < parameters.size(); i++) {
+          if (parameters.get(i).getName().equals(ref.getName())) {
+            // Change only the name: the index of the reference may differ
+            // from the index of the parameter
+            return new RexLambdaRef(ref.getIndex(), freshNames.get(i),
+                ref.getType());
+          }
+        }
+        return ref;
+      }
+    });
+    return new RexLambda(newParameters, newExpression);
   }
 
   @Override public boolean equals(@Nullable Object o) {
