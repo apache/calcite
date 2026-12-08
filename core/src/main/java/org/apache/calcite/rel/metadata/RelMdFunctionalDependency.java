@@ -346,8 +346,15 @@ public class RelMdFunctionalDependency
 
   /**
    * Returns functional dependencies for Aggregate.
+   *
+   * <p>Returns no dependencies for grouping sets, because rows from different
+   * grouping sets can share values for the grouped columns.
    */
   private ArrowSet getAggregateFD(Aggregate rel, RelMetadataQuery mq) {
+    if (!Aggregate.isSimple(rel)) {
+      return ArrowSet.EMPTY;
+    }
+
     ArrowSet.Builder fdBuilder = new ArrowSet.Builder();
     ArrowSet inputFdSet = mq.getFDs(rel.getInput());
 
@@ -357,25 +364,21 @@ public class RelMdFunctionalDependency
             rel.getInput().getRowType().getFieldCount(), rel.getGroupCount());
 
     // Preserve input FDs that only involve group columns
-    if (Aggregate.isSimple(rel)) {
-      mapInputFDs(inputFdSet, inputToOutputMap, fdBuilder);
+    mapInputFDs(inputFdSet, inputToOutputMap, fdBuilder);
 
-      // Add transitive dependencies within group columns
-      for (int groupCol : groupSet) {
-        ImmutableBitSet singleton = ImmutableBitSet.of(groupCol);
-        ImmutableBitSet closure = inputFdSet.dependents(singleton);
-        ImmutableBitSet groupDependents = closure.intersect(groupSet).except(singleton);
-        if (!groupDependents.isEmpty()) {
-          fdBuilder.addArrow(mapAllCols(singleton, inputToOutputMap),
-              mapAllCols(groupDependents, inputToOutputMap));
-        }
+    // Add transitive dependencies within group columns
+    for (int groupCol : groupSet) {
+      ImmutableBitSet singleton = ImmutableBitSet.of(groupCol);
+      ImmutableBitSet closure = inputFdSet.dependents(singleton);
+      ImmutableBitSet groupDependents = closure.intersect(groupSet).except(singleton);
+      if (!groupDependents.isEmpty()) {
+        fdBuilder.addArrow(mapAllCols(singleton, inputToOutputMap),
+            mapAllCols(groupDependents, inputToOutputMap));
       }
     }
 
     // Group keys determine all aggregate columns
-    if (Aggregate.isSimple(rel)
-        && !groupSet.isEmpty()
-        && !rel.getAggCallList().isEmpty()) {
+    if (!groupSet.isEmpty() && !rel.getAggCallList().isEmpty()) {
       ImmutableBitSet aggCols =
           ImmutableBitSet.range(rel.getGroupCount(), rel.getRowType().getFieldCount());
       fdBuilder.addArrow(ImmutableBitSet.range(rel.getGroupCount()), aggCols);
