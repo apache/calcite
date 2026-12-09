@@ -114,13 +114,8 @@ const include = matrix.generateRows(Number(process.env.MATRIX_JOBS || 6), {
   require: [
     {os: {value: 'windows-latest'}},
     {os: {value: 'macos-15'}},
-    // Javadoc options depend on the JDK. JDK 24 is missing: its javadoc
-    // reports "reference not found" in RelBuilder, SqlFunctions, and
-    // SqlValidatorScope.
-    {
-      filter: {java_version: '8'},
-      tag: row => { row.javadoc = true; },
-    },
+    {java_version: '8'},
+    // Javadoc uses the build toolchain, so one matrix row generates the docs.
     {
       filter: {java_version: '21'},
       tag: row => { row.javadoc = true; },

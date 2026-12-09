@@ -15,7 +15,6 @@
  * limitations under the License.
  */
 import org.apache.calcite.buildlogic.CalciteJavaToolchains
-import org.apache.calcite.buildlogic.requireSupportedRuntime
 
 plugins {
     `java-base`
@@ -24,9 +23,6 @@ plugins {
 val jdkBuildVersion = providers.gradleProperty("jdkBuildVersion").orNull?.toIntOrNull() ?: 25
 val toolchains = CalciteJavaToolchains(the<JavaToolchainService>(), providers, jdkBuildVersion)
 extensions.add("calciteJavaToolchains", toolchains)
-
-// Java 8 releases before update 202 can generate invalid bytecode for some annotation usages.
-requireSupportedRuntime(System.getProperty("java.version"))
 
 allprojects {
     plugins.withType<JavaPlugin> {
@@ -40,9 +36,7 @@ allprojects {
             }
         }
     }
-    if (toolchains.hasTestSelection) {
-        tasks.withType<Javadoc>().configureEach {
-            javadocTool.set(toolchains.javadocTool)
-        }
+    tasks.withType<Javadoc>().configureEach {
+        javadocTool.set(toolchains.javadocTool)
     }
 }

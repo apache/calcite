@@ -719,7 +719,7 @@ allprojects {
                 header = "<b>Apache Calcite</b>"
                 bottom =
                     "Copyright &copy; 2012-$lastEditYear Apache Software Foundation. All Rights Reserved."
-                if (calciteToolchains.testJavaVersion >= 9) {
+                if (calciteToolchains.buildJavaVersion >= 9) {
                     addBooleanOption("html5", true)
                     links("https://docs.oracle.com/en/java/javase/17/docs/api/")
                 } else {

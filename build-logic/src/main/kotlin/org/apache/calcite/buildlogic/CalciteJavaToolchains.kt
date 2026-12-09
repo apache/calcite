@@ -27,8 +27,9 @@ import org.gradle.jvm.toolchain.JvmVendorSpec
 class CalciteJavaToolchains(
     service: JavaToolchainService,
     providers: ProviderFactory,
-    buildVersion: Int
+    val buildJavaVersion: Int
 ) {
+    private val buildLanguageVersion = JavaLanguageVersion.of(buildJavaVersion)
     private val testVersion = providers.gradleProperty("jdkTestVersion")
     private val testVendor = providers.gradleProperty("jdkTestVendor")
 
@@ -36,7 +37,7 @@ class CalciteJavaToolchains(
     val testJavaVersion = testVersion.map(String::toInt).getOrElse(JavaVersion.current().majorVersion.toInt())
 
     val compiler = service.compilerFor {
-        languageVersion.set(JavaLanguageVersion.of(buildVersion))
+        languageVersion.set(buildLanguageVersion)
     }
 
     val testLauncher = service.launcherFor {
@@ -47,10 +48,7 @@ class CalciteJavaToolchains(
     }
 
     val javadocTool = service.javadocToolFor {
-        selectTestJdk()
-    }.map { tool ->
-        requireSupportedRuntime(tool.metadata.javaRuntimeVersion)
-        tool
+        languageVersion.set(buildLanguageVersion)
     }
 
     private fun JavaToolchainSpec.selectTestJdk() {
@@ -69,7 +67,7 @@ class CalciteJavaToolchains(
         }
 }
 
-fun requireSupportedRuntime(version: String) {
+private fun requireSupportedRuntime(version: String) {
     val update = version.takeIf { it.startsWith("1.8.0_") }
         ?.removePrefix("1.8.0_")
         ?.takeWhile(Char::isDigit)
