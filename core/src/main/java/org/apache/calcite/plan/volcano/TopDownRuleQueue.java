@@ -70,14 +70,39 @@ class TopDownRuleQueue extends RuleQueue {
   }
 
   public @Nullable VolcanoRuleMatch popMatch(Pair<RelNode, Predicate<VolcanoRuleMatch>> category) {
-    Deque<VolcanoRuleMatch> queue = matches.get(category.left);
+    final Deque<VolcanoRuleMatch> queue = matches.get(category.left);
     if (queue == null) {
       return null;
     }
-    Iterator<VolcanoRuleMatch> iterator = queue.iterator();
+    return pop(queue.iterator(), category.right);
+  }
+
+  /**
+   * Removes and returns the match that is the last in the queue of the rel,
+   * among the matches that satisfy the predicate.
+   *
+   * <p>A task that takes the matches of a rel one by one and applies each
+   * of them at once calls this method. The last match is the one that
+   * {@link #popMatch(Pair)} returns last. Thus the matches that are in the
+   * queue are applied in the same order as when all of them are popped first
+   * and the tasks are executed from a stack. A match that is added while the
+   * task is in progress is applied by the same task: a substitution match
+   * goes next, any other match goes after the matches that are in the queue.
+   */
+  public @Nullable VolcanoRuleMatch popLastMatch(
+      Pair<RelNode, Predicate<VolcanoRuleMatch>> category) {
+    final Deque<VolcanoRuleMatch> queue = matches.get(category.left);
+    if (queue == null) {
+      return null;
+    }
+    return pop(queue.descendingIterator(), category.right);
+  }
+
+  private @Nullable VolcanoRuleMatch pop(Iterator<VolcanoRuleMatch> iterator,
+      @Nullable Predicate<VolcanoRuleMatch> predicate) {
     while (iterator.hasNext()) {
       VolcanoRuleMatch next = iterator.next();
-      if (category.right != null && !category.right.test(next)) {
+      if (predicate != null && !predicate.test(next)) {
         continue;
       }
       iterator.remove();
