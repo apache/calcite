@@ -91,10 +91,7 @@ class TopDownRuleDriver implements RuleDriver {
     TaskDescriptor description = new TaskDescriptor();
 
     // Starting from the root's OptimizeGroup task.
-    tasks.push(
-        new OptimizeGroup(
-            requireNonNull(planner.root, "planner.root"),
-            planner.infCost));
+    optimizeRoot();
 
     // Ensure materialized view roots get explored.
     // Note that implementation rules or enforcement rules are not applied
@@ -103,14 +100,30 @@ class TopDownRuleDriver implements RuleDriver {
 
     try {
       // Iterates until the root is fully optimized.
-      while (!tasks.isEmpty()) {
-        Task task = tasks.pop();
-        description.log(task);
-        task.perform();
+      for (;;) {
+        while (!tasks.isEmpty()) {
+          Task task = tasks.pop();
+          description.log(task);
+          task.perform();
+        }
+        if (root().taskState != null) {
+          break;
+        }
+        // The RelSet of the root was merged into another RelSet, and the root
+        // is a new RelSubset now, which is not optimized yet.
+        optimizeRoot();
       }
     } catch (VolcanoTimeoutException ex) {
       LOGGER.warn("Volcano planning times out, cancels the subsequent optimization.");
     }
+  }
+
+  private RelSubset root() {
+    return requireNonNull(planner.root, "planner.root");
+  }
+
+  private void optimizeRoot() {
+    tasks.push(new OptimizeGroup(root(), planner.infCost));
   }
 
   private void exploreMaterializationRoots() {
@@ -212,16 +225,21 @@ class TopDownRuleDriver implements RuleDriver {
         RelSet set = subset.getSet();
         List<RelSubset> subsetsToPassThrough = new ArrayList<>();
         for (RelSubset otherSubset : set.subsets) {
-          if (!otherSubset.isRequired() || otherSubset != planner.root
+          if (otherSubset != planner.root
               && otherSubset.taskState != RelSubset.OptimizeState.OPTIMIZING) {
             continue;
           }
           if (node.getTraitSet().satisfies(otherSubset.getTraitSet())) {
+            // The subset may be not required. For example, it is optimized as
+            // the input of an enforcer for a required subset, or it is the
+            // root. The node must be optimized for such a subset too.
             if (upperBound.isLt(otherSubset.upperBound)) {
               upperBound = otherSubset.upperBound;
               optimizingGroup = otherSubset;
             }
-          } else if (canPassThrough) {
+          } else if (canPassThrough && otherSubset.isRequired()) {
+            // Traits are passed through only to the subsets that parents
+            // require.
             subsetsToPassThrough.add(otherSubset);
           }
         }
@@ -498,10 +516,18 @@ class TopDownRuleDriver implements RuleDriver {
       Pair<RelNode, Predicate<VolcanoRuleMatch>> category =
           exploring ? Pair.of(mExpr, planner::isTransformationRule)
               : Pair.of(mExpr, m -> true);
-      VolcanoRuleMatch match = ruleQueue.popMatch(category);
-      while (match != null) {
+      // Take one match and apply it at once. If all the matches were taken
+      // first, a match could wait on the stack while the tasks above it
+      // complete other subsets of the same RelSet. Then the rule would add its
+      // nodes to subsets that are optimized already, and nobody would
+      // optimize these nodes. The matches that stay in the queue are applied
+      // by the next ApplyRules task of the same rel, whichever group it
+      // optimizes.
+      VolcanoRuleMatch match = ruleQueue.popLastMatch(category);
+      if (match != null) {
+        // Continue with the other matches after this one.
+        tasks.push(this);
         tasks.push(new ApplyRule(match, group, exploring));
-        match = ruleQueue.popMatch(category);
       }
     }
 
