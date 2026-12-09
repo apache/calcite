@@ -15,36 +15,7 @@
  * limitations under the License.
  */
 pluginManagement {
-    plugins {
-        fun String.v() = extra["$this.version"].toString()
-        fun PluginDependenciesSpec.idv(id: String, key: String = id) = id(id) version key.v()
-
-        idv("com.gradle.develocity")
-        idv("com.gradle.common-custom-user-data-gradle-plugin")
-        idv("com.autonomousapps.dependency-analysis")
-        idv("com.github.autostyle")
-        idv("com.github.johnrengelman.shadow")
-        idv("com.github.spotbugs")
-        idv("com.github.vlsi.crlf", "com.github.vlsi.vlsi-release-plugins")
-        idv("com.github.vlsi.gradle-extensions", "com.github.vlsi.vlsi-release-plugins")
-        idv("com.github.vlsi.ide", "com.github.vlsi.vlsi-release-plugins")
-        idv("com.github.vlsi.jandex", "com.github.vlsi.vlsi-release-plugins")
-        idv("com.github.vlsi.license-gather", "com.github.vlsi.vlsi-release-plugins")
-        idv("com.github.vlsi.stage-vote-release", "com.github.vlsi.vlsi-release-plugins")
-        idv("com.google.protobuf")
-        idv("de.thetaphi.forbiddenapis")
-        idv("jacoco")
-        idv("me.champeau.jmh")
-        idv("net.ltgt.errorprone")
-        idv("org.jetbrains.gradle.plugin.idea-ext")
-        idv("org.nosphere.apache.rat")
-        if (JavaVersion.current() >= JavaVersion.VERSION_11) {
-            idv("org.owasp.dependencycheck")
-        }
-        idv("org.sonarqube")
-        idv("org.gradle.toolchains.foojay-resolver-convention")
-        kotlin("jvm") version "kotlin".v()
-    }
+    includeBuild("gradle/build-logic")
     if (extra.has("enableMavenLocal") && extra["enableMavenLocal"].toString().ifBlank { "true" }.toBoolean()) {
         repositories {
             mavenLocal()
@@ -54,9 +25,7 @@ pluginManagement {
 }
 
 plugins {
-    id("org.gradle.toolchains.foojay-resolver-convention")
-    id("com.gradle.develocity")
-    id("com.gradle.common-custom-user-data-gradle-plugin")
+    id("calcite.catalog")
 }
 
 // This is the name of a current project

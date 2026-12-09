@@ -16,12 +16,11 @@
  */
 
 dependencies {
-    val asmVersion = providers.gradleProperty("asm.version").get()
-    implementation("org.ow2.asm:asm:$asmVersion")
-    implementation("org.ow2.asm:asm-analysis:$asmVersion")
-    implementation("org.ow2.asm:asm-commons:$asmVersion")
-    implementation("org.ow2.asm:asm-tree:$asmVersion")
-    implementation("org.ow2.asm:asm-util:$asmVersion")
+    implementation(libs.asm.core)
+    implementation(libs.asm.analysis)
+    implementation(libs.asm.commons)
+    implementation(libs.asm.tree)
+    implementation(libs.asm.util)
 }
 
 gradlePlugin {
