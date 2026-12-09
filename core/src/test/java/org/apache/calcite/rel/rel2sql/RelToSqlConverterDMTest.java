@@ -3642,6 +3642,21 @@ class RelToSqlConverterDMTest {
     assertThat(toSql(root, DatabaseProduct.SPARK.getDialect()), isLinux(expectedSpark));
   }
 
+  @Test public void testGetUtcDateFunctionRelToSql() {
+    final RelBuilder builder = relBuilder();
+    final RexNode getUtcDateRexNode = builder.call(SqlLibraryOperators.GETUTCDATE);
+    final RelNode root = builder
+        .scan("EMP")
+        .project(builder.alias(getUtcDateRexNode, "UTC_DATETIME"))
+        .build();
+    final String expectedMsSql = "SELECT GETUTCDATE() AS [UTC_DATETIME]\n"
+        + "FROM [scott].[EMP]";
+    final String expectedVertica = "SELECT GETUTCDATE() AS \"UTC_DATETIME\"\n"
+        + "FROM \"scott\".\"EMP\"";
+    assertThat(toSql(root, DatabaseProduct.MSSQL.getDialect()), isLinux(expectedMsSql));
+    assertThat(toSql(root, DatabaseProduct.VERTICA.getDialect()), isLinux(expectedVertica));
+  }
+
   @Test public void testConcatFunctionWithMultipleArgumentsRelToSql() {
     final RelBuilder builder = relBuilder();
     final RexNode concatRexNode =
@@ -14932,6 +14947,21 @@ class RelToSqlConverterDMTest {
         .project(builder.alias(objectId, "objectId"))
         .build();
     final String expectedSql = "SELECT OBJECT_ID('#schema1.table1') AS [objectId]"
+        + "\nFROM [scott].[EMP]";
+
+    assertThat(toSql(root, DatabaseProduct.MSSQL.getDialect()), isLinux(expectedSql));
+  }
+
+  @Test public void testObjectIdFunctionWithObjectType() {
+    final RelBuilder builder = relBuilder();
+    final RexNode objectId =
+        builder.call(SqlLibraryOperators.OBJECT_ID, builder.literal("tempdb..#table1"),
+            builder.literal("U"));
+    final RelNode root = builder
+        .scan("EMP")
+        .project(builder.alias(objectId, "objectId"))
+        .build();
+    final String expectedSql = "SELECT OBJECT_ID('tempdb..#table1', 'U') AS [objectId]"
         + "\nFROM [scott].[EMP]";
 
     assertThat(toSql(root, DatabaseProduct.MSSQL.getDialect()), isLinux(expectedSql));

@@ -1223,6 +1223,13 @@ public class RexLiteral extends RexNode {
     return ((Number) value).intValue();
   }
 
+  /** Returns the value of a numeric literal as a long, so a BIGINT row count
+   * such as a LIMIT of 4294967296 is not truncated to its low 32 bits. */
+  public static long longValue(RexNode node) {
+    final Comparable value = castNonNull(findValue(node));
+    return ((Number) value).longValue();
+  }
+
   public static @Nullable String stringValue(RexNode node) {
     final Comparable value = findValue(node);
     return (value == null) ? null : ((NlsString) value).getValue();

@@ -1218,6 +1218,12 @@ public abstract class SqlLibraryOperators {
   public static final SqlFunction GETDATE =
       new SqlCurrentTimestampFunction("GETDATE", SqlTypeName.TIMESTAMP);
 
+  @LibraryOperator(libraries = {SQL_SERVER, VERTICA})
+  public static final SqlFunction GETUTCDATE =
+      new SqlFunction("GETUTCDATE", SqlKind.OTHER_FUNCTION,
+          ReturnTypes.explicit(SqlTypeName.TIMESTAMP, 3), null,
+          OperandTypes.NILADIC, SqlFunctionCategory.TIMEDATE);
+
   @LibraryOperator(libraries = {BIG_QUERY})
   public static final SqlFunction FORMAT_DATE =
       new SqlFunction("FORMAT_DATE", SqlKind.OTHER_FUNCTION,
@@ -4390,7 +4396,7 @@ public abstract class SqlLibraryOperators {
           SqlKind.OTHER_FUNCTION,
           ReturnTypes.INTEGER,
           null,
-          OperandTypes.STRING,
+          OperandTypes.STRING_OPTIONAL_STRING,
           SqlFunctionCategory.SYSTEM);
 
   @LibraryOperator(libraries = {MSSQL})

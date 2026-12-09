@@ -3643,8 +3643,8 @@ public class RelBuilder {
     final Registrar registrar = new Registrar(fields(), ImmutableList.of());
     final List<RelFieldCollation> fieldCollations =
         registrar.registerFieldCollations(nodes);
-    final int fetch = fetchNode instanceof RexLiteral
-        ? RexLiteral.intValue(fetchNode) : -1;
+    final long fetch = fetchNode instanceof RexLiteral
+        ? RexLiteral.longValue(fetchNode) : -1L;
     if (offsetNode == null && fetch == 0 && config.simplifyLimit()) {
       return empty();
     }

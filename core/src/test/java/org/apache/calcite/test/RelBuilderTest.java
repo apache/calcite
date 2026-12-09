@@ -28,6 +28,8 @@ import org.apache.calcite.plan.RelOptUtil;
 import org.apache.calcite.plan.RelTrait;
 import org.apache.calcite.plan.RelTraitDef;
 import org.apache.calcite.plan.RelTraitSet;
+import org.apache.calcite.plan.hep.HepPlanner;
+import org.apache.calcite.plan.hep.HepProgram;
 import org.apache.calcite.rel.RelCollations;
 import org.apache.calcite.rel.RelDistributions;
 import org.apache.calcite.rel.RelNode;
@@ -44,7 +46,11 @@ import org.apache.calcite.rel.core.TableModify;
 import org.apache.calcite.rel.core.Window;
 import org.apache.calcite.rel.hint.RelHint;
 import org.apache.calcite.rel.logical.LogicalAsofJoin;
+import org.apache.calcite.rel.logical.LogicalSort;
+import org.apache.calcite.rel.metadata.RelMdUtil;
 import org.apache.calcite.rel.metadata.RelMetadataQuery;
+import org.apache.calcite.rel.rules.CoreRules;
+import org.apache.calcite.rel.rules.PruneEmptyRules;
 import org.apache.calcite.rel.type.RelDataType;
 import org.apache.calcite.rel.type.RelDataTypeFactory;
 import org.apache.calcite.rel.type.RelDataTypeField;
@@ -3741,6 +3747,104 @@ public class RelBuilderTest {
         hasTree(expected));
     assertThat(f.apply(createBuilder(c -> c.withSimplifyLimit(false))),
         hasTree(expectedNoSimplify));
+  }
+
+  /** A fetch above the int range whose low 32 bits are 0 is not FETCH 0. */
+  @Test void testSortLimitAboveIntRange() {
+    final RelBuilder builder = RelBuilder.create(config().build());
+    final RelNode root =
+        builder.scan("EMP")
+            .sortLimit(null, builder.literal(4294967296L), ImmutableList.of())
+            .build();
+    final String expected = ""
+        + "LogicalSort(fetch=[4294967296:BIGINT])\n"
+        + "  LogicalTableScan(table=[[scott, EMP]])\n";
+    assertThat(root, hasTree(expected));
+  }
+
+  /** DISTINCT over a fetch above the int range keeps its Aggregate. */
+  @Test void testDistinctOverSortLimitAboveIntRange() {
+    final RelBuilder builder = RelBuilder.create(config().build());
+    final RelNode root =
+        builder.scan("EMP")
+            .project(builder.field("DEPTNO"))
+            .sortLimit(null, builder.literal(3000000000L), ImmutableList.of())
+            .distinct()
+            .build();
+    final String expected = ""
+        + "LogicalAggregate(group=[{0}])\n"
+        + "  LogicalSort(fetch=[3000000000:BIGINT])\n"
+        + "    LogicalProject(DEPTNO=[$7])\n"
+        + "      LogicalTableScan(table=[[scott, EMP]])\n";
+    assertThat(root, hasTree(expected));
+  }
+
+  /** PruneEmptyRules keeps a fetch above the int range whose low 32 bits are 0. */
+  @Test void testPruneSortFetchZeroKeepsLimitAboveIntRange() {
+    final RelBuilder builder = RelBuilder.create(config().build());
+    final RelNode sort =
+        LogicalSort.create(builder.scan("EMP").build(), RelCollations.EMPTY, null,
+            builder.literal(4294967296L));
+    final HepPlanner planner =
+        new HepPlanner(HepProgram.builder()
+            .addRuleInstance(PruneEmptyRules.SORT_FETCH_ZERO_INSTANCE)
+            .build());
+    planner.setRoot(sort);
+    final String expected = ""
+        + "LogicalSort(fetch=[4294967296:BIGINT])\n"
+        + "  LogicalTableScan(table=[[scott, EMP]])\n";
+    assertThat(planner.findBestExp(), hasTree(expected));
+  }
+
+  /** LIMIT_MERGE keeps the smaller of two fetches above the int range. */
+  @Test void testLimitMergeAboveIntRange() {
+    final RelBuilder builder = RelBuilder.create(config().build());
+    final RelNode inner =
+        LogicalSort.create(builder.scan("EMP").build(), RelCollations.EMPTY, null,
+            builder.literal(5000000000L));
+    final RelNode outer =
+        LogicalSort.create(inner, RelCollations.EMPTY, null, builder.literal(4294967298L));
+    final HepPlanner planner =
+        new HepPlanner(HepProgram.builder()
+            .addRuleInstance(CoreRules.LIMIT_MERGE)
+            .build());
+    planner.setRoot(outer);
+    final String expected = ""
+        + "LogicalSort(fetch=[4294967298:BIGINT])\n"
+        + "  LogicalTableScan(table=[[scott, EMP]])\n";
+    assertThat(planner.findBestExp(), hasTree(expected));
+  }
+
+  /** SORT_REMOVE_REDUNDANT drops a fetch above the int range that its input
+   * cannot exceed. */
+  @Test void testSortRemoveRedundantAboveIntRange() {
+    for (long fetch : new long[] {4294967296L, 3000000000L}) {
+      final RelBuilder builder = RelBuilder.create(config().build());
+      final RelNode values = builder.values(new String[] {"a"}, 1, 2, 3).build();
+      final RelNode sort =
+          LogicalSort.create(values, RelCollations.EMPTY, null, builder.literal(fetch));
+      final HepPlanner planner =
+          new HepPlanner(HepProgram.builder()
+              .addRuleInstance(CoreRules.SORT_REMOVE_REDUNDANT)
+              .build());
+      planner.setRoot(sort);
+      final String expected = "LogicalValues(tuples=[[{ 1 }, { 2 }, { 3 }]])\n";
+      assertThat(planner.findBestExp(), hasTree(expected));
+    }
+  }
+
+  /** An input with fewer rows than a fetch above the int range needs no
+   * Sort. */
+  @Test void testCheckInputForLimitAboveIntRange() {
+    for (long fetch : new long[] {4294967296L, 3000000000L}) {
+      final RelBuilder builder = RelBuilder.create(config().build());
+      final RelNode values = builder.values(new String[] {"a"}, 1, 2, 3).build();
+      final RelMetadataQuery mq = values.getCluster().getMetadataQuery();
+      assertThat(
+          RelMdUtil.checkInputForCollationAndLimit(mq, values,
+              RelCollations.EMPTY, null, builder.literal(fetch)),
+          is(true));
+    }
   }
 
   /** Test case for
