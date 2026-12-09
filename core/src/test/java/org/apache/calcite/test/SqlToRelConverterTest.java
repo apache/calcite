@@ -117,6 +117,23 @@ class SqlToRelConverterTest extends SqlToRelTestBase {
 
   /** Test case for <a href="https://issues.apache.org/jira/browse/CALCITE-6350">[CALCITE-6350]
    * Unexpected result from UNION with literals expression</a>. */
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8005">[CALCITE-8005]
+   * Sub-query in a named WINDOW clause throws NPE during validation</a>. */
+  @Test void testSubQueryInNamedWindowExpand() {
+    final String sql = "select empno, rank() over w from emp\n"
+        + "window w as (order by\n"
+        + "  (select count(*) from dept where dept.deptno = emp.deptno))";
+    sql(sql).withExpand(true).ok();
+  }
+
+  @Test void testSubQueryInNamedWindowNoExpand() {
+    final String sql = "select empno, rank() over w from emp\n"
+        + "window w as (order by\n"
+        + "  (select count(*) from dept where dept.deptno = emp.deptno))";
+    sql(sql).withExpand(false).ok();
+  }
+
   @Test void testUnionLiterals() {
     final String sql = "select * from (select 'word' i union all select 'w' i) t1 where i='w'";
     sql(sql).ok();

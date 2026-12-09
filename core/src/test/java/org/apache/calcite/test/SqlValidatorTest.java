@@ -4620,6 +4620,18 @@ public class SqlValidatorTest extends SqlValidatorTestCase {
   }
 
   /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8005">[CALCITE-8005]
+   * Sub-query in a named WINDOW clause throws NPE during validation</a>. */
+  @Test void testWindowClauseWithScalarSubQuery() {
+    sql("select empno, rank() over w from emp\n"
+        + "window w as (order by\n"
+        + "  (select count(*) from dept where dept.deptno = emp.deptno))").ok();
+    sql("select empno, rank() over w from emp\n"
+        + "window w as (partition by emp.deptno + (select count(*) from dept)\n"
+        + "  order by empno)").ok();
+  }
+
+  /** Test case for
    * <a href="https://issues.apache.org/jira/browse/CALCITE-754">[CALCITE-754]
    * Validator error when resolving OVER clause of JOIN query</a>. */
   @Test void testPartitionByColumnInJoinAlias() {

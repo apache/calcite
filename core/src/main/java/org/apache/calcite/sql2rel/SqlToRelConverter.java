@@ -5498,7 +5498,10 @@ public class SqlToRelConverter {
     final SqlNodeList selectList =
         validator().expandStar(select.getSelectList(), select, false);
 
-    Iterables.concat(selectList, orderList, extraList).forEach(e ->
+    // Sub-queries in a named WINDOW clause are referenced by OVER <name>
+    // in the select list, so they must be replaced here too.
+    final SqlNodeList windowList = select.getWindowList();
+    Iterables.concat(selectList, orderList, extraList, windowList).forEach(e ->
         replaceSubQueries(bb, e, RelOptUtil.Logic.TRUE_FALSE_UNKNOWN));
 
     final List<String> fieldNames = new ArrayList<>();
