@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-package org.apache.calcite.buildtools.buildext
+package org.apache.calcite.buildlogic
 
 import org.gradle.api.JavaVersion
 import org.gradle.api.provider.ProviderFactory

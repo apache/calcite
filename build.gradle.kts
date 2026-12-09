@@ -30,10 +30,9 @@ import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 import net.ltgt.gradle.errorprone.errorprone
+import org.apache.calcite.buildlogic.CalciteJavaToolchains
 import org.apache.calcite.buildtools.asmchecker.AsmCheckerTask
-import org.apache.calcite.buildtools.buildext.CalciteJavaToolchains
 import org.apache.calcite.buildtools.buildext.dsl.ParenthesisBalancer
-import org.apache.calcite.buildtools.buildext.requireSupportedRuntime
 import org.gradle.api.artifacts.transform.CacheableTransform
 import org.gradle.api.artifacts.transform.InputArtifact
 import org.gradle.api.artifacts.transform.TransformAction
@@ -57,6 +56,7 @@ plugins {
     checkstyle
     id("calcite.asmchecker")
     calcite.buildext
+    id("calcite.java-toolchains")
     jacoco
     id("jacoco-report-aggregation")
     id("com.github.autostyle")
@@ -176,9 +176,7 @@ val skipJavadoc by props()
 val enableMavenLocal by props()
 val enableGradleMetadata by props()
 val werror by props(true) // treat javac warnings as errors
-// JDK that compiles the code; the bytecode still targets Java 8 via --release 8
-val jdkBuildVersion = props.int("jdkBuildVersion", 25)
-val calciteJavaToolchains = CalciteJavaToolchains(the<JavaToolchainService>(), providers, jdkBuildVersion)
+val calciteToolchains = the<CalciteJavaToolchains>()
 // Inherited from stage-vote-release-plugin: skipSign, useGpgCmd
 // Inherited from gradle-extensions-plugin: slowSuiteLogThreshold=0L, slowTestLogThreshold=2000L
 
@@ -203,11 +201,6 @@ val hepLargePlanModeTestIncludes = mapOf(
         "**/org/apache/calcite/sql2rel/TpcdsSqlToRelTest.class"
     )
 )
-
-// Java versions prior to 1.8.0u202 have known issues that cause invalid bytecode in certain patterns
-// of annotation usage.
-// So we require at least 1.8.0u202
-requireSupportedRuntime(System.getProperty("java.version"))
 
 ide {
     copyrightToAsf()
@@ -424,7 +417,7 @@ val sqllineClasspath by configurations.creating {
     attributes {
         attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage.JAVA_RUNTIME))
         attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(LibraryElements.CLASSES_AND_RESOURCES))
-        attribute(TargetJvmVersion.TARGET_JVM_VERSION_ATTRIBUTE, calciteJavaToolchains.testJavaVersion)
+        attribute(TargetJvmVersion.TARGET_JVM_VERSION_ATTRIBUTE, calciteToolchains.testJavaVersion)
         attribute(Bundling.BUNDLING_ATTRIBUTE, objects.named(Bundling.EXTERNAL))
     }
 }
@@ -589,6 +582,7 @@ allprojects {
         apply(plugin = "com.github.autostyle")
         configure<com.github.autostyle.gradle.AutostyleExtension> {
             kotlinGradle {
+                filter.exclude("build-logic/.gradle/**", "build-logic/build/**")
                 license()
                 ktlint()
             }
@@ -599,7 +593,7 @@ allprojects {
                     include("**/*.xsd", "**/*.xsl", "**/*.xml")
                     include("**/*.fmpp", "**/*.ftl", "**/*.jj")
                     // Autostyle does not support gitignore yet https://github.com/autostyle/autostyle/issues/13
-                    exclude("bin/**", "out/**", "target/**", "gradlew*")
+                    exclude("**/.gradle/**", "**/build/**", "bin/**", "out/**", "target/**", "gradlew*")
                     exclude(rootDir.resolve(".ratignore").readLines())
                 }
                 license()
@@ -614,6 +608,11 @@ allprojects {
                 endWithNewline()
             }
             if (project == rootProject) {
+                kotlin {
+                    filter.include("build-logic/src/main/kotlin/**/*.kt")
+                    license()
+                    ktlint()
+                }
                 // Spotless does not exclude subprojects when using target(...)
                 // So **/*.md is enough to scan all the md files in the codebase
                 // See https://github.com/diffplug/spotless/issues/468
@@ -700,9 +699,6 @@ allprojects {
 
     tasks {
         configureEach<Javadoc> {
-            if (calciteJavaToolchains.hasTestSelection) {
-                javadocTool.set(calciteJavaToolchains.javadocTool)
-            }
             excludeJavaCcGenerated()
             excludeIntellijGenerated()
             (options as StandardJavadocDocletOptions).apply {
@@ -723,7 +719,7 @@ allprojects {
                 header = "<b>Apache Calcite</b>"
                 bottom =
                     "Copyright &copy; 2012-$lastEditYear Apache Software Foundation. All Rights Reserved."
-                if (calciteJavaToolchains.testJavaVersion >= 9) {
+                if (calciteToolchains.testJavaVersion >= 9) {
                     addBooleanOption("html5", true)
                     links("https://docs.oracle.com/en/java/javase/17/docs/api/")
                 } else {
@@ -1083,8 +1079,6 @@ allprojects {
             }
 
             configureEach<JavaCompile> {
-                javaCompiler.set(calciteJavaToolchains.compiler)
-                options.release.set(8)
                 options.encoding = "UTF-8"
                 options.compilerArgs.add("-Xlint:deprecation")
                 // JDK 1.8 is deprecated https://bugs.openjdk.org/browse/JDK-8173605
@@ -1099,9 +1093,6 @@ allprojects {
                 excludeIntellijGenerated()
             }
             configureEach<Test> {
-                if (calciteJavaToolchains.hasTestSelection) {
-                    javaLauncher.set(calciteJavaToolchains.testLauncher)
-                }
                 outputs.cacheIf("test results depend on the database configuration, so we shouldn't cache it") {
                     false
                 }
