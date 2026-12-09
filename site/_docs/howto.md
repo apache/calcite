@@ -85,8 +85,7 @@ tests.
 Gradle compiles Calcite with JDK 25 (the `jdkBuildVersion` property selects it)
 and passes `--release 8` to `javac`,
 so the classes run on Java 8 and use only the Java 8 API.
-Tests, javadoc, and other tasks that run Java use the JDK that runs Gradle,
-so `JAVA_HOME` selects the JDK the tests run on.
+Tests and Javadoc use the JDK that runs Gradle by default.
 
 Gradle finds JDK 25 when it is installed in a standard location,
 or in a directory listed in `org.gradle.java.installations.paths`
@@ -103,6 +102,12 @@ Cannot find a Java installation on your machine (...) matching: {languageVersion
 * `-PjdkBuildVersion=N` (integer, default `25`) selects the major version of
   the JDK that compiles the code.
   CI runs Error Prone and NullAway (`-PenableErrorprone`) with the default, `25`.
+* `-PjdkTestVersion=N` selects the major version of the toolchain for tests
+  and Javadoc. For Java 8, use update 202 or later.
+* `-PjdkTestVendor=vendor` selects a vendor for the test and Javadoc toolchain.
+  If you specify only a vendor, Gradle uses its own JDK's major version.
+  For example, use `./gradlew test -PjdkTestVersion=8 -PjdkTestVendor=zulu`
+  to run tests on Azul Zulu JDK 8.
 * `-Porg.gradle.java.installations.auto-download=false`, also accepted in
   `gradle.properties`, makes the build fail instead of downloading a JDK.
   The error then ends with `Toolchain auto-provisioning is not enabled.`

@@ -31,7 +31,9 @@ import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 import net.ltgt.gradle.errorprone.errorprone
 import org.apache.calcite.buildtools.asmchecker.AsmCheckerTask
+import org.apache.calcite.buildtools.buildext.CalciteJavaToolchains
 import org.apache.calcite.buildtools.buildext.dsl.ParenthesisBalancer
+import org.apache.calcite.buildtools.buildext.requireSupportedRuntime
 import org.gradle.api.artifacts.transform.CacheableTransform
 import org.gradle.api.artifacts.transform.InputArtifact
 import org.gradle.api.artifacts.transform.TransformAction
@@ -176,6 +178,7 @@ val enableGradleMetadata by props()
 val werror by props(true) // treat javac warnings as errors
 // JDK that compiles the code; the bytecode still targets Java 8 via --release 8
 val jdkBuildVersion = props.int("jdkBuildVersion", 25)
+val calciteJavaToolchains = CalciteJavaToolchains(the<JavaToolchainService>(), providers, jdkBuildVersion)
 // Inherited from stage-vote-release-plugin: skipSign, useGpgCmd
 // Inherited from gradle-extensions-plugin: slowSuiteLogThreshold=0L, slowTestLogThreshold=2000L
 
@@ -204,16 +207,7 @@ val hepLargePlanModeTestIncludes = mapOf(
 // Java versions prior to 1.8.0u202 have known issues that cause invalid bytecode in certain patterns
 // of annotation usage.
 // So we require at least 1.8.0u202
-System.getProperty("java.version").let { version ->
-    version.takeIf { it.startsWith("1.8.0_") }
-        ?.removePrefix("1.8.0_")
-        ?.toIntOrNull()
-        ?.let {
-            require(it >= 202) {
-                "Apache Calcite requires Java 1.8.0u202 or later. The current Java version is $version"
-            }
-        }
-}
+requireSupportedRuntime(System.getProperty("java.version"))
 
 ide {
     copyrightToAsf()
@@ -430,7 +424,7 @@ val sqllineClasspath by configurations.creating {
     attributes {
         attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage.JAVA_RUNTIME))
         attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(LibraryElements.CLASSES_AND_RESOURCES))
-        attribute(TargetJvmVersion.TARGET_JVM_VERSION_ATTRIBUTE, JavaVersion.current().majorVersion.toInt())
+        attribute(TargetJvmVersion.TARGET_JVM_VERSION_ATTRIBUTE, calciteJavaToolchains.testJavaVersion)
         attribute(Bundling.BUNDLING_ATTRIBUTE, objects.named(Bundling.EXTERNAL))
     }
 }
@@ -706,6 +700,9 @@ allprojects {
 
     tasks {
         configureEach<Javadoc> {
+            if (calciteJavaToolchains.hasTestSelection) {
+                javadocTool.set(calciteJavaToolchains.javadocTool)
+            }
             excludeJavaCcGenerated()
             excludeIntellijGenerated()
             (options as StandardJavadocDocletOptions).apply {
@@ -726,7 +723,7 @@ allprojects {
                 header = "<b>Apache Calcite</b>"
                 bottom =
                     "Copyright &copy; 2012-$lastEditYear Apache Software Foundation. All Rights Reserved."
-                if (JavaVersion.current() >= JavaVersion.VERSION_1_9) {
+                if (calciteJavaToolchains.testJavaVersion >= 9) {
                     addBooleanOption("html5", true)
                     links("https://docs.oracle.com/en/java/javase/17/docs/api/")
                 } else {
@@ -1086,11 +1083,7 @@ allprojects {
             }
 
             configureEach<JavaCompile> {
-                javaCompiler.set(
-                    project.the<JavaToolchainService>().compilerFor {
-                        languageVersion.set(JavaLanguageVersion.of(jdkBuildVersion))
-                    }
-                )
+                javaCompiler.set(calciteJavaToolchains.compiler)
                 options.release.set(8)
                 options.encoding = "UTF-8"
                 options.compilerArgs.add("-Xlint:deprecation")
@@ -1106,6 +1099,9 @@ allprojects {
                 excludeIntellijGenerated()
             }
             configureEach<Test> {
+                if (calciteJavaToolchains.hasTestSelection) {
+                    javaLauncher.set(calciteJavaToolchains.testLauncher)
+                }
                 outputs.cacheIf("test results depend on the database configuration, so we shouldn't cache it") {
                     false
                 }
