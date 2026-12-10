@@ -253,6 +253,22 @@ public class PlannerImpl implements Planner, ViewExpander {
     return rel(sql).rel;
   }
 
+  /** Decorrelates a plan, unless the plan contains a sub-query.
+   *
+   * <p>The decorrelators must not see a mixture of {@code RexSubQuery}
+   * expressions and {@code Correlate} nodes. A plan that contains a
+   * sub-query is decorrelated later, by a program that removes the
+   * sub-queries first, such as {@link org.apache.calcite.tools.Programs#standard()}. */
+  private static RelNode decorrelate(RelNode rel, RelBuilder relBuilder,
+      boolean topDown) {
+    if (RelOptUtil.containsSubQuery(rel)) {
+      return rel;
+    }
+    return topDown
+        ? TopDownGeneralDecorrelator.decorrelateQuery(rel, relBuilder)
+        : RelDecorrelator.decorrelateQuery(rel, relBuilder);
+  }
+
   @Override public RelRoot rel(SqlNode sql) {
     ensure(State.STATE_4_VALIDATED);
     SqlNode validatedSqlNode =
@@ -274,9 +290,10 @@ public class PlannerImpl implements Planner, ViewExpander {
     root = root.withRel(sqlToRelConverter.flattenTypes(root.rel, true));
     final RelBuilder relBuilder =
         config.getRelBuilderFactory().create(cluster, null);
-    root = config.isTopDownGeneralDecorrelationEnabled()
-        ? root.withRel(TopDownGeneralDecorrelator.decorrelateQuery(root.rel, relBuilder))
-        : root.withRel(RelDecorrelator.decorrelateQuery(root.rel, relBuilder));
+    root =
+        root.withRel(
+            decorrelate(root.rel, relBuilder,
+                config.isTopDownGeneralDecorrelationEnabled()));
     state = State.STATE_5_CONVERTED;
     return root;
   }
@@ -330,9 +347,9 @@ public class PlannerImpl implements Planner, ViewExpander {
     root = root.withRel(sqlToRelConverter.flattenTypes(root.rel, true));
     final RelBuilder relBuilder =
         config.getRelBuilderFactory().create(cluster, null);
-    return config.isTopDownGeneralDecorrelationEnabled()
-        ? root.withRel(TopDownGeneralDecorrelator.decorrelateQuery(root.rel, relBuilder))
-        : root.withRel(RelDecorrelator.decorrelateQuery(root.rel, relBuilder));
+    return root.withRel(
+        decorrelate(root.rel, relBuilder,
+            config.isTopDownGeneralDecorrelationEnabled()));
   }
 
   // CalciteCatalogReader is stateless; no need to store one

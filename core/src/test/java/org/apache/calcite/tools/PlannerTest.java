@@ -85,6 +85,7 @@ import org.apache.calcite.test.RelBuilderTest;
 import org.apache.calcite.test.schemata.tpch.TpchSchema;
 import org.apache.calcite.util.Optionality;
 import org.apache.calcite.util.Smalls;
+import org.apache.calcite.util.TestUtil;
 import org.apache.calcite.util.Util;
 
 import com.google.common.base.Throwables;
@@ -97,6 +98,8 @@ import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -110,6 +113,8 @@ import static org.hamcrest.CoreMatchers.notNullValue;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.fail;
+
+import static java.util.Objects.requireNonNull;
 
 /**
  * Unit tests for {@link Planner}.
@@ -1605,6 +1610,45 @@ class PlannerTest {
         + "  LogicalValues(tuples=[[{ 10, 'Sales      ' }, { 20, 'Marketing  ' }, { 30, 'Engineering' }, { 40, 'Empty      ' }]])\n";
     assertValidPlan(sql, new VaryingTypeSystem(DelegatingTypeSystem.DEFAULT), is(expectedVarying));
     assertValidPlan(sql, DelegatingTypeSystem.DEFAULT, is(expectedDefault));
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8007">[CALCITE-8007]
+   * RelDecorrelator still receives plans that contain RexSubQuery</a>.
+   *
+   * <p>The plan has a Correlate (the LATERAL), and above it a Filter (the
+   * WHERE clause) whose EXISTS sub-query uses a variable that the Filter
+   * declares. {@link Planner#rel} must not give this plan to the decorrelator
+   * while the sub-query is a {@code RexSubQuery}. */
+  @Test void testRelOfLateralBelowCorrelatedSubQuery() throws Exception {
+    final String sql = "select d.deptno, x.m\n"
+        + "from dept d,\n"
+        + "  lateral (select max(sal) as m from emp e where e.deptno = d.deptno) x\n"
+        + "where exists (select 1 from emp e2\n"
+        + "  where e2.deptno = d.deptno and e2.sal > 2900)\n"
+        + "order by d.deptno";
+    CalciteAssert.that()
+        .with(CalciteAssert.SchemaSpec.SCOTT)
+        .doWithConnection(connection -> {
+          try {
+            final FrameworkConfig config = Frameworks.newConfigBuilder()
+                .defaultSchema(
+                    requireNonNull(connection.getRootSchema().subSchemas().get("scott")))
+                .build();
+            final RelNode rel;
+            try (Planner planner = Frameworks.getPlanner(config)) {
+              rel = planner.rel(planner.validate(planner.parse(sql))).project();
+            }
+            try (PreparedStatement statement =
+                     connection.unwrap(RelRunner.class).prepareStatement(rel);
+                 ResultSet resultSet = statement.executeQuery()) {
+              assertThat(CalciteAssert.toString(resultSet),
+                  is("DEPTNO=10; M=5000.00\nDEPTNO=20; M=3000.00\n"));
+            }
+          } catch (Exception e) {
+            throw TestUtil.rethrow(e);
+          }
+        });
   }
 
   /** Asserts that a Planner generates the correct plan using the
