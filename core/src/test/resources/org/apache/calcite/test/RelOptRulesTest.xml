@@ -22263,6 +22263,124 @@ LogicalProject(EMPNO=[$0])
 ]]>
     </Resource>
   </TestCase>
+  <TestCase name="testTopDownGeneralDecorrelateCorrelatesInUnionInputs">
+    <Resource name="sql">
+      <![CDATA[select empno from emp e
+where exists (select 1 from emp e2 where e2.ename = e.ename)
+union all
+select deptno from dept d
+where exists (select 1 from emp e2 where e2.deptno = d.deptno)]]>
+    </Resource>
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalUnion(all=[true])
+  LogicalProject(EMPNO=[$0])
+    LogicalFilter(condition=[EXISTS({
+LogicalFilter(condition=[=($1, $cor0.ENAME)])
+  LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+})], variablesSet=[[$cor0]])
+      LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+  LogicalProject(DEPTNO=[$0])
+    LogicalFilter(condition=[EXISTS({
+LogicalFilter(condition=[=($7, $cor1.DEPTNO)])
+  LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+})], variablesSet=[[$cor1]])
+      LogicalTableScan(table=[[CATALOG, SALES, DEPT]])
+]]>
+    </Resource>
+    <Resource name="planMid">
+      <![CDATA[
+LogicalUnion(all=[true])
+  LogicalProject(EMPNO=[$0])
+    LogicalFilter(condition=[$9])
+      LogicalConditionalCorrelate(correlation=[$cor0], joinType=[left_mark], requiredColumns=[{1}])
+        LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+        LogicalFilter(condition=[=($1, $cor0.ENAME)])
+          LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+  LogicalProject(DEPTNO=[$0])
+    LogicalFilter(condition=[$2])
+      LogicalConditionalCorrelate(correlation=[$cor1], joinType=[left_mark], requiredColumns=[{0}])
+        LogicalTableScan(table=[[CATALOG, SALES, DEPT]])
+        LogicalFilter(condition=[=($7, $cor1.DEPTNO)])
+          LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+    <Resource name="planAfter">
+      <![CDATA[
+LogicalUnion(all=[true])
+  LogicalProject(EMPNO=[$0])
+    LogicalJoin(condition=[IS NOT DISTINCT FROM($1, $10)], joinType=[semi])
+      LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+      LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+  LogicalProject(DEPTNO=[$0])
+    LogicalJoin(condition=[IS NOT DISTINCT FROM($0, $9)], joinType=[semi])
+      LogicalTableScan(table=[[CATALOG, SALES, DEPT]])
+      LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+  </TestCase>
+  <TestCase name="testTopDownGeneralDecorrelateCorrelatesInUnionInputs2">
+    <Resource name="sql">
+      <![CDATA[select empno from emp e
+where exists (select 1 from emp e2 where e2.ename = e.ename)
+union all
+select deptno from dept d
+where exists (select 1 from emp e2 where e2.deptno = d.deptno)]]>
+    </Resource>
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalUnion(all=[true])
+  LogicalProject(EMPNO=[$0])
+    LogicalFilter(condition=[EXISTS({
+LogicalFilter(condition=[=($1, $cor0.ENAME)])
+  LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+})], variablesSet=[[$cor0]])
+      LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+  LogicalProject(DEPTNO=[$0])
+    LogicalFilter(condition=[EXISTS({
+LogicalFilter(condition=[=($7, $cor1.DEPTNO)])
+  LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+})], variablesSet=[[$cor1]])
+      LogicalTableScan(table=[[CATALOG, SALES, DEPT]])
+]]>
+    </Resource>
+    <Resource name="planMid">
+      <![CDATA[
+LogicalUnion(all=[true])
+  LogicalProject(EMPNO=[$0])
+    LogicalCorrelate(correlation=[$cor0], joinType=[inner], requiredColumns=[{1}])
+      LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+      LogicalAggregate(group=[{0}])
+        LogicalProject(i=[true])
+          LogicalFilter(condition=[=($1, $cor0.ENAME)])
+            LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+  LogicalProject(DEPTNO=[$0])
+    LogicalCorrelate(correlation=[$cor1], joinType=[inner], requiredColumns=[{0}])
+      LogicalTableScan(table=[[CATALOG, SALES, DEPT]])
+      LogicalAggregate(group=[{0}])
+        LogicalProject(i=[true])
+          LogicalFilter(condition=[=($7, $cor1.DEPTNO)])
+            LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+    <Resource name="planAfter">
+      <![CDATA[
+LogicalUnion(all=[true])
+  LogicalProject(EMPNO=[$0])
+    LogicalJoin(condition=[IS NOT DISTINCT FROM($1, $10)], joinType=[inner])
+      LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+      LogicalAggregate(group=[{0, 1}])
+        LogicalProject($f0=[true], ENAME=[$1])
+          LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+  LogicalProject(DEPTNO=[$0])
+    LogicalJoin(condition=[IS NOT DISTINCT FROM($0, $3)], joinType=[inner])
+      LogicalTableScan(table=[[CATALOG, SALES, DEPT]])
+      LogicalAggregate(group=[{0, 1}])
+        LogicalProject($f0=[true], DEPTNO=[$7])
+          LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+  </TestCase>
   <TestCase name="testTopDownGeneralDecorrelateForCannotRemoveD">
     <Resource name="sql">
       <![CDATA[select empno from emp where exists(select * from empnullables where emp.deptno > empnullables.deptno)]]>

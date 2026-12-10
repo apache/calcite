@@ -718,4 +718,73 @@ ORDER BY 1, 2, 3;
 
 !ok
 
+# [CALCITE-8009] TopDownGeneralDecorrelator throws NullPointerException when two
+# Correlates are in different inputs of the same Join or SetOp
+# Two Correlates in the inputs of a SetOp.
+# The expected values were checked on PostgreSQL 17, with the same rows in EMP and DEPT.
+!use scott
+SELECT empno FROM emp e
+WHERE EXISTS (SELECT 1 FROM emp e2 WHERE e2.ename = e.ename AND e2.sal > 2900)
+UNION ALL
+SELECT deptno FROM dept d
+WHERE EXISTS (SELECT 1 FROM emp e2 WHERE e2.deptno = d.deptno AND e2.job = 'ANALYST')
+ORDER BY 1;
++-------+
+| EMPNO |
++-------+
+|    20 |
+|  7566 |
+|  7788 |
+|  7839 |
+|  7902 |
++-------+
+(5 rows)
+
+!ok
+
+# Two Correlates in the inputs of a Join.
+# The expected values were checked on PostgreSQL 17, with the same rows in EMP and DEPT.
+SELECT a.empno, b.deptno
+FROM (SELECT empno FROM emp e
+      WHERE EXISTS (SELECT 1 FROM emp e2 WHERE e2.ename = e.ename AND e2.sal > 2900)) a
+CROSS JOIN
+     (SELECT deptno FROM dept d
+      WHERE EXISTS (SELECT 1 FROM emp e2 WHERE e2.deptno = d.deptno AND e2.job = 'ANALYST')) b
+ORDER BY 1;
++-------+--------+
+| EMPNO | DEPTNO |
++-------+--------+
+|  7566 |     20 |
+|  7788 |     20 |
+|  7839 |     20 |
+|  7902 |     20 |
++-------+--------+
+(4 rows)
+
+!ok
+
+# Two Correlates in the inputs of a SetOp that is in the left side of another Correlate.
+# The expected values were checked on PostgreSQL 17, with the same rows in EMP and DEPT.
+SELECT x.k FROM (
+  SELECT e.deptno AS k FROM emp e WHERE EXISTS (SELECT 1 FROM emp e2 WHERE e2.mgr = e.empno)
+  UNION ALL
+  SELECT d.deptno FROM dept d
+  WHERE EXISTS (SELECT 1 FROM emp e2 WHERE e2.deptno = d.deptno AND e2.job = 'ANALYST')) x
+WHERE EXISTS (SELECT 1 FROM dept d2 WHERE d2.deptno = x.k AND d2.loc <> 'BOSTON')
+ORDER BY 1;
++----+
+| K  |
++----+
+| 10 |
+| 10 |
+| 20 |
+| 20 |
+| 20 |
+| 20 |
+| 30 |
++----+
+(7 rows)
+
+!ok
+
 # End new-decorr.iq

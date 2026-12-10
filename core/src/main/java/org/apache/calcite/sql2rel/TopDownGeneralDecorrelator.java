@@ -300,6 +300,29 @@ public class TopDownGeneralDecorrelator implements ReflectiveVisitor {
   }
 
   /**
+   * Eliminates the Correlates in the inputs of a RelNode that is not a Correlate.
+   *
+   * @param rel                           RelNode that is not a Correlate
+   * @param allowEmptyOutputFromRewrite   whether allow empty output resulting from
+   *                                      decorrelate rewriting.
+   * @return  the same RelNode, with inputs without Correlate
+   */
+  private RelNode correlateEliminationInInputs(RelNode rel,
+      boolean allowEmptyOutputFromRewrite) {
+    for (int i = 0; i < rel.getInputs().size(); i++) {
+      RelNode input = rel.getInput(i);
+      // A Correlate here does not depend on the other inputs. Decorrelate it with a new
+      // decorrelator, so that the CorDefs of a Correlate in one input (for example, of a Join
+      // or a SetOp) are not visible in another input.
+      TopDownGeneralDecorrelator decorrelator =
+          input instanceof Correlate ? createEmptyDecorrelator(builder) : this;
+      rel.replaceInput(i,
+          decorrelator.correlateElimination(input, allowEmptyOutputFromRewrite));
+    }
+    return rel;
+  }
+
+  /**
    * Eliminates Correlate.
    *
    * @param rel                           RelNode
@@ -309,10 +332,7 @@ public class TopDownGeneralDecorrelator implements ReflectiveVisitor {
    */
   private RelNode correlateElimination(RelNode rel, boolean allowEmptyOutputFromRewrite) {
     if (!(rel instanceof Correlate)) {
-      for (int i = 0; i < rel.getInputs().size(); i++) {
-        rel.replaceInput(i, correlateElimination(rel.getInput(i), allowEmptyOutputFromRewrite));
-      }
-      return rel;
+      return correlateEliminationInInputs(rel, allowEmptyOutputFromRewrite);
     }
 
     final Correlate correlate = (Correlate) rel;
