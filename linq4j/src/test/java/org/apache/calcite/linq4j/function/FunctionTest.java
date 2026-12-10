@@ -20,16 +20,23 @@ import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.util.AbstractMap;
+import java.util.AbstractSet;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.IntFunction;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.hasToString;
+import static org.hamcrest.Matchers.lessThan;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -110,6 +117,144 @@ class FunctionTest {
     final BigDecimal b = BigDecimal.valueOf(100, Integer.MIN_VALUE + 1);
     assertTrue(Functions.deepEquals(a, b));
     assertThat(Functions.deepHashCode(a), is(Functions.deepHashCode(b)));
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7841">[CALCITE-7841]
+   * Optimize deep equality comparison of maps</a>. */
+  @Test void testDeepEqualsMaps() {
+    assertTrue(Functions.deepEquals(map(), map()));
+    assertNotDeepEqual(map(1, "a", 2, "b"), map(1, "a"), "sizes differ");
+
+    final IntFunction<Object> values = i -> "v" + i / 2;
+    for (int size : new int[] {4, 17, 20, 100}) {
+      final int last = size - 1;
+      final Map<String, IntFunction<Object>> keyKinds = new LinkedHashMap<>();
+      keyKinds.put("string keys", i -> i == last - 1 ? null : "k" + i);
+      keyKinds.put("decimal keys", i -> new BigDecimal(i / 2).setScale(i % 2));
+      keyKinds.put("row keys", i -> new Object[] {i / 2});
+      keyKinds.put("string and row keys",
+          i -> i % 3 == 0 ? "k" + i : new Object[] {i / 2});
+      keyKinds.forEach((kind, keys) -> {
+        final String message = kind + ", size " + size;
+        final Map<Object, Object> map = blockReversedMap(size, 1, keys, values);
+        for (int block : new int[] {1, 7, 30, size}) {
+          assertTrue(
+              Functions.deepEquals(map,
+                  blockReversedMap(size, block, keys, values)),
+              message + ", block " + block);
+        }
+        assertNotDeepEqual(map,
+            blockReversedMap(size, size, keys,
+                i -> i == last ? "x" : values.apply(i)),
+            "value differs, " + message);
+        assertNotDeepEqual(map,
+            blockReversedMap(size, size, i -> i == last ? "x" : keys.apply(i),
+                values),
+            "key differs, " + message);
+      });
+    }
+
+    assertNotDeepEqual(
+        blockReversedMap(100, 1, i -> i == 99 ? "Aa" : "k" + i, values),
+        blockReversedMap(100, 100, i -> i == 99 ? "BB" : "k" + i, values),
+        "key differs but has the same hash code");
+    final IntFunction<Object> sameHashKeys = i -> ((long) i << 32) | i;
+    assertTrue(
+        Functions.deepEquals(blockReversedMap(100, 1, sameHashKeys, values),
+            blockReversedMap(100, 100, sameHashKeys, values)),
+        "keys that all have the same hash code");
+    assertTrue(
+        Functions.deepEquals(
+            blockReversedMap(100, 1, i -> new BigDecimal(i), values),
+            blockReversedMap(100, 100, i -> new BigDecimal(i).setScale(2),
+                values)),
+        "decimal keys of different scales");
+    assertTrue(
+        Functions.deepEquals(
+            blockReversedMap(100, 1, i -> new Object[] {i}, values),
+            blockReversedMap(100, 100, i -> Collections.singletonList(i),
+                values)),
+        "array keys and list keys");
+
+    final Object[] cyclic = new Object[1];
+    cyclic[0] = cyclic;
+    final IntFunction<Object> cyclicKeys = i -> i == 99 ? cyclic : "k" + i;
+    assertTrue(
+        Functions.deepEquals(blockReversedMap(100, 1, cyclicKeys, values),
+            blockReversedMap(100, 100, cyclicKeys, values)),
+        "key that contains itself");
+    assertNotDeepEqual(blockReversedMap(100, 1, i -> "k" + i, values),
+        blockReversedMap(100, 100, cyclicKeys, values),
+        "key that contains itself, in the second map");
+    assertNotDeepEqual(blockReversedMap(100, 1, cyclicKeys, values),
+        blockReversedMap(100, 100, i -> "k" + i, values),
+        "key that contains itself, in the first map");
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7841">[CALCITE-7841]
+   * Optimize deep equality comparison of maps</a>. */
+  @Test void testDeepEqualsMapsReadsKeysLinearly() {
+    final int size = 1000;
+    final AtomicInteger keyReads = new AtomicInteger();
+    final IntFunction<Object> keys = i -> "k" + i;
+    final IntFunction<Object> values = i -> i;
+    final Map<Object, Object> forward =
+        countingMap(blockReversedMap(size, 1, keys, values), keyReads);
+    final Map<Object, Object> reverse =
+        countingMap(blockReversedMap(size, size, keys, values), keyReads);
+    assertTrue(Functions.deepEquals(forward, reverse));
+    assertThat(keyReads.get(), lessThan(100 * size));
+  }
+
+  private static void assertNotDeepEqual(Object v1, Object v2, String message) {
+    assertFalse(Functions.deepEquals(v1, v2), message);
+    assertFalse(Functions.deepEquals(v2, v1), message);
+  }
+
+  /** Creates a map of entries 0 to {@code size} - 1, where entry {@code i}
+   * has key {@code keys.apply(i)} and value {@code values.apply(i)}. The
+   * entries are in blocks of at most {@code block} entries, and each block
+   * is in reverse order. */
+  private static Map<Object, Object> blockReversedMap(int size, int block,
+      IntFunction<Object> keys, IntFunction<Object> values) {
+    final Map<Object, Object> result = new LinkedHashMap<>();
+    for (int start = 0; start < size; start += block) {
+      for (int i = Math.min(start + block, size) - 1; i >= start; i--) {
+        result.put(keys.apply(i), values.apply(i));
+      }
+    }
+    return result;
+  }
+
+  /** Creates a map with the entries of {@code map}, in the same order. Each
+   * call of the {@code getKey} method of an entry adds one to
+   * {@code keyReads}. */
+  private static Map<Object, Object> countingMap(Map<Object, Object> map,
+      AtomicInteger keyReads) {
+    final List<Map.Entry<Object, Object>> entries = new ArrayList<>();
+    map.forEach((key, value) ->
+        entries.add(
+            new AbstractMap.SimpleImmutableEntry<Object, Object>(key, value) {
+              @Override public Object getKey() {
+                keyReads.incrementAndGet();
+                return super.getKey();
+              }
+            }));
+    return new AbstractMap<Object, Object>() {
+      @Override public Set<Map.Entry<Object, Object>> entrySet() {
+        return new AbstractSet<Map.Entry<Object, Object>>() {
+          @Override public Iterator<Map.Entry<Object, Object>> iterator() {
+            return entries.iterator();
+          }
+
+          @Override public int size() {
+            return entries.size();
+          }
+        };
+      }
+    };
   }
 
   /** Test case for
