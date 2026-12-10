@@ -46,6 +46,27 @@ import static org.junit.jupiter.api.Assertions.fail;
  */
 class SqlTypeFactoryTest {
 
+  @Test void testGeographyTypeFamilyMembership() {
+    SqlTypeFixture f = new SqlTypeFixture();
+    RelDataType geography = f.typeFactory.createSqlType(SqlTypeName.GEOGRAPHY);
+
+    assertThat(SqlTypeFamily.GEOGRAPHY.getTypeNames(),
+        is(ImmutableList.of(SqlTypeName.GEOGRAPHY)));
+    assertTrue(SqlTypeFamily.GEOGRAPHY.contains(geography));
+    assertTrue(SqlTypeFamily.GEOGRAPHY.contains(
+        f.typeFactory.createTypeWithNullability(geography, true)));
+    assertFalse(SqlTypeFamily.GEOGRAPHY.contains(
+        f.typeFactory.createSqlType(SqlTypeName.GEOMETRY)));
+    assertFalse(SqlTypeFamily.GEOGRAPHY.contains(f.sqlVarchar));
+  }
+
+  @Test void testGeographyTypeFamilyDefaultConcreteType() {
+    SqlTypeFixture f = new SqlTypeFixture();
+
+    assertThat(SqlTypeFamily.GEOGRAPHY.getDefaultConcreteType(f.typeFactory),
+        is(f.typeFactory.createSqlType(SqlTypeName.GEOGRAPHY)));
+  }
+
   @Test void testLeastRestrictiveWithAny() {
     SqlTypeFixture f = new SqlTypeFixture();
     RelDataType leastRestrictive =
