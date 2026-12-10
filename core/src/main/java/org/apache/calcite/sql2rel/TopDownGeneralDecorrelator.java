@@ -499,7 +499,8 @@ public class TopDownGeneralDecorrelator implements ReflectiveVisitor {
     // try to replace all free variables to input refs according to equi-conditions
     if (tryReplaceFreeVarsToInputRef(filter, corDefOutputs, newConditions)) {
       // all free variables can be replaced, no need to push down D, that is, D is eliminated.
-      builder.push(filter.getInput()).filter(newConditions);
+      // the input uses no variable from above, but it can contain its own Correlates
+      builder.push(decorrelateQuery(filter.getInput(), builder)).filter(newConditions);
       for (int i = 0; i < filter.getRowType().getFieldCount(); i++) {
         oldToNewOutputs.put(i, i);
       }

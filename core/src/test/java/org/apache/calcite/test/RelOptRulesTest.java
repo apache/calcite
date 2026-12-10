@@ -13535,6 +13535,37 @@ class RelOptRulesTest extends RelOptTestBase {
         .check();
   }
 
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8010">[CALCITE-8010]
+   * TopDownGeneralDecorrelator does not decorrelate a nested sub-query that uses
+   * only the variables of its direct parent</a>. */
+  @Test void testTopDownGeneralDecorrelateForTwoLevelCorrelate4() {
+    checkTopDownGeneralDecorrelateForTwoLevelCorrelate4(
+        CoreRules.FILTER_SUB_QUERY_TO_MARK_CORRELATE);
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8010">[CALCITE-8010]
+   * TopDownGeneralDecorrelator does not decorrelate a nested sub-query that uses
+   * only the variables of its direct parent</a>. */
+  @Test void testTopDownGeneralDecorrelateForTwoLevelCorrelate5() {
+    checkTopDownGeneralDecorrelateForTwoLevelCorrelate4(
+        CoreRules.FILTER_SUB_QUERY_TO_CORRELATE);
+  }
+
+  private void checkTopDownGeneralDecorrelateForTwoLevelCorrelate4(
+      RelOptRule subQueryRule) {
+    final String sql = "select deptno from dept d where "
+        + "exists(select * from emp e where e.deptno = d.deptno and "
+        + "exists(select * from emp e2 where e2.mgr = e.empno))";
+
+    sql(sql)
+        .withRule(subQueryRule, CoreRules.PROJECT_MERGE, CoreRules.PROJECT_REMOVE)
+        .withLateDecorrelate(true)
+        .withTopDownGeneralDecorrelate(true)
+        .check();
+  }
+
   @Test void testTopDownGeneralDecorrelateForCannotRemoveD() {
     final String sql = "select empno from emp where "
         + "exists(select * from empnullables where emp.deptno > empnullables.deptno)";
