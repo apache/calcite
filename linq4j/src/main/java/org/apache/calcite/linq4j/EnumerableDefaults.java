@@ -1786,9 +1786,10 @@ public abstract class EnumerableDefaults {
    *
    * <p> If there are multiple not null-safe join keys, the hash table matching alone is
    * insufficient to determine the comparison result. However, if there is only one not null-safe
-   * key, we can record whether this key has any NULL values when constructing the hash table.
-   * During probing, if no match is found in the hash table and there are any NULL values on this
-   * unique not null-safe key, we can know that the <code>marker</code> is NULL.
+   * key, we can record, for each value of the null-safe keys, whether this key has NULL values
+   * when constructing the hash table. During probing, if no match is found in the hash table and
+   * a right row with the same null-safe keys has a NULL value on this unique not null-safe key,
+   * we can know that the <code>marker</code> is NULL.
    */
   static <TSource, TInner, TKey, TNsKey, TResult> Enumerable<TResult> leftMarkHashJoinOptimized(
       final Enumerable<TSource> outer, final Enumerable<TInner> inner,
@@ -1834,9 +1835,12 @@ public abstract class EnumerableDefaults {
             } else {
               Enumerable<TInner> innerEnumerable = ht.lookup.get(outerKey);
               if (innerEnumerable == null) {
-                // no match found in the hash table. If there are any NULL values on the unique
-                // not null-safe key, the marker is NULL.
-                marker = ht.lookup.containsKey(null) ? null : false;
+                // no match found in the hash table. If a right row with the same null-safe keys
+                // has a NULL value on the unique not null-safe key, the marker is NULL.
+                final boolean hasNull = outerNullSafeKeySelector == null
+                    ? ht.lookup.containsKey(null)
+                    : ht.containsNullKeyRow(outerNullSafeKeySelector.apply(outerRow));
+                marker = hasNull ? null : false;
               } else {
                 if (nonEquiPredicate == null) {
                   marker = true;
@@ -4599,6 +4603,8 @@ public abstract class EnumerableDefaults {
   static class HashTableWithNullSafeKeySet<TKey, TNsKey, TData> {
     final Lookup<TKey, TData> lookup;
     final Set<Wrapped<TNsKey>> nullSafeKeySet;
+    // null-safe keys of the rows that have a NULL value on the not null-safe key
+    final Set<Wrapped<TNsKey>> nullSafeKeySetOfNullKeyRows;
     final EqualityComparer<TNsKey> nullSafeComparer;
     // whether the build side is empty set
     final boolean buildSideIsEmpty;
@@ -4606,9 +4612,11 @@ public abstract class EnumerableDefaults {
     private HashTableWithNullSafeKeySet(
         Lookup<TKey, TData> lookup,
         Set<Wrapped<TNsKey>> nullSafeKeySet,
+        Set<Wrapped<TNsKey>> nullSafeKeySetOfNullKeyRows,
         EqualityComparer<TNsKey> nullSafeComparer) {
       this.lookup = lookup;
       this.nullSafeKeySet = nullSafeKeySet;
+      this.nullSafeKeySetOfNullKeyRows = nullSafeKeySetOfNullKeyRows;
       this.nullSafeComparer = nullSafeComparer;
       this.buildSideIsEmpty = lookup.isEmpty();
     }
@@ -4624,6 +4632,7 @@ public abstract class EnumerableDefaults {
               ? new HashMap<>()
               : new WrapMap<>(() -> new HashMap<Wrapped<TKey>, List<TData>>(), comparer);
       Set<Wrapped<TNsKey>> nullSafeKeySet = new HashSet<>();
+      Set<Wrapped<TNsKey>> nullSafeKeySetOfNullKeyRows = new HashSet<>();
       nullSafeComparer = nullSafeComparer == null ? Functions.identityComparer() : nullSafeComparer;
 
       try (Enumerator<TData> enumerator = data.enumerator()) {
@@ -4632,17 +4641,28 @@ public abstract class EnumerableDefaults {
           TKey nullAwareKey = keyNullAwareSelector.apply(row);
           appendDataForKey(map, nullAwareKey, row);
           if (nullSafeKeySelector != null) {
-            TNsKey nullSafeKey = nullSafeKeySelector.apply(row);
-            nullSafeKeySet.add(Wrapped.upAs(nullSafeComparer, nullSafeKey));
+            Wrapped<TNsKey> nullSafeKey =
+                Wrapped.upAs(nullSafeComparer, nullSafeKeySelector.apply(row));
+            nullSafeKeySet.add(nullSafeKey);
+            if (nullAwareKey == null) {
+              nullSafeKeySetOfNullKeyRows.add(nullSafeKey);
+            }
           }
         }
       }
       Lookup<TKey, TData> nullAwareLookup = new LookupImpl<>(map);
-      return new HashTableWithNullSafeKeySet<>(nullAwareLookup, nullSafeKeySet, nullSafeComparer);
+      return new HashTableWithNullSafeKeySet<>(nullAwareLookup, nullSafeKeySet,
+          nullSafeKeySetOfNullKeyRows, nullSafeComparer);
     }
 
     public boolean containsNullSafeKey(TNsKey key) {
       return nullSafeKeySet.contains(Wrapped.upAs(nullSafeComparer, key));
+    }
+
+    /** Returns whether a row with the given null-safe keys has a NULL value
+     * on the not null-safe key. */
+    public boolean containsNullKeyRow(TNsKey key) {
+      return nullSafeKeySetOfNullKeyRows.contains(Wrapped.upAs(nullSafeComparer, key));
     }
   }
 

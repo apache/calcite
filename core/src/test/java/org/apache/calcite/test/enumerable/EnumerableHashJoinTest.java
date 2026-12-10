@@ -590,6 +590,28 @@ class EnumerableHashJoinTest {
             "id=1; marker=false",
             "id=2; marker=null",
             "id=null; marker=true");
+
+    // case6: left mark join from correlated IN subquery (1 null-safe key, 1 not null-safe key),
+    // a right row has NULL on the not null-safe key only for the null-safe key 1.
+    // The expected values were checked by running the same query on PostgreSQL 17.
+    tester(false, new HrSchema())
+        .query(
+            "WITH t1(id, sal) as (VALUES (1, 10), (2, 20), (2, 30), (2, NULL), (3, 40)), "
+                + "t2(id, sal) as (VALUES (1, 5), (1, NULL), (2, 30)) "
+                + "select id, sal, sal in (select sal from t2 where t1.id = t2.id) as marker "
+                + "from t1")
+        .withHook(Hook.PROGRAM, (Consumer<Holder<Program>>) program -> {
+          program.set(Programs.sequence(subQuery, topDownDecorrelator, toCalc, enumerableImpl));
+        })
+        .explainHookContains(
+            "EnumerableHashJoin(condition=[AND(=($1, $2), IS NOT DISTINCT FROM($0, $3))], "
+                + "joinType=[left_mark])")
+        .returnsUnordered(
+            "id=1; sal=10; marker=null",
+            "id=2; sal=20; marker=false",
+            "id=2; sal=30; marker=true",
+            "id=2; sal=null; marker=null",
+            "id=3; sal=40; marker=false");
   }
 
   private CalciteAssert.AssertThat tester(boolean forceDecorrelate,
