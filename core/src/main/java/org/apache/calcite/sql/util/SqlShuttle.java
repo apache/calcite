@@ -70,21 +70,27 @@ public class SqlShuttle extends SqlBasicVisitor<@Nullable SqlNode> {
   }
 
   @Override public @Nullable SqlNode visit(SqlNodeList nodeList) {
-    boolean update = false;
-    final List<@Nullable SqlNode> newList = new ArrayList<>(nodeList.size());
+    // Copies the list only if one or more elements change.
+    List<@Nullable SqlNode> newList = null;
+    int i = 0;
     for (SqlNode operand : nodeList) {
       SqlNode clonedOperand;
       if (operand == null) {
         clonedOperand = null;
       } else {
         clonedOperand = operand.accept(this);
-        if (clonedOperand != operand) {
-          update = true;
+        if (newList == null && clonedOperand != operand) {
+          // First change: copy the list. This assumes that the visit so far
+          // has not modified nodeList.
+          newList = new ArrayList<>(nodeList.getList());
         }
       }
-      newList.add(clonedOperand);
+      if (newList != null) {
+        newList.set(i, clonedOperand);
+      }
+      i++;
     }
-    if (update) {
+    if (newList != null) {
       return SqlNodeList.of(nodeList.getParserPosition(), newList);
     } else {
       return nodeList;
