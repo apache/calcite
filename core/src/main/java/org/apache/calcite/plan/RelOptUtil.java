@@ -3578,6 +3578,22 @@ public abstract class RelOptUtil {
     }
   }
 
+  /** Returns whether {@code rel} or any of its inputs has an expression that
+   * is or contains a {@link RexSubQuery}. */
+  public static boolean containsSubQuery(RelNode rel) {
+    try {
+      // Visits the expressions of this node, not of its inputs
+      rel.accept(new RexShuttle() {
+        @Override public RexNode visitSubQuery(RexSubQuery subQuery) {
+          throw Util.FoundOne.NULL;
+        }
+      });
+    } catch (Util.FoundOne e) {
+      return true;
+    }
+    return rel.getInputs().stream().anyMatch(RelOptUtil::containsSubQuery);
+  }
+
   /** Within a relational expression {@code query}, replaces occurrences of
    * {@code find} with {@code replace}. */
   public static RelNode replace(RelNode query, RelNode find, RelNode replace) {

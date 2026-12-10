@@ -557,12 +557,19 @@ public class SqlToRelConverter {
    * If sub-query is correlated and decorrelation is enabled, performs
    * decorrelation.
    *
+   * <p>Does not decorrelate a plan that contains a sub-query. The
+   * decorrelators must not see a mixture of {@code RexSubQuery} expressions
+   * and {@code Correlate} nodes. A program that removes the sub-queries first,
+   * such as {@link org.apache.calcite.tools.Programs#standard()}, decorrelates
+   * such a plan later.
+   *
    * @param query   Query
    * @param rootRel Root relational expression
    * @return New root relational expression after decorrelation
    */
   public RelNode decorrelate(SqlNode query, RelNode rootRel) {
-    if (!config.isDecorrelationEnabled()) {
+    if (!config.isDecorrelationEnabled()
+        || RelOptUtil.containsSubQuery(rootRel)) {
       return rootRel;
     }
     final RelNode result = decorrelateQuery(rootRel);
