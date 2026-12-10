@@ -522,4 +522,109 @@ ORDER BY e.empno;
 (14 rows)
 
 !ok
+
+# [CALCITE-8010] TopDownGeneralDecorrelator does not decorrelate a nested sub-query that uses only the variables of its direct parent
+!use scott
+SELECT d.deptno FROM dept d
+WHERE EXISTS (SELECT 1 FROM emp e
+              WHERE e.deptno = d.deptno
+              AND EXISTS (SELECT 1 FROM emp e2 WHERE e2.mgr = e.empno AND e2.sal > 2900))
+ORDER BY 1;
++--------+
+| DEPTNO |
++--------+
+|     10 |
+|     20 |
++--------+
+(2 rows)
+
+!ok
+
+SELECT d.deptno FROM dept d
+WHERE d.deptno IN (SELECT e.deptno FROM emp e
+                   WHERE e.deptno = d.deptno
+                   AND e.empno IN (SELECT e2.mgr FROM emp e2
+                                   WHERE e2.deptno = e.deptno AND e2.job = 'ANALYST'))
+ORDER BY 1;
++--------+
+| DEPTNO |
++--------+
+|     20 |
++--------+
+(1 row)
+
+!ok
+
+# Three levels, each sub-query uses only the variables of its direct parent
+SELECT d.deptno FROM dept d
+WHERE EXISTS (SELECT 1 FROM emp e
+              WHERE e.deptno = d.deptno
+              AND EXISTS (SELECT 1 FROM emp e2
+                          WHERE e2.mgr = e.empno
+                          AND EXISTS (SELECT 1 FROM emp e3
+                                      WHERE e3.mgr = e2.empno AND e3.job = 'CLERK')))
+ORDER BY 1;
++--------+
+| DEPTNO |
++--------+
+|     10 |
+|     20 |
++--------+
+(2 rows)
+
+!ok
+
+# The nested sub-query is in the SELECT list
+SELECT d.deptno,
+  EXISTS (SELECT 1 FROM emp e
+          WHERE e.deptno = d.deptno
+          AND EXISTS (SELECT 1 FROM emp e2 WHERE e2.mgr = e.empno AND e2.sal > 2900)) AS x
+FROM dept d
+ORDER BY 1;
++--------+-------+
+| DEPTNO | X     |
++--------+-------+
+|     10 | true  |
+|     20 | true  |
+|     30 | false |
+|     40 | false |
++--------+-------+
+(4 rows)
+
+!ok
+
+# The nested sub-query is NOT EXISTS
+SELECT d.deptno FROM dept d
+WHERE EXISTS (SELECT 1 FROM emp e
+              WHERE e.deptno = d.deptno
+              AND NOT EXISTS (SELECT 1 FROM emp e2 WHERE e2.mgr = e.empno))
+ORDER BY 1;
++--------+
+| DEPTNO |
++--------+
+|     10 |
+|     20 |
+|     30 |
++--------+
+(3 rows)
+
+!ok
+
+# The nested sub-query is COUNT, and it must return 0 for an empty group
+SELECT d.deptno FROM dept d
+WHERE EXISTS (SELECT 1 FROM emp e
+              WHERE e.deptno = d.deptno AND e.job = 'CLERK'
+              AND (SELECT COUNT(*) FROM emp e2 WHERE e2.mgr = e.empno) = 0)
+ORDER BY 1;
++--------+
+| DEPTNO |
++--------+
+|     10 |
+|     20 |
+|     30 |
++--------+
+(3 rows)
+
+!ok
+
 # End new-decorr.iq
