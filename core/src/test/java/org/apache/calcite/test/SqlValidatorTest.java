@@ -327,10 +327,22 @@ public class SqlValidatorTest extends SqlValidatorTestCase {
     expr("^TIMESTAMP '12-21-99, 12:30:00'^")
         .fails("(?s).*Illegal TIMESTAMP literal.*");
 
+    expr("^TIME WITH LOCAL TIME ZONE '12:00:00 PM'^")
+        .fails("(?s).*Illegal TIME WITH LOCAL TIME ZONE literal.*");
     expr("^TIMESTAMP WITH LOCAL TIME ZONE '12-21-99, 12:30:00'^")
         .fails("(?s).*Illegal TIMESTAMP WITH LOCAL TIME ZONE literal.*");
     expr("^TIMESTAMP WITH TIME ZONE '12-21-99, 12:30:00'^")
         .fails("(?s).*Illegal TIMESTAMP WITH TIME ZONE literal.*");
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8014">[CALCITE-8014]
+   * AssertionError when validating a TIME WITH LOCAL TIME ZONE literal</a>. */
+  @Test void testTimeWithLocalTimeZoneLiteral() {
+    expr("TIME WITH LOCAL TIME ZONE '03:04:05'")
+        .columnType("TIME_WITH_LOCAL_TIME_ZONE(0) NOT NULL");
+    expr("TIME WITH LOCAL TIME ZONE '03:04:05.123'")
+        .columnType("TIME_WITH_LOCAL_TIME_ZONE(3) NOT NULL");
   }
 
   /**

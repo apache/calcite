@@ -352,18 +352,28 @@ public final class SqlParserUtil {
     return SqlLiteral.createExactNumeric(value.toPlainString(), pos);
   }
 
-  public static SqlTimeLiteral parseTimeLiteral(String s, SqlParserPos pos) {
+  private static SqlTimeLiteral parseTimeLiteral(SqlTypeName typeName,
+      String s, SqlParserPos pos) {
     final DateTimeUtils.PrecisionTime pt =
         DateTimeUtils.parsePrecisionDateTimeLiteral(s,
             Format.get().time, DateTimeUtils.UTC_ZONE, -1);
     if (pt == null) {
       throw SqlUtil.newContextException(pos,
-          RESOURCE.illegalLiteral("TIME", s,
+          RESOURCE.illegalLiteral(typeName.getSpaceName(), s,
               RESOURCE.badFormat(DateTimeUtils.TIME_FORMAT_STRING).str()));
     }
     final TimeString t = TimeString.fromCalendarFields(pt.getCalendar())
         .withFraction(pt.getFraction());
-    return SqlLiteral.createTime(t, pt.getPrecision(), pos);
+    return SqlLiteral.createTime(typeName, t, pt.getPrecision(), pos);
+  }
+
+  public static SqlTimeLiteral parseTimeLiteral(String s, SqlParserPos pos) {
+    return parseTimeLiteral(SqlTypeName.TIME, s, pos);
+  }
+
+  public static SqlTimeLiteral parseTimeWithLocalTimeZoneLiteral(
+      String s, SqlParserPos pos) {
+    return parseTimeLiteral(SqlTypeName.TIME_WITH_LOCAL_TIME_ZONE, s, pos);
   }
 
   public static SqlTimeTzLiteral parseTimeTzLiteral(

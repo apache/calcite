@@ -25,8 +25,8 @@ import static com.google.common.base.Preconditions.checkArgument;
 import static java.util.Objects.requireNonNull;
 
 /**
- * A SQL literal representing a TIME value, for example <code>TIME
- * '14:33:44.567'</code>.
+ * A SQL literal representing a TIME or TIME WITH LOCAL TIME ZONE value, for
+ * example <code>TIME '14:33:44.567'</code>.
  *
  * <p>Create values using {@link SqlLiteral#createTime}.
  */
@@ -34,9 +34,11 @@ public class SqlTimeLiteral extends SqlAbstractDateTimeLiteral {
   //~ Constructors -----------------------------------------------------------
 
   SqlTimeLiteral(TimeString t, int precision, boolean hasTimeZone,
-      SqlParserPos pos) {
-    super(t, hasTimeZone, SqlTypeName.TIME, precision, pos);
+      SqlTypeName typeName, SqlParserPos pos) {
+    super(t, hasTimeZone, typeName, precision, pos);
     checkArgument(this.precision >= 0);
+    checkArgument(typeName == SqlTypeName.TIME
+        || typeName == SqlTypeName.TIME_WITH_LOCAL_TIME_ZONE);
   }
 
   //~ Methods ----------------------------------------------------------------
@@ -47,11 +49,12 @@ public class SqlTimeLiteral extends SqlAbstractDateTimeLiteral {
   }
 
   @Override public SqlTimeLiteral clone(SqlParserPos pos) {
-    return new SqlTimeLiteral(getTime(), precision, hasTimeZone, pos);
+    return new SqlTimeLiteral(getTime(), precision, hasTimeZone,
+        getTypeName(), pos);
   }
 
   @Override public String toString() {
-    return "TIME '" + toFormattedString() + "'";
+    return getTypeName().getSpaceName() + " '" + toFormattedString() + "'";
   }
 
   /**
