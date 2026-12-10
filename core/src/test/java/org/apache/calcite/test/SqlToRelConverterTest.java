@@ -523,6 +523,13 @@ class SqlToRelConverterTest extends SqlToRelTestBase {
   }
 
   /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8014">[CALCITE-8014]
+   * AssertionError when validating a TIME WITH LOCAL TIME ZONE literal</a>. */
+  @Test void testTimeWithLocalTimeZoneLiteral() {
+    sql("select time with local time zone '03:04:05.123' from emp").ok();
+  }
+
+  /** Test case for
    * <a href="https://issues.apache.org/jira/browse/CALCITE-6115">[CALCITE-6115]
    * Interval type specifier with zero fractional second precision does not pass validation</a>.
    */

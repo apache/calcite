@@ -137,6 +137,10 @@ public class SqlNodeToRexConverterImpl implements SqlNodeToRexConverter {
       return rexBuilder.makeTimeLiteral(
           literal.getValueAs(TimeString.class),
           ((SqlTimeLiteral) literal).getPrec());
+    case TIME_WITH_LOCAL_TIME_ZONE:
+      return rexBuilder.makeTimeWithLocalTimeZoneLiteral(
+          literal.getValueAs(TimeString.class),
+          ((SqlTimeLiteral) literal).getPrec());
     case DATE:
       return rexBuilder.makeDateLiteral(literal.getValueAs(DateString.class));
 

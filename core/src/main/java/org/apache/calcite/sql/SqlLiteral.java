@@ -926,11 +926,20 @@ public class SqlLiteral extends SqlNode {
     return createTime(TimeString.fromCalendarFields(calendar), precision, pos);
   }
 
+  /** Creates a TIME or TIME WITH LOCAL TIME ZONE literal. */
+  public static SqlTimeLiteral createTime(
+      SqlTypeName typeName,
+      TimeString t,
+      int precision,
+      SqlParserPos pos) {
+    return new SqlTimeLiteral(t, precision, false, typeName, pos);
+  }
+
   public static SqlTimeLiteral createTime(
       TimeString t,
       int precision,
       SqlParserPos pos) {
-    return new SqlTimeLiteral(t, precision, false, pos);
+    return createTime(SqlTypeName.TIME, t, precision, pos);
   }
 
   public static SqlTimeTzLiteral createTime(

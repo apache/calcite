@@ -57,6 +57,8 @@ public class SqlUnknownLiteral extends SqlLiteral {
       return SqlParserUtil.parseDateLiteral(getValue(), pos);
     case TIME:
       return SqlParserUtil.parseTimeLiteral(getValue(), pos);
+    case TIME_WITH_LOCAL_TIME_ZONE:
+      return SqlParserUtil.parseTimeWithLocalTimeZoneLiteral(getValue(), pos);
     case TIME_TZ:
       return SqlParserUtil.parseTimeTzLiteral(getValue(), pos);
     case TIMESTAMP:
