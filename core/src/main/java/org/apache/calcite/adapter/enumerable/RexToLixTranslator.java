@@ -94,6 +94,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Supplier;
 
 import static org.apache.calcite.linq4j.tree.Expressions.constant;
@@ -155,6 +156,10 @@ public class RexToLixTranslator implements RexVisitor<RexToLixTranslator.Result>
 
   private final RexImplementorTable implementorTable;
 
+  /** Number of parameters of the lambdas that contain the code that this
+   * translator generates. */
+  private final int lambdaDepth;
+
   /**
    * Map from RexLiteral's variable name to its literal, which is often a
    * ({@link org.apache.calcite.linq4j.tree.ConstantExpression}))
@@ -192,7 +197,8 @@ public class RexToLixTranslator implements RexVisitor<RexToLixTranslator.Result>
       RexBuilder builder,
       SqlConformance conformance,
       @Nullable Function1<String, InputGetter> correlates,
-      RexImplementorTable implementorTable) {
+      RexImplementorTable implementorTable,
+      int lambdaDepth) {
     this.program = program; // may be null
     this.typeFactory = requireNonNull(typeFactory, "typeFactory");
     this.conformance = requireNonNull(conformance, "conformance");
@@ -203,6 +209,7 @@ public class RexToLixTranslator implements RexVisitor<RexToLixTranslator.Result>
     this.builder = requireNonNull(builder, "builder");
     this.correlates = correlates; // may be null
     this.implementorTable = requireNonNull(implementorTable, "implementorTable");
+    this.lambdaDepth = lambdaDepth;
   }
 
   /**
@@ -254,7 +261,7 @@ public class RexToLixTranslator implements RexVisitor<RexToLixTranslator.Result>
     }
     return new RexToLixTranslator(program, typeFactory, root, inputGetter,
         list, staticList, new RexBuilder(typeFactory), conformance, null,
-        implementorTable)
+        implementorTable, 0)
         .setCorrelates(correlates)
         .translateList(program.getProjectList(), storageTypes);
   }
@@ -281,7 +288,7 @@ public class RexToLixTranslator implements RexVisitor<RexToLixTranslator.Result>
     final RexToLixTranslator translator =
         new RexToLixTranslator(null, typeFactory, root, null, list,
             null, new RexBuilder(typeFactory), conformance, null,
-            RexImpTable.INSTANCE);
+            RexImpTable.INSTANCE, 0);
     return translator
         .translateTableFunction(rexCall, inputEnumerable, inputPhysType,
             outputPhysType);
@@ -294,7 +301,7 @@ public class RexToLixTranslator implements RexVisitor<RexToLixTranslator.Result>
     final ParameterExpression root = DataContext.ROOT;
     return new RexToLixTranslator(null, typeFactory, root, inputGetter, list,
         null, new RexBuilder(typeFactory), conformance, null,
-        RexImpTable.INSTANCE);
+        RexImpTable.INSTANCE, 0);
   }
 
   Expression translate(RexNode expr) {
@@ -1391,7 +1398,7 @@ public class RexToLixTranslator implements RexVisitor<RexToLixTranslator.Result>
     RexToLixTranslator translator =
         new RexToLixTranslator(program, typeFactory, root, inputGetter, list,
             null, new RexBuilder(typeFactory), conformance, null,
-            implementorTable);
+            implementorTable, 0);
     translator = translator.setCorrelates(correlates);
     return translator.translate(
         condition,
@@ -1412,7 +1419,8 @@ public class RexToLixTranslator implements RexVisitor<RexToLixTranslator.Result>
       return this;
     }
     return new RexToLixTranslator(program, typeFactory, root, inputGetter, list,
-        staticList, builder, conformance, correlates, implementorTable);
+        staticList, builder, conformance, correlates, implementorTable,
+        lambdaDepth);
   }
 
   public RexToLixTranslator setCorrelates(
@@ -1421,7 +1429,8 @@ public class RexToLixTranslator implements RexVisitor<RexToLixTranslator.Result>
       return this;
     }
     return new RexToLixTranslator(program, typeFactory, root, inputGetter, list,
-        staticList, builder, conformance, correlates, implementorTable);
+        staticList, builder, conformance, correlates, implementorTable,
+        lambdaDepth);
   }
 
   public Expression getRoot() {
@@ -1989,8 +1998,24 @@ public class RexToLixTranslator implements RexVisitor<RexToLixTranslator.Result>
   }
 
   @Override public Result visitLambda(RexLambda lambda) {
-    final RexNode expression = lambda.getExpression();
-    final List<RexLambdaRef> rexLambdaRefs = lambda.getParameters();
+    // Rename the parameters: a SQL name may not be a Java identifier, and a
+    // Java lambda may not redeclare a parameter of an enclosing lambda. A new
+    // name must be fresh (see RexLambda.withParameterNames); for example, it
+    // must not be "$lambda0" in x -> EXISTS(b, "$lambda0" -> "$lambda0" > x).
+    final int parameterCount = lambda.getParameters().size();
+    final Set<String> usedNames = lambda.getUsedNames();
+    final List<String> names = new ArrayList<>();
+    for (int i = 0; i < parameterCount; i++) {
+      final String prefix = "$lambda" + (lambdaDepth + i);
+      String name = prefix;
+      for (int k = 0; usedNames.contains(name); k++) {
+        name = prefix + "_" + k;
+      }
+      names.add(name);
+    }
+    final RexLambda renamed = lambda.withParameterNames(names);
+    final RexNode expression = renamed.getExpression();
+    final List<RexLambdaRef> rexLambdaRefs = renamed.getParameters();
 
     // Prepare parameter expressions for lambda expression
     final ParameterExpression[] parameterExpressions =
@@ -2008,7 +2033,10 @@ public class RexToLixTranslator implements RexVisitor<RexToLixTranslator.Result>
     }
 
     // Generate code for lambda expression body
-    final RexToLixTranslator exprTranslator = this.setBlock(new BlockBuilder());
+    final RexToLixTranslator exprTranslator =
+        new RexToLixTranslator(program, typeFactory, root, inputGetter,
+            new BlockBuilder(), staticList, builder, conformance, correlates,
+            implementorTable, lambdaDepth + parameterCount);
     final Result exprResult = expression.accept(exprTranslator);
     exprTranslator.list.add(
         Expressions.return_(null, exprResult.valueVariable));

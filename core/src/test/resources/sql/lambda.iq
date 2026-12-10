@@ -1069,3 +1069,54 @@ from (select a, b, "EXISTS"(b, z -> z > 1) as c
 (2 rows)
 
 !ok
+
+# [CALCITE-7996] Lambda parameter names leak in generated code
+#
+# The name of a lambda parameter does not have to be a Java identifier:
+# R1 uses a Java keyword, R2 a name with a space, and R3 two nested lambdas
+# whose parameters are named like Java keywords. R3 is true because 2 > 1.
+# Result validated with Spark 3.5.9 and DuckDB 2.0.0, with the translation
+# described for CALCITE-7933; Spark quotes the names with back-ticks.
+select "EXISTS"(a, "class" -> "class" > 1) as r1,
+  "EXISTS"(a, "my x" -> "my x" > 1) as r2,
+  "EXISTS"(a, "this" -> "EXISTS"(a, "int" -> "int" > "this")) as r3
+from (values (array[1, 2])) as t(a);
++------+------+------+
+| R1   | R2   | R3   |
++------+------+------+
+| true | true | true |
++------+------+------+
+(1 row)
+
+!ok
+
+# The lambda of C moves into the body of the lambda of R, and both lambdas
+# have a parameter X. C is true, because 2 > 1, thus R is true.
+# Result validated with Spark 3.5.9 and DuckDB 2.0.0.
+select "EXISTS"(a, x -> x > 0 and c) as r
+from (select a, "EXISTS"(b, x -> x > 1) as c
+      from (values (array[1], array[2])) as t(a, b)) as s;
++------+
+| R    |
++------+
+| true |
++------+
+(1 row)
+
+!ok
+
+# The inner lambda has a parameter named "$lambda0", a name that the
+# generated Java code could give to the parameter X of the outer lambda.
+# R is true because 2 > 1.
+# Result validated with Spark 3.5.9 and DuckDB 2.0.0; Spark quotes the name
+# with back-ticks.
+select "EXISTS"(a, x -> "EXISTS"(a, "$lambda0" -> "$lambda0" > x)) as r
+from (values (array[1, 2])) as t(a);
++------+
+| R    |
++------+
+| true |
++------+
+(1 row)
+
+!ok

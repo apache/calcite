@@ -1627,6 +1627,64 @@ class RexBuilderTest {
     assertThat(literal.digest, is("0L:(udt)NOT NULL"));
   }
 
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7996">[CALCITE-7996]
+   * Lambda parameter names leak in generated code</a>.
+   * A new name for a lambda parameter must be fresh; else it would capture
+   * references. Uses "w -&gt; EXISTS(b, x -&gt; x &gt; w)". */
+  @Test void testLambdaParameterFreshNames() {
+    final RelDataTypeFactory typeFactory =
+        new SqlTypeFactoryImpl(RelDataTypeSystem.DEFAULT);
+    final RexBuilder builder = new RexBuilder(typeFactory);
+    final RelDataType intType = typeFactory.createSqlType(SqlTypeName.INTEGER);
+    final RelDataType arrayType = typeFactory.createArrayType(intType, -1);
+    final RexNode b = builder.makeInputRef(arrayType, 0);
+    final RexLambdaRef w = new RexLambdaRef(0, "W", intType);
+    final RexLambdaRef x = new RexLambdaRef(0, "X", intType);
+    // In the scope of the inner lambda, W has index 1
+    final RexLambdaRef w1 = new RexLambdaRef(1, "W", intType);
+    final RexLambda inner =
+        (RexLambda) builder.makeLambdaCall(
+            builder.makeCall(SqlStdOperatorTable.GREATER_THAN, x, w1),
+            ImmutableList.of(x));
+    final RexLambda outer =
+        (RexLambda) builder.makeLambdaCall(
+            builder.makeCall(SqlLibraryOperators.EXISTS, b, inner),
+            ImmutableList.of(w));
+
+    // V is fresh: renaming W to V also renames the reference in "x > w"
+    assertThat(outer.withParameterNames(ImmutableList.of("V")),
+        hasToString("(V) -> EXISTS($0, (X) -> >(X, V))"));
+
+    // X is not fresh for the outer lambda: in "x > w", the parameter of the
+    // inner lambda would capture the renamed reference
+    final AssertionError e =
+        assertThrows(AssertionError.class, () ->
+            outer.withParameterNames(ImmutableList.of("X")));
+    assertThat(e.getMessage(),
+        is("Cannot rename lambda parameter W to X: the name is not fresh"));
+
+    // W is not fresh for the inner lambda: in "x > w", the renamed parameter
+    // would capture the reference to the parameter of the outer lambda
+    final AssertionError e2 =
+        assertThrows(AssertionError.class, () ->
+            inner.withParameterNames(ImmutableList.of("W")));
+    assertThat(e2.getMessage(),
+        is("Cannot rename lambda parameter X to W: the name is not fresh"));
+
+    // Two parameters cannot get the same name
+    final RexLambdaRef p = new RexLambdaRef(0, "P", intType);
+    final RexLambdaRef q = new RexLambdaRef(1, "Q", intType);
+    final RexLambda pq =
+        (RexLambda) builder.makeLambdaCall(
+            builder.makeCall(SqlStdOperatorTable.GREATER_THAN, p, q),
+            ImmutableList.of(p, q));
+    final AssertionError e3 =
+        assertThrows(AssertionError.class, () ->
+            pq.withParameterNames(ImmutableList.of("R", "R")));
+    assertThat(e3.getMessage(),
+        is("Cannot give the name R to two parameters of a lambda"));
+  }
 
   /** Test case for
    * <a href="https://issues.apache.org/jira/browse/CALCITE-5489">[CALCITE-5489]
