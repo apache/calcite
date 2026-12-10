@@ -10047,8 +10047,8 @@ public class SqlValidatorImpl implements SqlValidatorWithHints {
           selectItem =
               SqlStdOperatorTable.AS.createCall(SqlParserPos.ZERO,
                   SqlStdOperatorTable.COALESCE.createCall(SqlParserPos.ZERO,
-                      maybeCast(selectItem, type, type2),
-                      maybeCast(selectItem1, type1, type2)),
+                      maybeCast(stripAs(selectItem), type, type2),
+                      maybeCast(stripAs(selectItem1), type1, type2)),
                   new SqlIdentifier(name, SqlParserPos.ZERO));
           type = typeFactory.createTypeWithNullability(type2, nullable);
         }

@@ -6712,6 +6712,41 @@ public class SqlValidatorTest extends SqlValidatorTestCase {
   }
 
   /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8012">[CALCITE-8012]
+   * Parser cannot parse the rewritten SELECT * of a JOIN with USING or a NATURAL JOIN</a>. */
+  @Test void testJoinUsingStarExpansion() {
+    final String left = "SELECT COALESCE(`DEPT`.`DEPTNO`, `D2`.`DEPTNO`) AS `DEPTNO`,"
+        + " `DEPT`.`NAME`, `D2`.`NAME` AS `NAME0`\n"
+        + "FROM `CATALOG`.`SALES`.`DEPT` AS `DEPT`\n"
+        + "LEFT JOIN `CATALOG`.`SALES`.`DEPT` AS `D2` USING (`DEPTNO`)";
+    sql("select * from dept left join dept as d2 using (deptno)")
+        .withValidatorConfig(c -> c.withIdentifierExpansion(true))
+        .rewritesTo(left);
+    sql(left).withParserConfig(c -> c.withQuoting(Quoting.BACK_TICK)).ok();
+
+    final String natural = "SELECT COALESCE(`DEPT`.`DEPTNO`, `D2`.`DEPTNO`) AS `DEPTNO`,"
+        + " COALESCE(`DEPT`.`NAME`, `D2`.`NAME`) AS `NAME`\n"
+        + "FROM `CATALOG`.`SALES`.`DEPT` AS `DEPT`\n"
+        + "NATURAL INNER JOIN `CATALOG`.`SALES`.`DEPT` AS `D2`";
+    sql("select * from dept natural join dept as d2")
+        .withValidatorConfig(c -> c.withIdentifierExpansion(true))
+        .rewritesTo(natural);
+    sql(natural).withParserConfig(c -> c.withQuoting(Quoting.BACK_TICK)).ok();
+
+    final String threeWay = "SELECT COALESCE(COALESCE(`DEPT`.`DEPTNO`, `D2`.`DEPTNO`),"
+        + " `D3`.`DEPTNO`) AS `DEPTNO`,"
+        + " `DEPT`.`NAME`, `D2`.`NAME` AS `NAME0`, `D3`.`NAME` AS `NAME1`\n"
+        + "FROM `CATALOG`.`SALES`.`DEPT` AS `DEPT`\n"
+        + "INNER JOIN `CATALOG`.`SALES`.`DEPT` AS `D2` USING (`DEPTNO`)\n"
+        + "INNER JOIN `CATALOG`.`SALES`.`DEPT` AS `D3` USING (`DEPTNO`)";
+    sql("select * from dept join dept as d2 using (deptno)"
+        + " join dept as d3 using (deptno)")
+        .withValidatorConfig(c -> c.withIdentifierExpansion(true))
+        .rewritesTo(threeWay);
+    sql(threeWay).withParserConfig(c -> c.withQuoting(Quoting.BACK_TICK)).ok();
+  }
+
+  /** Test case for
    * <a href="https://issues.apache.org/jira/browse/CALCITE-7880">[CALCITE-7880]
    * Unqualified common column of JOIN USING has the left column's type,
    * so arithmetic on it can overflow</a>.
