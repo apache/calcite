@@ -19,25 +19,32 @@ package org.apache.calcite.sql;
 import org.apache.calcite.sql.parser.SqlParseException;
 import org.apache.calcite.sql.parser.SqlParser;
 import org.apache.calcite.sql.parser.SqlParserPos;
+import org.apache.calcite.sql.util.SqlShuttle;
 import org.apache.calcite.util.Litmus;
 import org.apache.calcite.util.TestUtil;
 import org.apache.calcite.util.Util;
 
 import com.google.common.base.Strings;
+import com.google.common.collect.ImmutableMap;
 
 import org.hamcrest.CustomTypeSafeMatcher;
 import org.hamcrest.Matcher;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.CoreMatchers.not;
+import static org.hamcrest.CoreMatchers.nullValue;
 import static org.hamcrest.CoreMatchers.sameInstance;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasSize;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -55,6 +62,36 @@ class SqlNodeTest {
         SqlNodeList.of(zero,
             Arrays.asList(SqlLiteral.createCharString("x", zero),
                 new SqlIdentifier("y", zero))));
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7879">[CALCITE-7879]
+   * SqlShuttle copies every SqlNodeList it visits, even when no element
+   * changes</a>. */
+  @Test void testShuttleCopiesNodeListOnlyWhenElementChanges() {
+    final SqlParserPos zero = SqlParserPos.ZERO;
+    final SqlParserPos pos = new SqlParserPos(1, 2);
+    final SqlNode a = new SqlIdentifier("a", zero);
+    final SqlNode b = new SqlIdentifier("b", zero);
+    final SqlNode c = new SqlIdentifier("c", zero);
+    final SqlNode x = new SqlIdentifier("x", zero);
+    final SqlNode y = new SqlIdentifier("y", zero);
+    final SqlNodeList list = SqlNodeList.of(pos, Arrays.asList(a, null, b, c));
+
+    assertThat(replace(list, ImmutableMap.of()), sameInstance(list));
+    assertThat(replace(list, ImmutableMap.of(a, x)),
+        contains(sameInstance(x), nullValue(), sameInstance(b), sameInstance(c)));
+    assertThat(replace(list, ImmutableMap.of(b, x)),
+        contains(sameInstance(a), nullValue(), sameInstance(x), sameInstance(c)));
+    assertThat(replace(list, ImmutableMap.of(c, x)),
+        contains(sameInstance(a), nullValue(), sameInstance(b), sameInstance(x)));
+    assertThat(replace(list, ImmutableMap.of(a, x, c, y)),
+        contains(sameInstance(x), nullValue(), sameInstance(b), sameInstance(y)));
+    assertThat(replace(list, Collections.singletonMap(b, null)),
+        contains(sameInstance(a), nullValue(), nullValue(), sameInstance(c)));
+    assertThat(replace(list, ImmutableMap.of(a, x)).getParserPosition(), is(pos));
+    assertThat(list,
+        contains(sameInstance(a), nullValue(), sameInstance(b), sameInstance(c)));
   }
 
   /**
@@ -143,6 +180,18 @@ class SqlNodeTest {
 
   private static SqlNode parseExpression(String sql) throws SqlParseException {
     return SqlParser.create(sql).parseExpression();
+  }
+
+  /** Visits a list with a shuttle that replaces the identifiers that are keys
+   * of a map with their values. */
+  private static SqlNodeList replace(SqlNodeList list,
+      Map<SqlNode, @Nullable SqlNode> replacements) {
+    final SqlShuttle shuttle = new SqlShuttle() {
+      @Override public @Nullable SqlNode visit(SqlIdentifier id) {
+        return replacements.getOrDefault(id, id);
+      }
+    };
+    return (SqlNodeList) list.accept(shuttle);
   }
 
   /** Compares a list to its own backing list. */
