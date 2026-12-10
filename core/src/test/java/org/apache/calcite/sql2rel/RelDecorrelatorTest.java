@@ -47,7 +47,6 @@ import org.apache.calcite.tools.Programs;
 import org.apache.calcite.tools.RelBuilder;
 import org.apache.calcite.tools.RuleSet;
 import org.apache.calcite.tools.RuleSets;
-import org.apache.calcite.util.Bug;
 import org.apache.calcite.util.Holder;
 import org.apache.calcite.util.TestUtil;
 
@@ -2644,8 +2643,7 @@ public class RelDecorrelatorTest {
    * <a href="https://issues.apache.org/jira/browse/CALCITE-7340">[CALCITE-7340]
    * The rules governing the use of CorrelationId values in plans are not fully
    * specified</a>. Each decorrelator rejects a plan that uses a variable that
-   * no node declares; RelDecorrelator only after
-   * {@link Bug#CALCITE_7961_FIXED}. */
+   * no node declares. */
   @Test void testDecorrelatorsRejectUseWithNoDeclaration() {
     final RelBuilder builder = RelBuilder.create(config().build());
     final Holder<RexCorrelVariable> notDeclared = Holder.empty();
@@ -2667,12 +2665,10 @@ public class RelDecorrelatorTest {
         + "    LogicalTableScan(table=[[scott, EMP]])\n";
     assertThat(plan, hasTree(planBefore));
 
-    if (Bug.CALCITE_7961_FIXED) {
-      final AssertionError e1 =
-          assertThrows(AssertionError.class,
-              () -> RelDecorrelator.decorrelateQuery(plan, builder));
-      assertThat(e1.getMessage(), containsString("$cor0 is used in LogicalFilter"));
-    }
+    final AssertionError e1 =
+        assertThrows(AssertionError.class,
+            () -> RelDecorrelator.decorrelateQuery(plan, builder));
+    assertThat(e1.getMessage(), containsString("$cor0 is used in LogicalFilter"));
     final AssertionError e2 =
         assertThrows(AssertionError.class,
             () -> TopDownGeneralDecorrelator.decorrelateQuery(plan, builder));

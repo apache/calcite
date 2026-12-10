@@ -160,13 +160,12 @@ import java.util.Set;
  *   <caption>Invariants of correlation variables</caption>
  *   <tr><th>Invariant</th><th>Rule</th></tr>
  *   <tr><td>1. Unique ids</td>
- *     <td>Different variables have different ids. However, a plan can contain
- *     one sub-plan in more than one position. Thus an id can be declared in
- *     two positions of a plan only if the declarations are <em>equal</em>.
- *     Equality can be: object identity (one Rel node that the plan
- *     reaches along two paths, i.e., the plan is a DAG), and {@link
- *     RelNode#deepEquals(Object)} (two Rel node objects with equal
- *     contents)</td></tr>
+ *     <td>Different variables have different ids. However, a plan can be a
+ *     DAG, which reaches one Rel node along two or more paths. Thus an id can
+ *     be declared in two positions of a plan only if the two positions hold
+ *     the same Rel node object. Two different Rel node objects must declare
+ *     different ids, also when their contents are equal (see
+ *     {@link RelNode#deepEquals(Object)})</td></tr>
  *   <tr><td>2. Used only within scope</td>
  *     <td>Each use of a variable is in the scope of the declaration of
  *     that variable. Thus a complete plan has no free variables, the left
@@ -480,7 +479,7 @@ public class CorrelateInvariantChecker {
     final Set<CorrelationId> declared = node.getVariablesSet();
     for (CorrelationId id : declared) {
       final RelNode previous = declarations.putIfAbsent(id, node);
-      if (previous != null && previous != node && !previous.deepEquals(node)) {
+      if (previous != null && previous != node) {
         // Invariant 1: unique ids
         violations.add(id + " is declared by "
             + describe(previous) + " and by " + describe(node));

@@ -92,7 +92,6 @@ import org.apache.calcite.sql.fun.SqlStdOperatorTable;
 import org.apache.calcite.tools.RelBuilder;
 import org.apache.calcite.tools.RelBuilderFactory;
 import org.apache.calcite.tools.RuleSet;
-import org.apache.calcite.util.Bug;
 import org.apache.calcite.util.Holder;
 import org.apache.calcite.util.ImmutableBitSet;
 import org.apache.calcite.util.Litmus;
@@ -254,9 +253,7 @@ public class RelDecorrelator implements ReflectiveVisitor {
       @Nullable RuleSet preDecorrelateRules) {
     // Make sure each correlateId is used only once in the plan
     final RelNode plan = DuplicateCorrelationIdRemover.makeIdsUnique(rootRel);
-    if (Bug.CALCITE_7961_FIXED) {
-      CorrelateInvariantChecker.isValid(plan, Litmus.THROW);
-    }
+    CorrelateInvariantChecker.isValid(plan, Litmus.THROW);
     final CorelMap corelMap = new CorelMapBuilder().build(plan);
     if (!corelMap.hasCorrelation()) {
       return plan;
@@ -293,9 +290,8 @@ public class RelDecorrelator implements ReflectiveVisitor {
 
     // Re-propagate the hints.
     newRootRel = RelOptUtil.propagateRelHints(newRootRel, true);
-    if (Bug.CALCITE_7961_FIXED && Bug.CALCITE_7962_FIXED) {
-      CorrelateInvariantChecker.isValid(newRootRel, Litmus.THROW);
-    }
+    // TODO: check invariant here
+    // CorrelateInvariantChecker.isValid(newRootRel, Litmus.THROW);
     return newRootRel;
   }
 

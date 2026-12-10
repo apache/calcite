@@ -280,15 +280,14 @@ class CorrelateInvariantCheckerTest {
     noViolations(plan);
   }
 
-  /** Invariant 1 permits two declarations of one id if they are equal: one
-   * node in two positions, or two nodes with equal contents. */
-  @Test void testEqualDeclarationsOfOneIdAreValid() {
+  /** Invariant 1 permits one node that declares an id in two positions of a
+   * plan (a DAG). */
+  @Test void testOneDeclarationInTwoPositionsIsValid() {
     final RelBuilder b = builder();
     final RexCorrelVariable v = variable(b, tableRowType(b, "DEPT"));
     final RelNode correlate = deptWithEmps(b, v, 1000);
     final RelNode sameNodeTwoTimes =
         b.push(correlate).push(correlate).union(true).build();
-    // The text of the plan is the same for the two cases
     final String expectedPlan = ""
         + "LogicalUnion(all=[true])\n"
         + "  LogicalCorrelate(correlation=[$cor0], joinType=[inner], requiredColumns=[{0}])\n"
@@ -301,13 +300,6 @@ class CorrelateInvariantCheckerTest {
         + "      LogicalTableScan(table=[[scott, EMP]])\n";
     assertThat(sameNodeTwoTimes, hasTree(expectedPlan));
     noViolations(sameNodeTwoTimes);
-
-    final RelNode equalCorrelate = deptWithEmps(b, v, 1000);
-    assertThat(equalCorrelate == correlate, is(false));
-    final RelNode twoEqualNodes =
-        b.push(correlate).push(equalCorrelate).union(true).build();
-    assertThat(twoEqualNodes, hasTree(expectedPlan));
-    noViolations(twoEqualNodes);
   }
 
   /** Two Correlates that are not equal declare the same id. */
@@ -332,6 +324,31 @@ class CorrelateInvariantCheckerTest {
     oneViolation(plan, "$cor0 is declared by LogicalCorrelate and by LogicalCorrelate");
     assertThat(CorrelateInvariantChecker.isValid(plan, Litmus.IGNORE),
         is(false));
+  }
+
+  /** Two different Correlate objects with equal contents declare the same
+   * id. {@link DuplicateCorrelationIdRemover#makeIdsUnique} gives the second
+   * one a new id. */
+  @Test void testInvariant1TwoEqualDeclarationsOfOneId() {
+    final RelBuilder b = builder();
+    final RexCorrelVariable v = variable(b, tableRowType(b, "DEPT"));
+    final RelNode correlate = deptWithEmps(b, v, 1000);
+    final RelNode equalCorrelate = deptWithEmps(b, v, 1000);
+    assertThat(equalCorrelate == correlate, is(false));
+    assertThat(equalCorrelate.deepEquals(correlate), is(true));
+    final RelNode plan = b.push(correlate).push(equalCorrelate).union(true).build();
+    final String expectedPlan = ""
+        + "  LogicalUnion(all=[true])\n"
+        + ">   LogicalCorrelate(correlation=[$cor0], joinType=[inner], requiredColumns=[{0}])\n"
+        + "      LogicalTableScan(table=[[scott, DEPT]])\n"
+        + "      LogicalFilter(condition=[AND(=($7, $cor0.DEPTNO), >($5, 1000))])\n"
+        + "        LogicalTableScan(table=[[scott, EMP]])\n"
+        + ">   LogicalCorrelate(correlation=[$cor0], joinType=[inner], requiredColumns=[{0}])\n"
+        + "      LogicalTableScan(table=[[scott, DEPT]])\n"
+        + "      LogicalFilter(condition=[AND(=($7, $cor0.DEPTNO), >($5, 1000))])\n"
+        + "        LogicalTableScan(table=[[scott, EMP]])\n";
+    assertThat(markedPlan(plan), is(expectedPlan));
+    oneViolation(plan, "$cor0 is declared by LogicalCorrelate and by LogicalCorrelate");
   }
 
   /** A plan uses a variable, and no node declares it. */

@@ -425,6 +425,38 @@ class DuplicateCorrelationIdRemoverTest {
     assertThat(makeIdsUnique(filter), sameInstance(filter));
   }
 
+  /** Two different Correlate objects with equal contents declare the same
+   * id. They are two declarations, so the second one gets a new id. One
+   * Correlate object in two positions (a DAG) is one declaration, and keeps
+   * its id. */
+  @Test void testEqualCorrelatesGetDifferentIds() {
+    final RelBuilder b = builder();
+    final RexCorrelVariable v = deptVariable(b, b.getCluster().createCorrel());
+    final RelNode correlate = deptWithEmps(b, v, 1000);
+    final RelNode dag = b.push(correlate).push(correlate).union(true).build();
+    noViolations(dag);
+    assertThat(makeIdsUnique(dag), sameInstance(dag));
+
+    final RelNode equalCorrelate = deptWithEmps(b, v, 1000);
+    assertThat(equalCorrelate.deepEquals(correlate), is(true));
+    final RelNode plan = b.push(correlate).push(equalCorrelate).union(true).build();
+    final RelNode renamed = makeIdsUnique(plan);
+    final String diff = ""
+        + "  LogicalUnion(all=[true])\n"
+        + "    LogicalCorrelate(correlation=[$cor0], joinType=[inner], requiredColumns=[{0}])\n"
+        + "      LogicalTableScan(table=[[scott, DEPT]])\n"
+        + "      LogicalFilter(condition=[AND(=($7, $cor0.DEPTNO), >($5, 1000))])\n"
+        + "        LogicalTableScan(table=[[scott, EMP]])\n"
+        + "-   LogicalCorrelate(correlation=[$cor0], joinType=[inner], requiredColumns=[{0}])\n"
+        + "+   LogicalCorrelate(correlation=[$cor1], joinType=[inner], requiredColumns=[{0}])\n"
+        + "      LogicalTableScan(table=[[scott, DEPT]])\n"
+        + "-     LogicalFilter(condition=[AND(=($7, $cor0.DEPTNO), >($5, 1000))])\n"
+        + "+     LogicalFilter(condition=[AND(=($7, $cor1.DEPTNO), >($5, 1000))])\n"
+        + "        LogicalTableScan(table=[[scott, EMP]])\n";
+    assertThat(renameDiff(plan, renamed), is(diff));
+    noViolations(renamed);
+  }
+
   /** The inner Correlate is in the left input of the outer Correlate, and
    * the two declare the same id. The outer Correlate keeps the id. The inner
    * Correlate, and the uses in its right input, get a new id. */
