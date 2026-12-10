@@ -82,6 +82,14 @@ public class RexSubQuery extends RexCall {
     return new RexSubQuery(type, op, nodes, rel);
   }
 
+  public static RexSubQuery all(RelNode rel, ImmutableList<RexNode> nodes,
+      SqlQuantifyOperator op) {
+    assert op.kind == SqlKind.ALL;
+
+    final RelDataType type = type(rel, nodes);
+    return new RexSubQuery(type, op, nodes, rel);
+  }
+
   static RelDataType type(RelNode rel, ImmutableList<RexNode> nodes) {
     assert rel.getRowType().getFieldCount() == nodes.size();
     final RelDataTypeFactory typeFactory = rel.getCluster().getTypeFactory();

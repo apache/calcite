@@ -900,6 +900,7 @@ public abstract class SqlImplementor {
         return new SqlDynamicParam(caseParam.getIndex(), POS);
 
       case IN:
+      case ALL:
       case SOME:
         if (rex instanceof RexSubQuery) {
           subQuery = (RexSubQuery) rex;
