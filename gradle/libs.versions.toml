@@ -1,0 +1,282 @@
+# Licensed to the Apache Software Foundation (ASF) under one or more
+# contributor license agreements.  See the NOTICE file distributed with
+# this work for additional information regarding copyright ownership.
+# The ASF licenses this file to you under the Apache License, Version 2.0
+# (the "License"); you may not use this file except in compliance with
+# the License.  You may obtain a copy of the License at
+#
+# http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+[versions]
+aggdesigner-algorithm = "6.1"
+apache-rat = "0.8.1"
+apiguardian-api = "1.1.2"
+arrow = "16.0.0"
+# The main build and the buildSrc ASM checker share this version.
+asm = "9.9.1"
+autostyle = "4.0.1"
+# For a local Avatica checkout, set -PlocalAvatica=<path>.
+avatica = "1.29.0"
+byte-buddy = "1.18.8"
+cassandra-all = "4.1.6"
+cassandra-java-driver-core = "4.18.1"
+cassandra-unit = "4.3.1.0"
+checkstyle = "8.28"
+chinook-data-hsqldb = "0.2"
+commons-codec = "1.16.0"
+commons-collections4 = "4.4"
+commons-dbcp2 = "2.11.0"
+commons-io = "2.15.0"
+commons-math3 = "3.6.1"
+commons-pool2 = "2.12.0"
+commons-text = "1.11.0"
+dependency-analysis = "0.71.0"
+dependency-check = "12.2.2"
+develocity-core = "4.5.1"
+develocity-custom-user-data = "2.8.0"
+# Later Elasticsearch versions have a Category X license.
+elasticsearch = "7.10.2"
+embedded-redis = "0.6"
+errorprone = "2.50.0"
+foodmart-data-hsqldb = "0.5"
+foodmart-data-json = "0.4"
+foodmart-queries = "0.4.1"
+foojay-resolver = "0.10.0"
+forbiddenapis = "3.10"
+geode-core = "1.15.1"
+gradle-errorprone = "5.1.0"
+gradle-jmh = "0.7.2"
+gradle-protobuf = "0.8.10"
+gradle-spotbugs = "2.0.0"
+# CI also tests Guava 21.0, the oldest supported version.
+guava = "33.4.8-jre"
+h2 = "2.1.210"
+hadoop = "3.4.3"
+hamcrest-date = "2.0.4"
+hamcrest-release = "2.1"
+hsqldb = "2.7.2"
+httpclient = "4.5.9"
+httpcore = "4.4.11"
+hutool-all = "5.8.23"
+idea-ext = "1.4.1"
+immutables = "2.8.8"
+innodb-java-reader = "1.0.10"
+jackson = "2.22.2"
+# The regression tests at https://github.com/wildfly/jandex use -Pjandex.version.
+jandex = "3.5.3"
+janino = "3.1.12"
+java-diff = "1.1.2"
+jcip-annotations = "1.0-1"
+jcommander = "1.72"
+jedis = "3.3.0"
+jetty = "9.4.46.v20220331"
+jmh = "1.12"
+jna-core = "5.14.0"
+jna-platform = "5.14.0"
+joda-time = "2.8.1"
+joou = "0.9.5"
+json-path = "2.10.0"
+json-smart = "2.6.0"
+jsoup = "1.11.3"
+jspecify = "1.0.1"
+jsr305 = "3.0.2"
+jts-core = "1.19.0"
+jts-io-common = "1.19.0"
+junit-bom = "5.10.5"
+junit4 = "4.13.2"
+kafka-clients = "2.1.1"
+kerby = "1.1.1"
+kotlin = "2.3.20"
+log4j2 = "2.25.4"
+mockito = "3.12.4"
+# 1.43.0 is the last release with Java 8 support.
+mongo-server = "1.43.0"
+mongodb-driver-sync = "4.10.2"
+mysql-connector-java = "5.1.20"
+natty = "0.13"
+nullaway = "0.14.4"
+ojdbc8 = "19.3.0.0"
+opencsv = "2.3"
+oshi-core = "6.4.9"
+pig = "0.16.0"
+postgresql = "9.3-1102-jdbc41"
+proj4j = "1.2.2"
+protobuf = "3.21.5"
+quidem = "0.12"
+scala-library = "2.10.3"
+scott-data-hsqldb = "0.2"
+servlet-api = "4.0.1"
+shadow = "5.1.0"
+sketches-core = "0.9.0"
+slf4j = "1.7.25"
+sonarqube = "3.5.0.2730"
+spark = "3.5.8"
+spotbugs = "3.1.11"
+sql-logic-test = "0.3"
+sqlline = "1.12.0"
+steelwheels-data-hsqldb = "0.2"
+testcontainers = "1.19.3"
+tpcds-hydromatic = "0.4"
+tpcds-teradata = "1.2"
+tpch = "1.0"
+uzaygezen-core = "0.2"
+vlsi-release-buildsrc = "1.52"
+vlsi-release-main = "3.0.2"
+xalan = "2.7.1"
+xerces-impl = "2.9.1"
+
+[libraries]
+aggdesigner-algorithm = { module = "net.hydromatic:aggdesigner-algorithm", version.ref = "aggdesigner-algorithm" }
+apiguardian-api = { module = "org.apiguardian:apiguardian-api", version.ref = "apiguardian-api" }
+arrow-jdbc = { module = "org.apache.arrow:arrow-jdbc", version.ref = "arrow" }
+arrow-memory-netty = { module = "org.apache.arrow:arrow-memory-netty", version.ref = "arrow" }
+arrow-vector = { module = "org.apache.arrow:arrow-vector", version.ref = "arrow" }
+asm-all = { module = "org.ow2.asm:asm-all", version.ref = "asm" }
+asm-analysis = { module = "org.ow2.asm:asm-analysis", version.ref = "asm" }
+asm-commons = { module = "org.ow2.asm:asm-commons", version.ref = "asm" }
+asm-core = { module = "org.ow2.asm:asm", version.ref = "asm" }
+asm-tree = { module = "org.ow2.asm:asm-tree", version.ref = "asm" }
+asm-util = { module = "org.ow2.asm:asm-util", version.ref = "asm" }
+avatica-core = { module = "org.apache.calcite.avatica:avatica-core", version.ref = "avatica" }
+avatica-server = { module = "org.apache.calcite.avatica:avatica-server", version.ref = "avatica" }
+byte-buddy = { module = "net.bytebuddy:byte-buddy", version.ref = "byte-buddy" }
+cassandra-all = { module = "org.apache.cassandra:cassandra-all", version.ref = "cassandra-all" }
+cassandra-java-driver-core = { module = "org.apache.cassandra:java-driver-core", version.ref = "cassandra-java-driver-core" }
+cassandra-unit = { module = "org.cassandraunit:cassandra-unit", version.ref = "cassandra-unit" }
+checkstyle = { module = "com.puppycrawl.tools:checkstyle", version.ref = "checkstyle" }
+chinook-data-hsqldb = { module = "net.hydromatic:chinook-data-hsqldb", version.ref = "chinook-data-hsqldb" }
+commons-codec = { module = "commons-codec:commons-codec", version.ref = "commons-codec" }
+commons-collections4 = { module = "org.apache.commons:commons-collections4", version.ref = "commons-collections4" }
+commons-dbcp2 = { module = "org.apache.commons:commons-dbcp2", version.ref = "commons-dbcp2" }
+commons-io = { module = "commons-io:commons-io", version.ref = "commons-io" }
+commons-math3 = { module = "org.apache.commons:commons-math3", version.ref = "commons-math3" }
+commons-pool2 = { module = "org.apache.commons:commons-pool2", version.ref = "commons-pool2" }
+commons-text = { module = "org.apache.commons:commons-text", version.ref = "commons-text" }
+elasticsearch-lang-painless = { module = "org.codelibs.elasticsearch.module:lang-painless", version.ref = "elasticsearch" }
+elasticsearch-rest-client = { module = "org.elasticsearch.client:elasticsearch-rest-client", version.ref = "elasticsearch" }
+elasticsearch-server = { module = "org.elasticsearch:elasticsearch", version.ref = "elasticsearch" }
+elasticsearch-transport-netty4-client = { module = "org.elasticsearch.plugin:transport-netty4-client", version.ref = "elasticsearch" }
+embedded-redis = { module = "com.github.kstyrc:embedded-redis", version.ref = "embedded-redis" }
+errorprone-annotations = { module = "com.google.errorprone:error_prone_annotations", version.ref = "errorprone" }
+errorprone-core = { module = "com.google.errorprone:error_prone_core", version.ref = "errorprone" }
+errorprone-type-annotations = { module = "com.google.errorprone:error_prone_type_annotations", version.ref = "errorprone" }
+foodmart-data-hsqldb = { module = "net.hydromatic:foodmart-data-hsqldb", version.ref = "foodmart-data-hsqldb" }
+foodmart-data-json = { module = "net.hydromatic:foodmart-data-json", version.ref = "foodmart-data-json" }
+foodmart-queries = { module = "net.hydromatic:foodmart-queries", version.ref = "foodmart-queries" }
+geode-core = { module = "org.apache.geode:geode-core", version.ref = "geode-core" }
+guava = { module = "com.google.guava:guava", version.ref = "guava" }
+h2 = { module = "com.h2database:h2", version.ref = "h2" }
+hadoop-client = { module = "org.apache.hadoop:hadoop-client", version.ref = "hadoop" }
+hadoop-common = { module = "org.apache.hadoop:hadoop-common", version.ref = "hadoop" }
+hamcrest-core = { module = "org.hamcrest:hamcrest-core", version.ref = "hamcrest-release" }
+hamcrest-date = { module = "org.exparity:hamcrest-date", version.ref = "hamcrest-date" }
+hamcrest-library = { module = "org.hamcrest:hamcrest-library", version.ref = "hamcrest-release" }
+hamcrest-unified = { module = "org.hamcrest:hamcrest", version.ref = "hamcrest-release" }
+hsqldb = { module = "org.hsqldb:hsqldb", version.ref = "hsqldb" }
+httpclient = { module = "org.apache.httpcomponents:httpclient", version.ref = "httpclient" }
+httpcore = { module = "org.apache.httpcomponents:httpcore", version.ref = "httpcore" }
+hutool-all = { module = "cn.hutool:hutool-all", version.ref = "hutool-all" }
+immutables-annotations = { module = "org.immutables:value-annotations", version.ref = "immutables" }
+immutables-processor = { module = "org.immutables:value", version.ref = "immutables" }
+innodb-java-reader = { module = "com.alibaba.database:innodb-java-reader", version.ref = "innodb-java-reader" }
+jackson-bom = { module = "com.fasterxml.jackson:jackson-bom", version.ref = "jackson" }
+jandex = { module = "org.jboss:jandex", version.ref = "jandex" }
+janino-commons-compiler = { module = "org.codehaus.janino:commons-compiler", version.ref = "janino" }
+janino-core = { module = "org.codehaus.janino:janino", version.ref = "janino" }
+java-diff = { module = "org.incava:java-diff", version.ref = "java-diff" }
+jcip-annotations = { module = "com.github.stephenc.jcip:jcip-annotations", version.ref = "jcip-annotations" }
+jcommander = { module = "com.beust:jcommander", version.ref = "jcommander" }
+jedis = { module = "redis.clients:jedis", version.ref = "jedis" }
+jetty-http = { module = "org.eclipse.jetty:jetty-http", version.ref = "jetty" }
+jetty-security = { module = "org.eclipse.jetty:jetty-security", version.ref = "jetty" }
+jetty-server = { module = "org.eclipse.jetty:jetty-server", version.ref = "jetty" }
+jetty-util = { module = "org.eclipse.jetty:jetty-util", version.ref = "jetty" }
+jmh-core = { module = "org.openjdk.jmh:jmh-core", version.ref = "jmh" }
+jmh-generator-annprocess = { module = "org.openjdk.jmh:jmh-generator-annprocess", version.ref = "jmh" }
+jna-core = { module = "net.java.dev.jna:jna", version.ref = "jna-core" }
+jna-platform = { module = "net.java.dev.jna:jna-platform", version.ref = "jna-platform" }
+joda-time = { module = "joda-time:joda-time", version.ref = "joda-time" }
+joou-java6 = { module = "org.jooq:joou-java-6", version.ref = "joou" }
+json-path = { module = "com.jayway.jsonpath:json-path", version.ref = "json-path" }
+json-smart = { module = "net.minidev:json-smart", version.ref = "json-smart" }
+jsoup = { module = "org.jsoup:jsoup", version.ref = "jsoup" }
+jspecify = { module = "org.jspecify:jspecify", version.ref = "jspecify" }
+jsr305 = { module = "com.google.code.findbugs:jsr305", version.ref = "jsr305" }
+jts-core = { module = "org.locationtech.jts:jts-core", version.ref = "jts-core" }
+jts-io-common = { module = "org.locationtech.jts.io:jts-io-common", version.ref = "jts-io-common" }
+junit-bom = { module = "org.junit:junit-bom", version.ref = "junit-bom" }
+junit4 = { module = "junit:junit", version.ref = "junit4" }
+kafka-clients = { module = "org.apache.kafka:kafka-clients", version.ref = "kafka-clients" }
+kerb-client = { module = "org.apache.kerby:kerb-client", version.ref = "kerby" }
+kerb-core = { module = "org.apache.kerby:kerb-core", version.ref = "kerby" }
+kerb-simplekdc = { module = "org.apache.kerby:kerb-simplekdc", version.ref = "kerby" }
+log4j2-api = { module = "org.apache.logging.log4j:log4j-api", version.ref = "log4j2" }
+log4j2-core = { module = "org.apache.logging.log4j:log4j-core", version.ref = "log4j2" }
+log4j2-slf4j-impl = { module = "org.apache.logging.log4j:log4j-slf4j-impl", version.ref = "log4j2" }
+mockito-core = { module = "org.mockito:mockito-core", version.ref = "mockito" }
+mongo-server-all = { module = "de.bwaldvogel:mongo-java-server", version.ref = "mongo-server" }
+mongo-server-core = { module = "de.bwaldvogel:mongo-java-server-core", version.ref = "mongo-server" }
+mongo-server-memory-backend = { module = "de.bwaldvogel:mongo-java-server-memory-backend", version.ref = "mongo-server" }
+mongodb-driver-sync = { module = "org.mongodb:mongodb-driver-sync", version.ref = "mongodb-driver-sync" }
+mysql-connector-java = { module = "mysql:mysql-connector-java", version.ref = "mysql-connector-java" }
+natty = { module = "com.joestelmach:natty", version.ref = "natty" }
+nullaway = { module = "com.uber.nullaway:nullaway", version.ref = "nullaway" }
+ojdbc8 = { module = "com.oracle.ojdbc:ojdbc8", version.ref = "ojdbc8" }
+opencsv = { module = "net.sf.opencsv:opencsv", version.ref = "opencsv" }
+oshi-core = { module = "com.github.oshi:oshi-core", version.ref = "oshi-core" }
+pig-core = { module = "org.apache.pig:pig", version.ref = "pig" }
+pig-unit = { module = "org.apache.pig:pigunit", version.ref = "pig" }
+postgresql = { module = "org.postgresql:postgresql", version.ref = "postgresql" }
+proj4j-core = { module = "org.locationtech.proj4j:proj4j", version.ref = "proj4j" }
+proj4j-epsg = { module = "org.locationtech.proj4j:proj4j-epsg", version.ref = "proj4j" }
+protobuf-java = { module = "com.google.protobuf:protobuf-java", version.ref = "protobuf" }
+quidem = { module = "net.hydromatic:quidem", version.ref = "quidem" }
+scala-library = { module = "org.scala-lang:scala-library", version.ref = "scala-library" }
+scott-data-hsqldb = { module = "net.hydromatic:scott-data-hsqldb", version.ref = "scott-data-hsqldb" }
+servlet-api = { module = "javax.servlet:javax.servlet-api", version.ref = "servlet-api" }
+sketches-core = { module = "com.yahoo.datasketches:sketches-core", version.ref = "sketches-core" }
+slf4j-api = { module = "org.slf4j:slf4j-api", version.ref = "slf4j" }
+slf4j-log4j12 = { module = "org.slf4j:slf4j-log4j12", version.ref = "slf4j" }
+spark-core-scala213 = { module = "org.apache.spark:spark-core_2.13", version.ref = "spark" }
+spotbugs = { module = "com.github.spotbugs:spotbugs", version.ref = "spotbugs" }
+sql-logic-test = { module = "net.hydromatic:sql-logic-test", version.ref = "sql-logic-test" }
+sqlline = { module = "sqlline:sqlline", version.ref = "sqlline" }
+steelwheels-data-hsqldb = { module = "net.hydromatic:steelwheels-data-hsqldb", version.ref = "steelwheels-data-hsqldb" }
+testcontainers = { module = "org.testcontainers:testcontainers", version.ref = "testcontainers" }
+tpcds-hydromatic = { module = "net.hydromatic:tpcds", version.ref = "tpcds-hydromatic" }
+tpcds-teradata = { module = "com.teradata.tpcds:tpcds", version.ref = "tpcds-teradata" }
+tpch = { module = "io.prestosql.tpch:tpch", version.ref = "tpch" }
+uzaygezen-core = { module = "com.google.uzaygezen:uzaygezen-core", version.ref = "uzaygezen-core" }
+xalan = { module = "xalan:xalan", version.ref = "xalan" }
+xerces-impl = { module = "xerces:xercesImpl", version.ref = "xerces-impl" }
+
+[plugins]
+apache-rat = { id = "org.nosphere.apache.rat", version.ref = "apache-rat" }
+autostyle = { id = "com.github.autostyle", version.ref = "autostyle" }
+buildsrc-vlsi-gradle-extensions = { id = "com.github.vlsi.gradle-extensions", version.ref = "vlsi-release-buildsrc" }
+dependency-analysis = { id = "com.autonomousapps.dependency-analysis", version.ref = "dependency-analysis" }
+dependency-check = { id = "org.owasp.dependencycheck", version.ref = "dependency-check" }
+develocity-core = { id = "com.gradle.develocity", version.ref = "develocity-core" }
+develocity-custom-user-data = { id = "com.gradle.common-custom-user-data-gradle-plugin", version.ref = "develocity-custom-user-data" }
+errorprone = { id = "net.ltgt.errorprone", version.ref = "gradle-errorprone" }
+foojay-resolver = { id = "org.gradle.toolchains.foojay-resolver-convention", version.ref = "foojay-resolver" }
+forbiddenapis = { id = "de.thetaphi.forbiddenapis", version.ref = "forbiddenapis" }
+idea-ext = { id = "org.jetbrains.gradle.plugin.idea-ext", version.ref = "idea-ext" }
+jmh = { id = "me.champeau.jmh", version.ref = "gradle-jmh" }
+kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
+protobuf = { id = "com.google.protobuf", version.ref = "gradle-protobuf" }
+shadow = { id = "com.github.johnrengelman.shadow", version.ref = "shadow" }
+sonarqube = { id = "org.sonarqube", version.ref = "sonarqube" }
+spotbugs = { id = "com.github.spotbugs", version.ref = "gradle-spotbugs" }
+vlsi-crlf = { id = "com.github.vlsi.crlf", version.ref = "vlsi-release-main" }
+vlsi-gradle-extensions = { id = "com.github.vlsi.gradle-extensions", version.ref = "vlsi-release-main" }
+vlsi-ide = { id = "com.github.vlsi.ide", version.ref = "vlsi-release-main" }
+vlsi-jandex = { id = "com.github.vlsi.jandex", version.ref = "vlsi-release-main" }
+vlsi-license-gather = { id = "com.github.vlsi.license-gather", version.ref = "vlsi-release-main" }
+vlsi-stage-vote-release = { id = "com.github.vlsi.stage-vote-release", version.ref = "vlsi-release-main" }

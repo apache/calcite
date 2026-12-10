@@ -242,9 +242,9 @@ tasks.validateBeforeBuildingReleaseArtifacts {
     dependsOn(rat)
 }
 
-val String.v: String get() = rootProject.extra["$this.version"] as String
+val catalog = libs
 
-val buildVersion = "calcite".v + releaseParams.snapshotSuffix
+val buildVersion = providers.gradleProperty("calcite.version").get() + releaseParams.snapshotSuffix
 
 println("Building Apache Calcite $buildVersion")
 
@@ -605,7 +605,7 @@ allprojects {
                     include("**/*.xsd", "**/*.xsl", "**/*.xml")
                     include("**/*.fmpp", "**/*.ftl", "**/*.jj")
                     // Autostyle does not support gitignore yet https://github.com/autostyle/autostyle/issues/13
-                    exclude("bin/**", "out/**", "target/**", "gradlew*")
+                    exclude("**/.gradle/**", "**/build/**", "bin/**", "out/**", "target/**", "gradlew*")
                     exclude(rootDir.resolve(".ratignore").readLines())
                 }
                 license()
@@ -649,7 +649,7 @@ allprojects {
         // This will be config_loc in Checkstyle (checker.xml)
         val configLoc = File(rootDir, "src/main/config/checkstyle")
         checkstyle {
-            toolVersion = "checkstyle".v
+            toolVersion = catalog.versions.checkstyle.get()
             isShowViolations = true
             configDirectory.set(configLoc)
             configFile = configDirectory.get().file("checker.xml").asFile
@@ -774,7 +774,7 @@ allprojects {
             apply(plugin = "com.github.vlsi.jandex")
 
             project.configure<com.github.vlsi.jandex.JandexExtension> {
-                toolVersion.set("jandex".v)
+                toolVersion.set(catalog.versions.jandex)
                 skipIndexFileGeneration()
             }
         }
@@ -908,21 +908,20 @@ allprojects {
         if (enableSpotBugs) {
             apply(plugin = "com.github.spotbugs")
             spotbugs {
-                toolVersion = "spotbugs".v
+                toolVersion = catalog.versions.spotbugs.get()
                 reportLevel = "high"
                 //  excludeFilter = file("$rootDir/src/main/config/spotbugs/spotbugs-filter.xml")
                 // By default spotbugs verifies TEST classes as well, and we do not want that
                 this.sourceSets = listOf(sourceSets["main"])
             }
             dependencies {
-                // Parenthesis are needed here: https://github.com/gradle/gradle/issues/9248
-                (constraints) {
-                    "spotbugs"("org.ow2.asm:asm:${"asm".v}")
-                    "spotbugs"("org.ow2.asm:asm-all:${"asm".v}")
-                    "spotbugs"("org.ow2.asm:asm-analysis:${"asm".v}")
-                    "spotbugs"("org.ow2.asm:asm-commons:${"asm".v}")
-                    "spotbugs"("org.ow2.asm:asm-tree:${"asm".v}")
-                    "spotbugs"("org.ow2.asm:asm-util:${"asm".v}")
+                constraints {
+                    spotbugs(catalog.asm.core)
+                    spotbugs(catalog.asm.all)
+                    spotbugs(catalog.asm.analysis)
+                    spotbugs(catalog.asm.commons)
+                    spotbugs(catalog.asm.tree)
+                    spotbugs(catalog.asm.util)
                 }
             }
         }
@@ -944,8 +943,9 @@ allprojects {
         if (enableErrorprone) {
             apply(plugin = "net.ltgt.errorprone")
             dependencies {
-                "errorprone"("com.google.errorprone:error_prone_core:${"errorprone".v}")
-                "errorprone"("com.uber.nullaway:nullaway:${"nullaway".v}")
+                val errorprone by configurations
+                errorprone(catalog.errorprone.core)
+                errorprone(catalog.nullaway)
                 "annotationProcessor"("com.google.guava:guava-beta-checker:1.0")
             }
             tasks.withType<JavaCompile>().configureEach {
@@ -1133,7 +1133,9 @@ allprojects {
                 passProperty("user.language", "TR")
                 passProperty("user.country", "tr")
                 passProperty("user.timezone", "UTC")
-                passProperty("calcite.avatica.version", props.string("calcite.avatica.version"))
+                val avaticaVersion = providers.systemProperty("calcite.avatica.version")
+                    .orElse(catalog.versions.avatica)
+                systemProperty("calcite.avatica.version", avaticaVersion.get())
                 passProperty("gradle.rootDir", rootDir.toString())
                 systemProperty("calcite.model.classes.allowed", "org.,java.lang.")
                 val props = System.getProperties()
