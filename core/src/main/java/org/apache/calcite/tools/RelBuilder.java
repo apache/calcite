@@ -2647,19 +2647,6 @@ public class RelBuilder {
         new Registrar(fields(), peek().getRowType().getFieldNames());
     final ImmutableBitSet groupSet =
         ImmutableBitSet.of(registrar.registerExpressions(groupKey.nodes));
-    if (alreadyUnique(aggCalls, groupKey, groupSet, registrar.extraNodes)) {
-      final List<RexNode> nodes = new ArrayList<>(fields(groupSet));
-      aggCalls.forEach(c -> {
-        final AggregateCall call = c.aggregateCall();
-        final SqlStaticAggFunction staticFun =
-            call.getAggregation().unwrapOrThrow(SqlStaticAggFunction.class);
-        final RexNode node =
-            staticFun.constant(getRexBuilder(), groupSet, ImmutableList.of(), call);
-        nodes.add(aliasMaybe(requireNonNull(node, "node"), call.getName()));
-      });
-      return project(nodes);
-    }
-
     ImmutableList<ImmutableBitSet> groupSets;
     if (groupKey.nodeLists != null) {
       final int sizeBefore = registrar.extraNodes.size();
@@ -2691,6 +2678,19 @@ public class RelBuilder {
       groupSets = ImmutableList.of(groupSet);
     }
 
+    if (alreadyUnique(aggCalls, groupSet, groupSets, registrar.extraNodes)) {
+      final List<RexNode> nodes = new ArrayList<>(fields(groupSet));
+      aggCalls.forEach(c -> {
+        final AggregateCall call = c.aggregateCall();
+        final SqlStaticAggFunction staticFun =
+            call.getAggregation().unwrapOrThrow(SqlStaticAggFunction.class);
+        final RexNode node =
+            staticFun.constant(getRexBuilder(), groupSet, ImmutableList.of(), call);
+        nodes.add(aliasMaybe(requireNonNull(node, "node"), call.getName()));
+      });
+      return project(nodes);
+    }
+
     aggCalls.forEach(aggCall -> aggCall.register(registrar));
     project(registrar.extraNodes);
     rename(registrar.names);
@@ -2700,8 +2700,9 @@ public class RelBuilder {
     for (AggCallPlus aggCall : aggCalls) {
       AggregateCall aggregateCall =
           aggCall.aggregateCall(registrar, groupSets.contains(ImmutableBitSet.of()), r);
-      if (groupSets.size() <= 1) {
-        aggregateCall = removeRedundantAggregateDistinct(aggregateCall, groupSet, r);
+      if (groupSets.size() == 1) {
+        aggregateCall =
+            removeRedundantAggregateDistinct(aggregateCall, groupSets.get(0), r);
       }
       aggregateCalls.add(aggregateCall);
     }
@@ -2844,8 +2845,11 @@ public class RelBuilder {
    * <p>{@link AggregateRemoveRule} does something similar, but also handles
    * {@link org.apache.calcite.sql.SqlSingletonAggFunction} calls. */
   private boolean alreadyUnique(List<AggCallPlus> aggCallList,
-      GroupKeyImpl groupKey, ImmutableBitSet groupSet,
+      ImmutableBitSet groupSet, ImmutableList<ImmutableBitSet> groupSets,
       List<RexNode> extraNodes) {
+    // A Project cannot set to NULL the keys that are not in a group set
+    final boolean simple =
+        Aggregate.Group.induce(groupSet, groupSets) == Aggregate.Group.SIMPLE;
     final RelMetadataQuery mq = peek().getCluster().getMetadataQuery();
     if (aggCallList.isEmpty() && groupSet.isEmpty()) {
       // We can't remove "GROUP BY ()" if there's a chance the rel could be
@@ -2865,7 +2869,7 @@ public class RelBuilder {
       final Boolean unique = mq.areColumnsUnique(peek(), groupSet);
       if (unique != null && unique
           && !config.aggregateUnique()
-          && groupKey.isSimple()) {
+          && simple) {
         // Rel is already unique.
         return true;
       }
@@ -2875,7 +2879,7 @@ public class RelBuilder {
     final Double maxRowCount = mq.getMaxRowCount(peek());
     return maxRowCount != null && maxRowCount <= 1D
         && !config.aggregateUnique()
-        && groupKey.isSimple();
+        && simple;
   }
 
   /** Creates an {@link Aggregate} with a set of hybrid expressions represented
@@ -4628,10 +4632,6 @@ public class RelBuilder {
       return Objects.equals(this.alias, alias)
           ? this
           : new GroupKeyImpl(nodes, nodeLists, alias);
-    }
-
-    boolean isSimple() {
-      return nodeLists == null || nodeLists.size() == 1;
     }
   }
 
