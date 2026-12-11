@@ -5291,6 +5291,10 @@ public class SqlToRelConverter {
     for (String name : qualified.suffix()) {
       if (e == e0.left && e0.right != null) {
         e = e0.right.apply(e, name);
+        if (e instanceof RexInputRef) {
+          // adjust the type to account for nulls introduced by outer joins
+          e = adjustInputRef(bb, (RexInputRef) e);
+        }
       } else {
         final boolean caseSensitive = true; // name already fully-qualified
         if (identifier.isStar() && bb.scope instanceof MatchRecognizeScope) {
