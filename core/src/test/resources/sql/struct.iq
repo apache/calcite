@@ -455,4 +455,38 @@ select coalesce(t.r, ROW(9, 9)) as v from (select ROW(1, 2) as r) as t;
 
 !ok
 
+# [CALCITE-8016] Validator and SqlToRelConverter compute different types for
+# a nullable ROW with NOT NULL fields
+select cast(null as row(b row(c int)) array)[1] as x;
++---+
+| X |
++---+
+|   |
++---+
+(1 row)
+
+!ok
+
+select (a[1]).b as y
+from (select cast(null as row(b row(c int)) array) as a);
++---+
+| Y |
++---+
+|   |
++---+
+(1 row)
+
+!ok
+
+select t.x.b as y
+from (select cast(null as row(b row(c int)) array)[1] as x) as t;
++---+
+| Y |
++---+
+|   |
++---+
+(1 row)
+
+!ok
+
 # End struct.iq
