@@ -18,6 +18,7 @@
 .gradle
 /**/target
 /**/build
+/build-logic/.kotlin/
 /site/.jekyll-cache
 
 # VSCode and plugins

@@ -30,6 +30,7 @@ import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 import net.ltgt.gradle.errorprone.errorprone
+import org.apache.calcite.buildlogic.CalciteJavaToolchains
 import org.apache.calcite.buildtools.asmchecker.AsmCheckerTask
 import org.apache.calcite.buildtools.buildext.dsl.ParenthesisBalancer
 import org.gradle.api.artifacts.transform.CacheableTransform
@@ -55,6 +56,7 @@ plugins {
     checkstyle
     id("calcite.asmchecker")
     calcite.buildext
+    id("calcite.java-toolchains")
     jacoco
     id("jacoco-report-aggregation")
     id("com.github.autostyle")
@@ -174,8 +176,7 @@ val skipJavadoc by props()
 val enableMavenLocal by props()
 val enableGradleMetadata by props()
 val werror by props(true) // treat javac warnings as errors
-// JDK that compiles the code; the bytecode still targets Java 8 via --release 8
-val jdkBuildVersion = props.int("jdkBuildVersion", 25)
+val calciteToolchains = the<CalciteJavaToolchains>()
 // Inherited from stage-vote-release-plugin: skipSign, useGpgCmd
 // Inherited from gradle-extensions-plugin: slowSuiteLogThreshold=0L, slowTestLogThreshold=2000L
 
@@ -200,20 +201,6 @@ val hepLargePlanModeTestIncludes = mapOf(
         "**/org/apache/calcite/sql2rel/TpcdsSqlToRelTest.class"
     )
 )
-
-// Java versions prior to 1.8.0u202 have known issues that cause invalid bytecode in certain patterns
-// of annotation usage.
-// So we require at least 1.8.0u202
-System.getProperty("java.version").let { version ->
-    version.takeIf { it.startsWith("1.8.0_") }
-        ?.removePrefix("1.8.0_")
-        ?.toIntOrNull()
-        ?.let {
-            require(it >= 202) {
-                "Apache Calcite requires Java 1.8.0u202 or later. The current Java version is $version"
-            }
-        }
-}
 
 ide {
     copyrightToAsf()
@@ -430,7 +417,7 @@ val sqllineClasspath by configurations.creating {
     attributes {
         attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage.JAVA_RUNTIME))
         attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(LibraryElements.CLASSES_AND_RESOURCES))
-        attribute(TargetJvmVersion.TARGET_JVM_VERSION_ATTRIBUTE, JavaVersion.current().majorVersion.toInt())
+        attribute(TargetJvmVersion.TARGET_JVM_VERSION_ATTRIBUTE, calciteToolchains.testJavaVersion)
         attribute(Bundling.BUNDLING_ATTRIBUTE, objects.named(Bundling.EXTERNAL))
     }
 }
@@ -595,6 +582,7 @@ allprojects {
         apply(plugin = "com.github.autostyle")
         configure<com.github.autostyle.gradle.AutostyleExtension> {
             kotlinGradle {
+                filter.exclude("build-logic/.gradle/**", "build-logic/build/**")
                 license()
                 ktlint()
             }
@@ -605,7 +593,7 @@ allprojects {
                     include("**/*.xsd", "**/*.xsl", "**/*.xml")
                     include("**/*.fmpp", "**/*.ftl", "**/*.jj")
                     // Autostyle does not support gitignore yet https://github.com/autostyle/autostyle/issues/13
-                    exclude("bin/**", "out/**", "target/**", "gradlew*")
+                    exclude("**/.gradle/**", "**/build/**", "bin/**", "out/**", "target/**", "gradlew*")
                     exclude(rootDir.resolve(".ratignore").readLines())
                 }
                 license()
@@ -620,6 +608,11 @@ allprojects {
                 endWithNewline()
             }
             if (project == rootProject) {
+                kotlin {
+                    filter.include("build-logic/src/main/kotlin/**/*.kt")
+                    license()
+                    ktlint()
+                }
                 // Spotless does not exclude subprojects when using target(...)
                 // So **/*.md is enough to scan all the md files in the codebase
                 // See https://github.com/diffplug/spotless/issues/468
@@ -726,7 +719,7 @@ allprojects {
                 header = "<b>Apache Calcite</b>"
                 bottom =
                     "Copyright &copy; 2012-$lastEditYear Apache Software Foundation. All Rights Reserved."
-                if (JavaVersion.current() >= JavaVersion.VERSION_1_9) {
+                if (calciteToolchains.buildJavaVersion >= 9) {
                     addBooleanOption("html5", true)
                     links("https://docs.oracle.com/en/java/javase/17/docs/api/")
                 } else {
@@ -1086,12 +1079,6 @@ allprojects {
             }
 
             configureEach<JavaCompile> {
-                javaCompiler.set(
-                    project.the<JavaToolchainService>().compilerFor {
-                        languageVersion.set(JavaLanguageVersion.of(jdkBuildVersion))
-                    }
-                )
-                options.release.set(8)
                 options.encoding = "UTF-8"
                 options.compilerArgs.add("-Xlint:deprecation")
                 // JDK 1.8 is deprecated https://bugs.openjdk.org/browse/JDK-8173605

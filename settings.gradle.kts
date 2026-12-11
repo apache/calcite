@@ -63,6 +63,10 @@ plugins {
 // Note: it cannot be inferred from the directory name as developer might clone Calcite to calcite_tmp folder
 rootProject.name = "calcite"
 
+includeBuild("build-logic") {
+    name = "calcite-conventions"
+}
+
 include(
     "bom",
     "release",

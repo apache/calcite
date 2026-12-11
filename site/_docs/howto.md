@@ -31,10 +31,9 @@ adapters.
 
 ## Building from a source distribution
 
-Prerequisite is Java (JDK 8, 11, 17, 21 or 24)
-and Gradle (version 8.14.8) on your path.
-The build compiles the code with JDK 25;
-see [the JDK that compiles Calcite](#the-jdk-that-compiles-calcite).
+Use Gradle 9.9.3 and JDK 21 on your path.
+Gradle requires JDK 17 or later to run, and Calcite uses JDK 25 for compilation
+and Javadoc. See [the JDK that compiles Calcite](#the-jdk-that-compiles-calcite).
 
 Unpack the source distribution `.tar.gz` file,
 `cd` to the root directory of the unpacked source,
@@ -52,10 +51,9 @@ tests  (but you should use the `gradle` command rather than
 
 ## Building from Git
 
-Prerequisites are git
-and Java (JDK 8, 11, 17, 21 or 24) on your path.
-The build compiles the code with JDK 25;
-see [the JDK that compiles Calcite](#the-jdk-that-compiles-calcite).
+Install Git and JDK 21. Gradle requires JDK 17 or later to run,
+and Calcite uses JDK 25 for compilation and Javadoc.
+See [the JDK that compiles Calcite](#the-jdk-that-compiles-calcite).
 
 Create a local copy of the GitHub repository,
 `cd` to its root directory,
@@ -82,27 +80,26 @@ tests.
 
 ## The JDK that compiles Calcite
 
-Gradle compiles Calcite with JDK 25 (the `jdkBuildVersion` property selects it)
-and passes `--release 8` to `javac`,
+Gradle uses the build toolchain for compilation and Javadoc.
+The default toolchain is JDK 25. Gradle passes `--release 8` to `javac`,
 so the classes run on Java 8 and use only the Java 8 API.
-Tests, javadoc, and other tasks that run Java use the JDK that runs Gradle,
-so `JAVA_HOME` selects the JDK the tests run on.
+Use JDK 21 to run Gradle for a full build. The bundled Kotlin formatter
+fails on JDK 25. By default, tests use the JDK that runs Gradle.
 
 Gradle finds JDK 25 when it is installed in a standard location,
 or in a directory listed in `org.gradle.java.installations.paths`
-(see [toolchain auto-detection](https://docs.gradle.org/8.14.8/userguide/toolchains.html#sec:auto_detection)).
-Otherwise, Gradle downloads it.
-The download works only when Gradle runs on Java 11 or later,
-so if you run Gradle on Java 8, install JDK 25 yourself.
-Without it, compilation fails with:
+(see [toolchain auto-detection](https://docs.gradle.org/current/userguide/toolchains.html#sec:auto_detection)).
+Gradle can download a matching toolchain when auto-provisioning is enabled.
 
-{% highlight text %}
-Cannot find a Java installation on your machine (...) matching: {languageVersion=25, vendor=any vendor, implementation=vendor-specific, nativeImageCapable=false}. Some toolchain resolvers had internal failures: foojay (Requesting vendor list failed: error code: 1010
-{% endhighlight %}
-
-* `-PjdkBuildVersion=N` (integer, default `25`) selects the major version of
-  the JDK that compiles the code.
+* `-PjdkBuildVersion=N` (integer, default `25`) selects the JDK version for
+  compilation and Javadoc.
   CI runs Error Prone and NullAway (`-PenableErrorprone`) with the default, `25`.
+* `-PjdkTestVersion=N` selects the major version of the test toolchain.
+  For Java 8, use update 202 or later.
+* `-PjdkTestVendor=vendor` selects a vendor for the test toolchain.
+  If you specify only a vendor, Gradle uses its own JDK's major version.
+  For example, use `./gradlew test -PjdkTestVersion=8 -PjdkTestVendor=zulu`
+  to run tests on Azul Zulu JDK 8.
 * `-Porg.gradle.java.installations.auto-download=false`, also accepted in
   `gradle.properties`, makes the build fail instead of downloading a JDK.
   The error then ends with `Toolchain auto-provisioning is not enabled.`
@@ -122,7 +119,7 @@ For more information about Gradle, check the following links:
 
 ## Upgrade Gradle and the Gradle Wrapper
 
-Gradle's [documentation](https://docs.gradle.org/current/userguide/upgrading_version_8.html)
+Gradle's [documentation](https://docs.gradle.org/current/userguide/upgrading_major_version_9.html)
 provides detailed information about how to upgrade Gradle. Here is a list of steps:
 
 1. Run `./gradlew help --warning-mode=all` to find out whether you are

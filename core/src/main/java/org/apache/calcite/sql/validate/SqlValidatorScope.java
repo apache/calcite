@@ -209,10 +209,9 @@ public interface SqlValidatorScope {
   @Nullable SqlValidatorNamespace getTableNamespace(List<String> names);
 
   /**
-   * Looks up a table in this scope from its name. If found, calls
-   * {@link Resolved#resolve(List, SqlNameMatcher, boolean, Resolved)}.
-   * {@link TableNamespace} that wraps it. If the "table" is defined in a
-   * {@code WITH} clause it may be a query, not a table after all.
+   * Looks up a table by name in this scope and reports matches through
+   * {@link Resolved#found}. A name defined in a {@code WITH} clause
+   * may refer to a query.
    *
    * <p>The name matcher is not null, and one typically uses
    * {@link SqlValidatorCatalogReader#nameMatcher()}.

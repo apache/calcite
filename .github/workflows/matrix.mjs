@@ -27,8 +27,7 @@ import { createGitHubMatrixBuilder, setGitHubOutput } from '@vlsi/github-actions
 const { matrix } = createGitHubMatrixBuilder();
 matrix.failOnUnsatisfiableFilters(true);
 
-// The tests run on the JDK that runs Gradle. Gradle 8.14 runs on JDK 24 at
-// most, so JDK 25 compiles the code but does not run the tests yet.
+// Gradle runs on JDK 21. The matrix selects the test toolchain.
 matrix.addAxis({
   name: 'java_version',
   title: x => 'JDK ' + x,
@@ -37,9 +36,8 @@ matrix.addAxis({
 
 matrix.addAxis({
   name: 'java_distribution',
-  // Oracle is missing: Oracle publishes current builds only for JDK 25, which
-  // cannot run Gradle 8.14. setup-java takes older Oracle JDKs from the archive,
-  // which holds only the first GA build of each.
+  // setup-java takes older Oracle JDKs from the archive, which holds only the
+  // first GA build of each.
   values: ['zulu', 'temurin', 'corretto', 'liberica', 'microsoft'],
 });
 
@@ -116,13 +114,8 @@ const include = matrix.generateRows(Number(process.env.MATRIX_JOBS || 6), {
   require: [
     {os: {value: 'windows-latest'}},
     {os: {value: 'macos-15'}},
-    // Javadoc options depend on the JDK. JDK 24 is missing: its javadoc
-    // reports "reference not found" in RelBuilder, SqlFunctions, and
-    // SqlValidatorScope.
-    {
-      filter: {java_version: '8'},
-      tag: row => { row.javadoc = true; },
-    },
+    {java_version: '8'},
+    // Javadoc uses the build toolchain, so one matrix row generates the docs.
     {
       filter: {java_version: '21'},
       tag: row => { row.javadoc = true; },
