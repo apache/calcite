@@ -146,6 +146,87 @@ select
 
 !ok
 
+# [CALCITE-8017] Wrong result/type for a field of a ROW column on the
+# null-generating side of an outer join
+# For Spark, the queries use named_struct and STRUCT<...> in place of ROW.
+
+# Result validated with DuckDB 2.0.0 and Spark 3.5.9.
+select t.r.a is null as n
+from (values (1)) as s(id)
+left join (select 2 as id, cast(row(10, row(20)) as row(a int, b row(c int))) as r) as t
+on s.id = t.id;
++------+
+| N    |
++------+
+| true |
++------+
+(1 row)
+
+!ok
+
+# Result validated with DuckDB 2.0.0 and Spark 3.5.9.
+select t.r.a as x
+from (values (1)) as s(id)
+left join (select 2 as id, cast(row(10, row(20)) as row(a int, b row(c int))) as r) as t
+on s.id = t.id;
+X INTEGER(10)
+!type
++---+
+| X |
++---+
+|   |
++---+
+(1 row)
+
+!ok
+
+# Result validated with DuckDB 2.0.0 and Spark 3.5.9.
+select coalesce(t.r.a, -1) as c
+from (values (1)) as s(id)
+left join (select 2 as id, cast(row(10, row(20)) as row(a int, b row(c int))) as r) as t
+on s.id = t.id;
++----+
+| C  |
++----+
+| -1 |
++----+
+(1 row)
+
+!ok
+
+# A field of a nested ROW
+# Result validated with DuckDB 2.0.0 and Spark 3.5.9.
+select t.r.b.c as y, t.r.b.c is null as n
+from (values (1)) as s(id)
+left join (select 2 as id, cast(row(10, row(20)) as row(a int, b row(c int))) as r) as t
+on s.id = t.id;
+Y INTEGER(10)
+N BOOLEAN(1) NOT NULL
+!type
++---+------+
+| Y | N    |
++---+------+
+|   | true |
++---+------+
+(1 row)
+
+!ok
+
+# The ROW column on the null-generating side of a RIGHT JOIN
+# Result validated with DuckDB 2.0.0 and Spark 3.5.9.
+select t.r.a as x, t.r.a is null as n
+from (select 2 as id, cast(row(10, row(20)) as row(a int, b row(c int))) as r) as t
+right join (values (1)) as s(id)
+on s.id = t.id;
++---+------+
+| X | N    |
++---+------+
+|   | true |
++---+------+
+(1 row)
+
+!ok
+
 # [CALCITE-7311] Support the syntax ROW(*) to create a nested ROW type with all columns
 select row(*) from emp limit 1;
 +----------------------------------------------------------+
