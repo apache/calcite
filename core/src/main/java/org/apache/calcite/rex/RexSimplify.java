@@ -1677,7 +1677,7 @@ public class RexSimplify {
       }
 
       if (sqlOperator.isSafeOperator()
-          || RexUtil.isLosslessCast(call)
+          || (RexUtil.isLosslessCast(call) && !isNullabilityNarrowingCast(call))
           || safeOps.contains(sqlKind)
           || safeOperators.contains(sqlOperator)) {
         return !deep || RexVisitorImpl.visitArrayAnd(this, call.operands);
@@ -3420,12 +3420,29 @@ public class RexSimplify {
     @Override public boolean allowedInOr(RelOptPredicateList predicates) {
       // if ref is not a 'loss-less' cast then can't be allowed to be used
       // while simplifying other OR operands
-      if (ref.isA(SqlKind.CAST) && !RexUtil.isLosslessCast(ref)) {
-        return false;
+      if (ref.isA(SqlKind.CAST)) {
+        if (!RexUtil.isLosslessCast(ref)) {
+          return false;
+        }
+        if (isNullabilityNarrowingCast(ref)) {
+          return predicates.isEffectivelyNotNull(((RexCall) ref).getOperands().get(0));
+        }
       }
       return !ref.getType().isNullable()
           || predicates.isEffectivelyNotNull(ref);
     }
+  }
+
+  /** Returns whether {@code node} is a {@code CAST} from a nullable type to a
+   * {@code NOT NULL} type. Such casts are only sound when guarded against null
+   * inputs (for example, inside {@code CASE WHEN x IS NOT NULL THEN ...}). */
+  private static boolean isNullabilityNarrowingCast(RexNode node) {
+    if (!node.isA(SqlKind.CAST)) {
+      return false;
+    }
+    final RexCall call = (RexCall) node;
+    return !call.getType().isNullable()
+        && call.getOperands().get(0).getType().isNullable();
   }
 
   /** Represents an IS Predicate. */
