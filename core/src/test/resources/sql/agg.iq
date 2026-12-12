@@ -1183,6 +1183,86 @@ group by deptno;
 
 !ok
 
+# [CALCITE-8019] Query with multiple empty grouping sets returns incorrect result
+# Each grouping set gives one row.
+# Result validated with PostgreSQL 14.
+select 1 as x
+from "scott".emp
+group by grouping sets ((), ());
++---+
+| X |
++---+
+| 1 |
+| 1 |
++---+
+(2 rows)
+
+!ok
+
+# As above, empty input.
+# Result validated with PostgreSQL 14.
+select 1 as x
+from "scott".emp
+where empno < 0
+group by grouping sets ((), (), ());
++---+
+| X |
++---+
+| 1 |
+| 1 |
+| 1 |
++---+
+(3 rows)
+
+!ok
+
+# As above, the cross product of (()) and ((), ()) is ((), ()).
+# Result validated with PostgreSQL 14.
+select 1 as x
+from "scott".emp
+group by grouping sets (()), grouping sets ((), ());
++---+
+| X |
++---+
+| 1 |
+| 1 |
++---+
+(2 rows)
+
+!ok
+
+# As above, GROUP_ID() gives 0 for the first grouping set
+# and 1 for its duplicate.
+select group_id() as g
+from "scott".emp
+group by grouping sets ((), ());
++---+
+| G |
++---+
+| 0 |
+| 1 |
++---+
+(2 rows)
+
+!ok
+
+# As above, with a non-empty grouping set.
+select deptno, group_id() as g
+from "scott".emp
+group by grouping sets ((), (), (deptno));
++--------+---+
+| DEPTNO | G |
++--------+---+
+|     10 | 0 |
+|     20 | 0 |
+|     30 | 0 |
+|        | 0 |
+|        | 1 |
++--------+---+
+(5 rows)
+
+!ok
+
 # From http://rwijk.blogspot.com/2008/12/groupid.html
 select deptno
        , job

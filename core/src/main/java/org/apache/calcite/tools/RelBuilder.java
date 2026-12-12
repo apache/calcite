@@ -2633,15 +2633,25 @@ public class RelBuilder {
         && aggCalls.isEmpty()
         && config.pruneInputOfAggregate()) {
       // Query is "SELECT /* no fields */ FROM t GROUP BY ()", which always
-      // returns one row with zero columns.
+      // returns one row with zero columns; with "GROUPING SETS ((), ...)",
+      // one row per grouping set.
+      final int rowCount =
+          groupKey.nodeLists == null ? 1 : groupKey.nodeLists.size();
+      final RelDataTypeFactory.Builder rowType = getTypeFactory().builder();
+      final List<RexLiteral> row;
       if (config.preventEmptyFieldList()) {
-        // Convert to "VALUES ROW(true)".
-        return values(new String[] {"dummy"}, true);
+        // Each row is "ROW(true)".
+        final RexLiteral trueLiteral = getRexBuilder().makeLiteral(true);
+        rowType.add("dummy", trueLiteral.getType());
+        row = ImmutableList.of(trueLiteral);
       } else {
-        // Convert to "VALUES ROW()".
-        return values(ImmutableList.of(ImmutableList.of()),
-            getTypeFactory().builder().build());
+        // Each row is "ROW()".
+        row = ImmutableList.of();
       }
+      stack.pop();
+      // Convert to "VALUES row, ..., row", with one copy of row per
+      // grouping set; a plain "GROUP BY ()" has one grouping set.
+      return values(Collections.nCopies(rowCount, row), rowType.build());
     }
     final Registrar registrar =
         new Registrar(fields(), peek().getRowType().getFieldNames());
