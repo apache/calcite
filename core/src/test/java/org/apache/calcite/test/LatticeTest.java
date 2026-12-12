@@ -884,9 +884,11 @@ class LatticeTest {
             + "from \"foodmart\".\"sales_fact_1997\" as s\n"
             + "join \"foodmart\".\"time_by_day\" as t using (\"time_id\")\n")
         .enableMaterializations(true)
-        .explainContains("EnumerableAggregate(group=[{}], EXPR$0=[COUNT($0, $1)])\n"
-            + "  EnumerableTableScan(table=[[adhoc, m{32, 36}")
-        .returnsCount(1);
+        .explainContains("JdbcAggregate(group=[{}], EXPR$0=[COUNT($2, $3)])\n"
+            + "    JdbcJoin(condition=[=($0, $1)], joinType=[inner])")
+        // Result validated by running the query directly on the foodmart
+        // HSQLDB database, without Calcite
+        .returns("EXPR$0=86837\n");
   }
 
   /** A lattice with no default measure list should get "count(*)" is its
@@ -901,9 +903,11 @@ class LatticeTest {
             + "from \"foodmart\".\"sales_fact_1997\" as s\n"
             + "join \"foodmart\".\"time_by_day\" as t using (\"time_id\")\n")
         .enableMaterializations(true)
-        .explainContains("EnumerableAggregate(group=[{}], EXPR$0=[COUNT()])\n"
-            + "  EnumerableTableScan(table=[[adhoc, m{32, 36}")
-        .returnsCount(1);
+        .explainContains("JdbcAggregate(group=[{}], EXPR$0=[COUNT()])\n"
+            + "    JdbcJoin(condition=[=($0, $1)], joinType=[inner])")
+        // Result validated by running the query directly on the foodmart
+        // HSQLDB database, without Calcite
+        .returns("EXPR$0=86837\n");
   }
 
   @Test void testDimensionIsInvalidColumn() {
