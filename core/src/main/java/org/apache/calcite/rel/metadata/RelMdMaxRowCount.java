@@ -38,6 +38,7 @@ import org.apache.calcite.rel.core.Values;
 import org.apache.calcite.rex.RexBuilder;
 import org.apache.calcite.rex.RexLiteral;
 import org.apache.calcite.util.Bug;
+import org.apache.calcite.util.ImmutableBitSet;
 import org.apache.calcite.util.Util;
 
 import org.jspecify.annotations.Nullable;
@@ -161,7 +162,12 @@ public class RelMdMaxRowCount
     if (rowCount == null) {
       return null;
     }
-    return rowCount * rel.getGroupSets().size();
+    double maxRowCount = 0D;
+    for (ImmutableBitSet groupSet : rel.getGroupSets()) {
+      // The empty grouping set produces one row even when the input is empty.
+      maxRowCount += groupSet.isEmpty() ? 1D : rowCount;
+    }
+    return maxRowCount;
   }
 
   static boolean allGroupKeysAreConstant(Aggregate aggregate,
