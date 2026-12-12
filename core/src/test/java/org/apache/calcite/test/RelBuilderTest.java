@@ -2515,6 +2515,53 @@ public class RelBuilderTest {
         hasTree(plan2));
   }
 
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8003">[CALCITE-8003]
+   * RelBuilder.aggregate throws IndexOutOfBoundsException for a group key
+   * with an expression over an input with at most one row</a>. */
+  @Test void testAggregateOneRowExpressionKey() {
+    // SELECT a + 1 FROM (VALUES (1, 10)) AS t (a, b) GROUP BY a + 1
+    final Function<RelBuilder, RelNode> f = builder -> {
+      builder.values(new String[] {"a", "b"}, 1, 10);
+      final RexNode aPlusOne =
+          builder.call(SqlStdOperatorTable.PLUS, builder.field(0),
+              builder.literal(1));
+      return builder.aggregate(builder.groupKey(ImmutableList.of(aPlusOne)))
+          .build();
+    };
+    final String plan = "LogicalProject($f0=[+($0, 1)])\n"
+        + "  LogicalValues(tuples=[[{ 1, 10 }]])\n";
+    assertThat(f.apply(createBuilder()), hasTree(plan));
+
+    final String plan2 = "LogicalAggregate(group=[{0}])\n"
+        + "  LogicalProject($f2=[+($0, 1)])\n"
+        + "    LogicalValues(tuples=[[{ 1, 10 }]])\n";
+    assertThat(f.apply(createBuilder(c -> c.withAggregateUnique(true))),
+        hasTree(plan2));
+  }
+
+  /** Tests that the Project that replaces an Aggregate over an input with at
+   * most one row keeps the alias of a group key. */
+  @Test void testAggregateOneRowKeyAlias() {
+    // SELECT b AS y FROM (VALUES (1, 10)) AS t (a, b) GROUP BY b
+    final Function<RelBuilder, RelNode> f = builder ->
+        builder.values(new String[] {"a", "b"}, 1, 10)
+            .aggregate(builder.groupKey(builder.alias(builder.field("b"), "y")))
+            .build();
+    final RelNode project = f.apply(createBuilder());
+    final String plan = "LogicalProject(y=[$1])\n"
+        + "  LogicalValues(tuples=[[{ 1, 10 }]])\n";
+    assertThat(project, hasTree(plan));
+
+    final RelNode aggregate =
+        f.apply(createBuilder(c -> c.withAggregateUnique(true)));
+    final String plan2 = "LogicalAggregate(group=[{1}])\n"
+        + "  LogicalValues(tuples=[[{ 1, 10 }]])\n";
+    assertThat(aggregate, hasTree(plan2));
+    // The Project has the same columns as the Aggregate it replaces
+    assertThat(project.getRowType(), is(aggregate.getRowType()));
+  }
+
   /** Tests that we do not convert an Aggregate to a Project if there are
    * multiple group sets. */
   @Test void testAggregateGroupingSetsOneRow() {
