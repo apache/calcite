@@ -41,6 +41,7 @@ import org.apache.calcite.sql.SqlAggFunction;
 import org.apache.calcite.tools.RelBuilder;
 import org.apache.calcite.tools.RelBuilderFactory;
 import org.apache.calcite.util.ImmutableBitSet;
+import org.apache.calcite.util.Optionality;
 import org.apache.calcite.util.Pair;
 import org.apache.calcite.util.mapping.AbstractSourceMapping;
 
@@ -101,6 +102,11 @@ public class AggregateStarTableRule
       // Disable this rule if materializations are disabled - in
       // particular, if we are in a recursive statement that is being used to
       // populate a materialization
+      return;
+    }
+    if (aggregate.getAggCallList().stream().anyMatch(c ->
+        c.hasFilter() || c.distinctKeys != null
+            || !c.collation.getFieldCollations().isEmpty())) {
       return;
     }
     final RelOptCluster cluster = scan.getCluster();
@@ -223,6 +229,9 @@ public class AggregateStarTableRule
     // Second, try to satisfy the aggregation based on group set columns.
   tryGroup:
     {
+      if (aggregation.getDistinctOptionality() != Optionality.IGNORED) {
+        break tryGroup;
+      }
       List<Integer> newArgs = new ArrayList<>();
       for (Integer arg : call.getArgList()) {
         int z = tileKey.dimensions.indexOf(arg);
