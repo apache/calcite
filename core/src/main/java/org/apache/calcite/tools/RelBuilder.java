@@ -2658,7 +2658,15 @@ public class RelBuilder {
     final ImmutableBitSet groupSet =
         ImmutableBitSet.of(registrar.registerExpressions(groupKey.nodes));
     if (alreadyUnique(aggCalls, groupKey, groupSet, registrar.extraNodes)) {
-      final List<RexNode> nodes = new ArrayList<>(fields(groupSet));
+      final List<String> inNames = peek().getRowType().getFieldNames();
+      final List<RexNode> nodes = new ArrayList<>();
+      groupSet.forEach(i -> {
+        final RexNode node = registrar.extraNodes.get(i);
+        final String name = registrar.names.get(i);
+        nodes.add(i < inNames.size() && inNames.get(i).equals(name)
+            ? node
+            : aliasMaybe(node, name));
+      });
       aggCalls.forEach(c -> {
         final AggregateCall call = c.aggregateCall();
         final SqlStaticAggFunction staticFun =
