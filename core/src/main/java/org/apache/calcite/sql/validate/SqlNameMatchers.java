@@ -126,6 +126,10 @@ public class SqlNameMatchers {
       return rowType.getField(fieldName, caseSensitive, false);
     }
 
+    @Override public List<RelDataTypeField> fields(RelDataType rowType, String fieldName) {
+      return rowType.getFields(fieldName, caseSensitive);
+    }
+
     @Override public int frequency(Iterable<String> names, String name) {
       int n = 0;
       for (String s : names) {
