@@ -5114,3 +5114,20 @@ order by deptno nulls last, ename nulls first;
 # Nested forms and restrictions are in
 # SqlValidatorTest.testGroupingSetsStarNested.
 !use post
+
+# [CALCITE-8020] RelMdMaxRowCount can return an incorrect upper bound for
+# GROUPING SETS on empty input
+SELECT EXISTS (
+  SELECT k, COUNT(*)
+  FROM (VALUES (1)) AS t(k)
+  WHERE FALSE
+  GROUP BY GROUPING SETS ((k), ())
+) AS e;
++------+
+| E    |
++------+
+| true |
++------+
+(1 row)
+
+!ok

@@ -1762,6 +1762,20 @@ public class RelMetadataTest {
     sql(sql).assertThatRowCount(notNullValue(Number.class), is(0D), is(maxRowCount));
   }
 
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8020">[CALCITE-8020]
+   * RelMdMaxRowCount can return an incorrect upper bound for GROUPING SETS
+   * on empty input</a>. */
+  @ParameterizedTest
+  @CsvSource({"false, 1", "true, 4"})
+  void testMaxRowCountGroupingSetsWithEmptyGroup(boolean keepRows, double maxRowCount) {
+    final String sql = "select k, count(*) from (values (1), (2), (3)) as t(k)\n"
+        + "where " + keepRows + "\n"
+        + "group by grouping sets ((k), ())";
+    sql(sql).assertThatRowCount(notNullValue(Number.class), notNullValue(Number.class),
+        is(maxRowCount));
+  }
+
   // ----------------------------------------------------------------------
   // Tests for computeSelfCost.cpu
   // ----------------------------------------------------------------------
