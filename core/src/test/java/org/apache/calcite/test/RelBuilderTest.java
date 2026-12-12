@@ -2538,6 +2538,88 @@ public class RelBuilderTest {
         hasTree(plan));
   }
 
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8002">[CALCITE-8002]
+   * RelBuilder.aggregate treats a group key larger than its single group set
+   * as a plain GROUP BY and drops the NULL keys</a>.
+   * The input is unique on {@code (a, b)}, but the only group set is
+   * {@code (a)}, so {@code b} is NULL in every output row. */
+  @Test void testAggregateGroupSetSmallerThanGroupKeyUniqueInput() {
+    final RelBuilder builder = createBuilder();
+    final RelNode root =
+        builder.values(new String[] {"a", "b"}, 1, 10, 2, 20, 3, 30)
+            .aggregate(
+                builder.groupKey(builder.fields(Arrays.asList(0, 1)),
+                    ImmutableList.of(
+                        builder.fields(Collections.singletonList(0)))))
+            .build();
+    final String expected = ""
+        + "LogicalAggregate(group=[{0, 1}], groups=[[{0}]])\n"
+        + "  LogicalValues(tuples=[[{ 1, 10 }, { 2, 20 }, { 3, 30 }]])\n";
+    assertThat(root, hasTree(expected));
+    // b is NULL in every row, so its type is nullable
+    assertThat(root.getRowType().getFieldList().get(1).getType().isNullable(),
+        is(true));
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8002">[CALCITE-8002]
+   * RelBuilder.aggregate treats a group key larger than its single group set
+   * as a plain GROUP BY and drops the NULL keys</a>.
+   * The input has at most one row, but the only group set is {@code (a)}, so
+   * {@code b} is NULL in the output row. */
+  @Test void testAggregateGroupSetSmallerThanGroupKeyOneRow() {
+    // Keep the Union: a single Values would be known to be unique
+    final RelBuilder builder =
+        createBuilder(c -> c.withSimplifyValues(false));
+    // The UNION ALL has at most one row, but it is not known to be unique
+    final RelNode root =
+        builder.values(new String[] {"a", "b"}, 1, 10)
+            .values(new String[] {"a", "b"}, 2, 20)
+            .empty()
+            .union(true)
+            .aggregate(
+                builder.groupKey(builder.fields(Arrays.asList(0, 1)),
+                    ImmutableList.of(
+                        builder.fields(Collections.singletonList(0)))))
+            .build();
+    final String expected = ""
+        + "LogicalAggregate(group=[{0, 1}], groups=[[{0}]])\n"
+        + "  LogicalUnion(all=[true])\n"
+        + "    LogicalValues(tuples=[[{ 1, 10 }]])\n"
+        + "    LogicalValues(tuples=[[]])\n";
+    assertThat(root, hasTree(expected));
+    // b is NULL in the output row, so its type is nullable
+    assertThat(root.getRowType().getFieldList().get(1).getType().isNullable(),
+        is(true));
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8002">[CALCITE-8002]
+   * RelBuilder.aggregate treats a group key larger than its single group set
+   * as a plain GROUP BY and drops the NULL keys</a>.
+   * The input is unique on {@code (a, b)}, but the only group set is
+   * {@code (a)}. Both rows are in the group {@code a = 1} and have the same
+   * {@code c}, so {@code COUNT(DISTINCT c)} is 1 and {@code COUNT(c)} is 2:
+   * the DISTINCT is necessary. */
+  @Test void testAggregateGroupSetSmallerThanGroupKeyDistinct() {
+    final RelBuilder builder =
+        createBuilder(c -> c.withRemoveRedundantDistinct(true));
+    final RelNode root =
+        builder.values(new String[] {"a", "b", "c"}, 1, 10, 5, 1, 20, 5)
+            .aggregate(
+                builder.groupKey(builder.fields(Arrays.asList(0, 1)),
+                    ImmutableList.of(
+                        builder.fields(Collections.singletonList(0)))),
+                builder.count(true, "C", builder.field("c")))
+            .build();
+    final String expected = ""
+        + "LogicalAggregate(group=[{0, 1}], groups=[[{0}]], "
+        + "C=[COUNT(DISTINCT $2)])\n"
+        + "  LogicalValues(tuples=[[{ 1, 10, 5 }, { 1, 20, 5 }]])\n";
+    assertThat(root, hasTree(expected));
+  }
+
   /** Tests creating (and expanding) a call to {@code GROUP_ID()} in a
    * {@code GROUPING SETS} query. Test case for
    * <a href="https://issues.apache.org/jira/browse/CALCITE-4199">[CALCITE-4199]
