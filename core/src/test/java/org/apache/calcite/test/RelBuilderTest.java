@@ -2583,6 +2583,33 @@ public class RelBuilderTest {
         .build();
   }
 
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8019">[CALCITE-8019]
+   * Query with multiple empty grouping sets returns incorrect result</a>.
+   *
+   * <p>Each grouping set gives one row, so two empty grouping sets give two
+   * rows. The Values that replaces the Aggregate also replaces its input on
+   * the stack. */
+  @Test void testAggregateDuplicateEmptyGroupingSets() {
+    // Equivalent SQL:
+    //   SELECT /* no fields */ FROM emp GROUP BY GROUPING SETS ((), ())
+    final Function<RelBuilder, RelNode> f = builder -> {
+      final RelNode r =
+          builder.scan("EMP")
+              .aggregate(
+                  builder.groupKey(ImmutableList.of(),
+                      ImmutableList.of(ImmutableList.of(), ImmutableList.of())))
+              .build();
+      final int stackSize = builder.size();
+      assertThat(stackSize, is(0));
+      return r;
+    };
+    assertThat(f.apply(createBuilder()),
+        hasTree("LogicalValues(tuples=[[{ true }, { true }]])\n"));
+    assertThat(f.apply(createBuilder(c -> c.withPreventEmptyFieldList(false))),
+        hasTree("LogicalValues(tuples=[[{  }, {  }]])\n"));
+  }
+
   @Test void testWithinDistinct() {
     final RelBuilder builder = RelBuilder.create(config().build());
     RelNode root =
