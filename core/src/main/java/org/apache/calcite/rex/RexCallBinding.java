@@ -22,10 +22,12 @@ import org.apache.calcite.rel.type.RelDataType;
 import org.apache.calcite.rel.type.RelDataTypeFactory;
 import org.apache.calcite.runtime.CalciteException;
 import org.apache.calcite.runtime.Resources;
+import org.apache.calcite.sql.SqlKind;
 import org.apache.calcite.sql.SqlOperator;
 import org.apache.calcite.sql.SqlOperatorBinding;
 import org.apache.calcite.sql.SqlUtil;
 import org.apache.calcite.sql.parser.SqlParserPos;
+import org.apache.calcite.sql.type.SqlTypeName;
 import org.apache.calcite.sql.validate.SqlMonotonicity;
 import org.apache.calcite.sql.validate.SqlValidatorException;
 
@@ -148,6 +150,18 @@ public class RexCallBinding extends SqlOperatorBinding {
   // implement SqlOperatorBinding
   @Override public RelDataType getOperandType(int ordinal) {
     return operands.get(ordinal).getType();
+  }
+
+  @Override public @Nullable RelDataType getCursorOperand(int ordinal) {
+    RexNode operand = operands.get(ordinal);
+    while (operand instanceof RexCall
+        && operand.getType().getSqlTypeName() == SqlTypeName.CURSOR
+        && (operand.getKind() == SqlKind.CURSOR || operand.getKind() == SqlKind.CAST)) {
+      operand = ((RexCall) operand).operands.get(0);
+    }
+    // Table function input references describe entire relational inputs.
+    return operand instanceof RexInputRef && operand.getType().isStruct()
+        ? operand.getType() : null;
   }
 
   @Override public CalciteException newError(

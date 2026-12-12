@@ -3784,6 +3784,17 @@ To implement a *table function*, there are 3 options:
   [QueryableTable]({{ site.apiRoot }}/org/apache/calcite/schema/QueryableTable.html),
   and register each class/method combination.
 
+A Java table function can accept a `CURSOR(query)` argument through a
+`java.sql.ResultSet` parameter. Calcite may invoke the function multiple times
+during validation to determine its output type. At that stage, use `getMetaData()`
+to inspect the input columns. Calling `next()` throws `SQLException` because
+the input query has not been executed. Read input rows from `scan()` or
+`asQueryable()` when the returned table is executed. During execution, the
+`ResultSet` is read-only and forward-only, and Calcite closes it when the output
+is exhausted, closed, or fails. See
+[`CursorTable` in `TableFunctionTest`]({{ site.sourceRoot }}/core/src/test/java/org/apache/calcite/test/TableFunctionTest.java)
+for an example.
+
 To implement a *table macro*, there are 3 options:
 
 * Create a class with a static `eval` method that returns

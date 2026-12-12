@@ -1294,4 +1294,10 @@ public interface CalciteResource {
 
   @BaseMessage("Duplicate name ''{0}'' in MATCH_RECOGNIZE MEASURE alias list")
   ExInst<CalciteException> measureAliasDuplicate(String aliasName);
+
+  @BaseMessage("Argument {0,number,#} of function ''{1}'' must be CURSOR(query)")
+  ExInst<SqlValidatorException> cursorArgumentExpected(int argument, String function);
+
+  @BaseMessage("Function ''{0}'' requires a JavaTypeFactory for CURSOR arguments")
+  ExInst<SqlValidatorException> cursorRequiresJavaTypeFactory(String function);
 }

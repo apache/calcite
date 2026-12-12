@@ -446,6 +446,30 @@ public class RelBuilderTest {
     }
   }
 
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7664">[CALCITE-7664]
+   * Support CURSOR for table functions</a>. */
+  @Test void testTableFunctionScanCursorInputRowTypes() {
+    final RelBuilder builder = RelBuilder.create(config().build());
+    final RelNode emp = builder.scan("EMP").build();
+    final RelNode dept = builder.scan("DEPT").build();
+    builder.push(emp).rename(ImmutableList.of("EMP_ALIAS"))
+        .push(dept).rename(ImmutableList.of("DEPT_ALIAS"));
+    final TableFunctionScan scan = (TableFunctionScan) builder
+        .functionScan(new MockSqlOperatorTable.DedupFunction(), 2,
+            builder.cursor(2, 0), builder.cursor(2, 1))
+        .build();
+    final List<RelDataType> logicalRowTypes =
+        ImmutableList.of(scan.getInput(0).getRowType(), scan.getInput(1).getRowType());
+    assertThat(logicalRowTypes.get(0).getFieldNames().get(0), is("EMP_ALIAS"));
+    assertThat(logicalRowTypes.get(1).getFieldNames().get(0), is("DEPT_ALIAS"));
+
+    // Removing the rename projections must not change the cursor schemas.
+    final TableFunctionScan optimized =
+        scan.copy(scan.getTraitSet(), ImmutableList.of(emp, dept));
+    assertThat(optimized.getCursorInputRowTypes(), is(logicalRowTypes));
+  }
+
   @Test void testTableFunctionScanZeroInputs() {
     // Equivalent SQL:
     //   SELECT *

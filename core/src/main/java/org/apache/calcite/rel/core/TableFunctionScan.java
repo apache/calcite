@@ -29,8 +29,10 @@ import org.apache.calcite.rel.hint.RelHint;
 import org.apache.calcite.rel.metadata.RelColumnMapping;
 import org.apache.calcite.rel.metadata.RelMetadataQuery;
 import org.apache.calcite.rel.type.RelDataType;
+import org.apache.calcite.rex.RexInputRef;
 import org.apache.calcite.rex.RexNode;
 import org.apache.calcite.rex.RexShuttle;
+import org.apache.calcite.rex.RexVisitorImpl;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
@@ -223,6 +225,30 @@ public abstract class TableFunctionScan extends AbstractRelNode
    */
   public RexNode getCall() {
     return rexCall;
+  }
+
+  /**
+   * Returns the logical row types of the cursor inputs, in relational input order.
+   *
+   * <p>Structured input references in {@link #getCall()} retain the column names
+   * of the cursor arguments even if optimization replaces an input with an
+   * equivalent expression that has different column names. For an input without
+   * a structured reference, uses the input's row type.
+   */
+  public List<RelDataType> getCursorInputRowTypes() {
+    final List<RelDataType> rowTypes = new ArrayList<>();
+    for (RelNode input : inputs) {
+      rowTypes.add(input.getRowType());
+    }
+    rexCall.accept(new RexVisitorImpl<@Nullable Void>(true) {
+      @Override public @Nullable Void visitInputRef(RexInputRef inputRef) {
+        if (inputRef.getType().isStruct()) {
+          rowTypes.set(inputRef.getIndex(), inputRef.getType());
+        }
+        return null;
+      }
+    });
+    return rowTypes;
   }
 
   @Override public RelWriter explainTerms(RelWriter pw) {
