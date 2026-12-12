@@ -5195,6 +5195,23 @@ order by deptno nulls last, ename nulls first;
 # SqlValidatorTest.testGroupingSetsStarNested.
 !use post
 
+# [CALCITE-8020] RelMdMaxRowCount can return an incorrect upper bound for
+# GROUPING SETS on empty input
+SELECT EXISTS (
+  SELECT k, COUNT(*)
+  FROM (VALUES (1)) AS t(k)
+  WHERE FALSE
+  GROUP BY GROUPING SETS ((k), ())
+) AS e;
++------+
+| E    |
++------+
+| true |
++------+
+(1 row)
+
+!ok
+
 # [CALCITE-7974] Many query rewrites lose the WITHIN GROUP sort order and/or
 # FILTER and/or WITHIN DISTINCT of an Aggregate
 # AggregateCaseToFilterRule changes AGG(CASE WHEN c THEN x END) to
