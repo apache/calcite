@@ -5885,17 +5885,11 @@ public class SqlValidatorImpl implements SqlValidatorWithHints {
       SqlValidatorScope groupByScope) {
     switch (groupByItem.getKind()) {
     case GROUP_BY_DISTINCT:
-      SqlCall call = (SqlCall) groupByItem;
-      for (SqlNode operand : call.getOperandList()) {
-        validateGroupByExpr(operand, groupByScope);
-      }
-      break;
     case GROUPING_SETS:
     case ROLLUP:
     case CUBE:
-      call = (SqlCall) groupByItem;
-      for (SqlNode operand : call.getOperandList()) {
-        validateExpr(operand, groupByScope);
+      for (SqlNode operand : ((SqlCall) groupByItem).getOperandList()) {
+        validateGroupByExpr(operand, groupByScope);
       }
       break;
     default:
@@ -5994,22 +5988,6 @@ public class SqlValidatorImpl implements SqlValidatorWithHints {
     inferUnknownTypes(unknownType, groupScope, groupList);
     for (SqlNode groupItem : expandedList) {
       validateGroupByItem(select, groupItem);
-    }
-
-    // Nodes in the GROUP BY clause are expressions except if they are calls
-    // to the GROUPING SETS, ROLLUP or CUBE operators; these operators are not
-    // expressions, because they do not have a type.
-    for (SqlNode node : groupList) {
-      switch (node.getKind()) {
-      case GROUP_BY_DISTINCT:
-      case GROUPING_SETS:
-      case ROLLUP:
-      case CUBE:
-        node.validate(this, groupScope);
-        break;
-      default:
-        node.validateExpr(this, groupScope);
-      }
     }
 
     // Derive the type of each GROUP BY item. We don't need the type, but
