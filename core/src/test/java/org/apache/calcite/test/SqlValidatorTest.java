@@ -8902,6 +8902,17 @@ public class SqlValidatorTest extends SqlValidatorTestCase {
         .fails("(?s).*Unknown identifier '\\*'.*");
   }
 
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8023">[CALCITE-8023]
+   * SqlValidatorImpl throws UnsupportedOperationException for GROUP BY DISTINCT
+   * GROUPING SETS starting with an empty set</a>. */
+  @Test void testNestedGroupingSetsWithEmptySet() {
+    sql("select count(*) from emp\n"
+        + "group by distinct grouping sets ((), (deptno))").ok();
+    sql("select count(*) from emp\n"
+        + "group by grouping sets (grouping sets ((), (deptno)))").ok();
+  }
+
   @Test void testRollup() {
     // DEPTNO is not null in database, but rollup introduces nulls
     sql("select deptno, count(*) as c, sum(sal) as s\n"

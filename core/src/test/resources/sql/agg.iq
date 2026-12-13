@@ -5265,3 +5265,20 @@ from emp;
 (1 row)
 
 !ok
+
+# [CALCITE-8023] SqlValidatorImpl throws UnsupportedOperationException for
+# GROUP BY DISTINCT GROUPING SETS starting with an empty set
+select count(*)
+from (values (1), (2)) as t(k)
+group by distinct grouping sets ((), (k))
+order by 1;
++--------+
+| EXPR$0 |
++--------+
+|      1 |
+|      1 |
+|      2 |
++--------+
+(3 rows)
+
+!ok
