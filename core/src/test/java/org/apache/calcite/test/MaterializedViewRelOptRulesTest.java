@@ -19,6 +19,7 @@ package org.apache.calcite.test;
 import org.apache.calcite.adapter.enumerable.EnumerableConvention;
 import org.apache.calcite.plan.RelOptMaterialization;
 import org.apache.calcite.plan.RelOptPlanner;
+import org.apache.calcite.plan.RelOptRule;
 import org.apache.calcite.plan.RelOptUtil;
 import org.apache.calcite.plan.RelTraitSet;
 import org.apache.calcite.plan.hep.HepPlanner;
@@ -1428,6 +1429,118 @@ class MaterializedViewRelOptRulesTest {
             + "EnumerableAggregate(group=[{}], EXPR$0=[MIN($1)])\n"
             + "  EnumerableTableScan(table=[[hr, MV0]])")
         .ok();
+  }
+
+  /** Applies the given materialized-view rules, before other rules can reduce
+   * the compensating predicate or remove the aggregate. The aggregate rule is
+   * used when no rule is given. */
+  private static MaterializedViewFixture aggregateSql(String view, String query,
+      RelOptRule... rules) {
+    final RelOptRule[] viewRules = rules.length == 0
+        ? new RelOptRule[] {MaterializedViewRules.AGGREGATE}
+        : rules;
+    final MaterializedViewTester tester = new MaterializedViewTester() {
+      @Override protected List<RelNode> optimize(RelNode queryRel,
+          List<RelOptMaterialization> materializationList) {
+        final HepProgramBuilder program = new HepProgramBuilder();
+        for (RelOptRule rule : viewRules) {
+          program.addRuleInstance(rule);
+        }
+        final HepPlanner planner = new HepPlanner(program.build());
+        materializationList.forEach(planner::addMaterialization);
+        planner.setRoot(queryRel);
+        return ImmutableList.of(planner.findBestExp());
+      }
+    };
+    return MaterializedViewFixture.create(query, tester)
+        .withMaterializations(ImmutableList.of(Pair.of(view, "MV0")));
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8024">[CALCITE-8024]
+   * MaterializedViewAggregateRule may return no rows for a global aggregate
+   * with a compensation filter</a>.
+   *
+   * <p>Even if the compensation filter removes the only row of the view,
+   * the query must return one row with count zero and sum null. */
+  @Test void testGlobalAggregateWithCompensation() {
+    final String view = "select count(*) as c, sum(\"empid\") as s from \"emps\"";
+    aggregateSql(view, view + " where abs(-1) = 2")
+        .checkingThatResultContains(
+            "LogicalAggregate(group=[{}], C=[$SUM0($0)], S=[SUM($1)])",
+            "LogicalFilter", "EnumerableTableScan(table=[[hr, MV0]])")
+        .ok();
+  }
+
+  /** A filter simplified to empty values must not replace a global aggregate. */
+  @Test void testGlobalAggregateWithFalseCompensation() {
+    final String view = "select count(*) as c from \"emps\"";
+    aggregateSql(view, view + " where false").noMat();
+  }
+
+  /** An always-true predicate needs no compensation, so the view answers
+   * the global aggregate directly. */
+  @Test void testGlobalAggregateWithTrueCompensation() {
+    final String view = "select count(*) as c from \"emps\"";
+    aggregateSql(view, view + " where 1 = 1").ok();
+  }
+
+  /** An empty compensation result replaces a grouped aggregate with empty
+   * values of the query's row type, not the view's. */
+  @Test void testGroupedAggregateWithFalseCompensation() {
+    final String view = "select \"deptno\", count(*) as c, sum(\"empid\") as s"
+        + " from \"emps\" group by \"deptno\"";
+    aggregateSql(view,
+        "select \"deptno\", count(*) from \"emps\" where false group by \"deptno\"")
+        .checkingThatResultContains("LogicalValues(tuples=[[]])")
+        .ok();
+    aggregateSql(view,
+        "select \"deptno\", count(*) + 1 from \"emps\" where false group by \"deptno\"",
+        MaterializedViewRules.PROJECT_AGGREGATE)
+        .checkingThatResultContains("LogicalValues(tuples=[[]])")
+        .ok();
+  }
+
+  /** AVG cannot be rolled up, so a compensation filter makes the view unusable.
+   * The same view still answers the query when no filter has to be added. */
+  @Test void testGlobalAvgWithCompensation() {
+    final String view = "select avg(\"empid\") as a from \"emps\"";
+    aggregateSql(view, view).ok();
+    aggregateSql(view, view + " where abs(-1) = 2").noMat();
+  }
+
+  /** A distinct count can be reused directly, but cannot be rolled up. */
+  @Test void testGlobalDistinctCountWithCompensation() {
+    final String view = "select count(distinct \"deptno\") as c from \"emps\"";
+    aggregateSql(view, view).ok();
+    aggregateSql(view, view + " where abs(-1) = 2").noMat();
+  }
+
+  /** The same compensation applies when the global aggregate reads an
+   * inner join. */
+  @Test void testGlobalAggregateOnInnerJoinWithCompensation() {
+    final String view = "select count(*) as c from \"emps\""
+        + " join \"depts\" using (\"deptno\")";
+    aggregateSql(view, view + " where abs(-1) = 2")
+        .checkingThatResultContains(
+            "LogicalAggregate(group=[{}], C=[$SUM0($0)])",
+            "LogicalFilter", "EnumerableTableScan(table=[[hr, MV0]])")
+        .ok();
+    aggregateSql(view, view + " where false").noMat();
+  }
+
+  /** A project above the aggregate still passes that aggregate to the rule,
+   * so the empty compensation result is rejected and a retained filter is
+   * rolled up. */
+  @Test void testProjectOnGlobalAggregateWithCompensation() {
+    final String view = "select count(*) as c from \"emps\"";
+    aggregateSql(view, "select count(*) + 1 as n from \"emps\" where abs(-1) = 2",
+        MaterializedViewRules.PROJECT_AGGREGATE)
+        .checkingThatResultContains("$SUM0", "EnumerableTableScan(table=[[hr, MV0]])")
+        .ok();
+    aggregateSql(view, "select count(*) + 1 as n from \"emps\" where false",
+        MaterializedViewRules.PROJECT_AGGREGATE)
+        .noMat();
   }
 
   @Test public void testNpeInSplitFilterOfSubstitutionVisitor() {
