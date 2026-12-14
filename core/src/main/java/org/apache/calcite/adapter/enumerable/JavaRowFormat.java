@@ -217,7 +217,7 @@ public enum JavaRowFormat {
                 null,
                 BuiltInMethod.LIST_N.method,
                 Expressions.newArrayInit(
-                    Comparable.class,
+                    Object.class,
                     expressions)),
             List.class);
       }
