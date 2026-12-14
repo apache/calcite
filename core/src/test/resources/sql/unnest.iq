@@ -1678,4 +1678,38 @@ LEFT JOIN LATERAL (SELECT * FROM (SELECT t1.n AS x, t1.arr AS a) AS s,
 
 !ok
 
+# [CALCITE-8026] ClassCastException for query with Uncollect
+# The Uncollect passes the ARRAY column through, and has 8 output columns.
+# Result validated with PostgreSQL 14 and DuckDB 2.0.
+select *
+from (values (1, 2, 3, 4, 5, 6, array[10, 20])) as v(x1, x2, x3, x4, x5, x6, a),
+unnest(v.a) as u(v);
++----+----+----+----+----+----+----------+----+
+| X1 | X2 | X3 | X4 | X5 | X6 | A        | V  |
++----+----+----+----+----+----+----------+----+
+|  1 |  2 |  3 |  4 |  5 |  6 | [10, 20] | 10 |
+|  1 |  2 |  3 |  4 |  5 |  6 | [10, 20] | 20 |
++----+----+----+----+----+----+----------+----+
+(2 rows)
+
+!ok
+
+!use hr
+
+# As above, with an array of structs. The Uncollect has 7 output columns:
+# deptno, employees, and the 5 fields of each employee.
+# Result validated with DuckDB 2.0.
+select d."deptno", cardinality(d."employees") as n, e."name"
+from "hr"."depts" as d, unnest(d."employees") as e;
++--------+---+-----------+
+| deptno | N | name      |
++--------+---+-----------+
+|     10 | 2 | Bill      |
+|     10 | 2 | Sebastian |
+|     40 | 1 | Eric      |
++--------+---+-----------+
+(3 rows)
+
+!ok
+
 # End unnest.iq

@@ -1563,6 +1563,22 @@ class UtilTest {
     }
   }
 
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8026">[CALCITE-8026]
+   * ClassCastException for query with Uncollect</a>.
+   * A flat list can hold elements that are not {@link Comparable}, for
+   * example the value of an ARRAY column. Only {@code compareTo} needs
+   * comparable elements. */
+  @Test void testFlatListOfNonComparable() {
+    final List<Integer> array = Arrays.asList(10, 20);
+    for (int n = 1; n <= 8; n++) {
+      final List<Object> elements = Collections.nCopies(n, (Object) array);
+      final List<Object> flat = FlatLists.of(elements);
+      assertThat(flat.get(n - 1), is(array));
+      assertThat(flat, is(elements));
+    }
+  }
+
   private <E> List<E> l1(E e) {
     return Collections.singletonList(e);
   }

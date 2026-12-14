@@ -1314,10 +1314,11 @@ public class FlatLists {
   }
 
   /** Wrapper around a list that makes it implement the {@link Comparable}
-   * interface using lexical ordering. The elements must be comparable.
+   * interface using lexical ordering. As for {@link ComparableList}, the
+   * elements must be comparable only if {@link #compareTo} is invoked.
    *
    * @param <T> element type */
-  static class ComparableListImpl<T extends Comparable<T>>
+  static class ComparableListImpl<T extends @Nullable Object>
       extends AbstractList<T>
       implements ComparableList<T> {
     private final List<T> list;
@@ -1339,7 +1340,7 @@ public class FlatLists {
     }
 
     @Override public int compareTo(List o) {
-      return compare(list, o);
+      return compare((List) list, o);
     }
 
     static <T extends Comparable<T>> int compare(List<T> list0, List<T> list1) {
