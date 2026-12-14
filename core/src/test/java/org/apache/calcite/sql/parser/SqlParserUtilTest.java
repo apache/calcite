@@ -86,25 +86,26 @@ public class SqlParserUtilTest {
     SqlParserPos pos = new SqlParserPos(2, 3);
     SqlTimestampTzLiteral lit =
         SqlParserUtil.parseTimestampTzLiteral("2020-01-01 10:10:10 GMT", pos);
-    assertThat(lit, hasToString("TIMESTAMP_TZ '2020-01-01 10:10:10 GMT'"));
+    assertThat(lit, hasToString("TIMESTAMP WITH TIME ZONE '2020-01-01 10:10:10 GMT'"));
 
     lit = SqlParserUtil.parseTimestampTzLiteral("2020-01-01 10:10:10 UTC", pos);
-    assertThat(lit, hasToString("TIMESTAMP_TZ '2020-01-01 10:10:10 UTC'"));
+    assertThat(lit, hasToString("TIMESTAMP WITH TIME ZONE '2020-01-01 10:10:10 UTC'"));
 
     lit = SqlParserUtil.parseTimestampTzLiteral("2020-01-01 10:10:10 America/Los_Angeles", pos);
-    assertThat(lit, hasToString("TIMESTAMP_TZ '2020-01-01 10:10:10 America/Los_Angeles'"));
+    assertThat(lit,
+        hasToString("TIMESTAMP WITH TIME ZONE '2020-01-01 10:10:10 America/Los_Angeles'"));
 
     lit = SqlParserUtil.parseTimestampTzLiteral("2020-01-01 10:10:10 +00:00", pos);
-    assertThat(lit, hasToString("TIMESTAMP_TZ '2020-01-01 10:10:10 UTC'"));
+    assertThat(lit, hasToString("TIMESTAMP WITH TIME ZONE '2020-01-01 10:10:10 UTC'"));
 
     lit = SqlParserUtil.parseTimestampTzLiteral("2020-01-01 10:10:10 Z", pos);
-    assertThat(lit, hasToString("TIMESTAMP_TZ '2020-01-01 10:10:10 UTC'"));
+    assertThat(lit, hasToString("TIMESTAMP WITH TIME ZONE '2020-01-01 10:10:10 UTC'"));
 
     lit = SqlParserUtil.parseTimestampTzLiteral("2020-01-01 10:10:10 -00:30", pos);
-    assertThat(lit, hasToString("TIMESTAMP_TZ '2020-01-01 10:10:10 GMT-00:30'"));
+    assertThat(lit, hasToString("TIMESTAMP WITH TIME ZONE '2020-01-01 10:10:10 GMT-00:30'"));
 
     lit = SqlParserUtil.parseTimestampTzLiteral("2020-01-01 10:10:10 +05:45", pos);
-    assertThat(lit, hasToString("TIMESTAMP_TZ '2020-01-01 10:10:10 GMT+05:45'"));
+    assertThat(lit, hasToString("TIMESTAMP WITH TIME ZONE '2020-01-01 10:10:10 GMT+05:45'"));
 
     // Test case for [CALCITE-7527] SqlParserUtil.parseTimestampTzLiteral does not validate timezone
     // https://issues.apache.org/jira/browse/CALCITE-7527

@@ -129,6 +129,7 @@ import static org.apache.calcite.test.Matchers.isCharset;
 import static org.hamcrest.CoreMatchers.containsString;
 import static org.hamcrest.CoreMatchers.equalTo;
 import static org.hamcrest.CoreMatchers.is;
+import static org.hamcrest.CoreMatchers.not;
 import static org.hamcrest.CoreMatchers.notNullValue;
 import static org.hamcrest.CoreMatchers.nullValue;
 import static org.hamcrest.MatcherAssert.assertThat;
@@ -343,6 +344,45 @@ public class SqlValidatorTest extends SqlValidatorTestCase {
         .columnType("TIME_WITH_LOCAL_TIME_ZONE(0) NOT NULL");
     expr("TIME WITH LOCAL TIME ZONE '03:04:05.123'")
         .columnType("TIME_WITH_LOCAL_TIME_ZONE(3) NOT NULL");
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8013">[CALCITE-8013]
+   * Parser cannot parse rewritten TIMESTAMP WITH LOCAL TIME ZONE and
+   * TIMESTAMP WITH TIME ZONE literals</a>. */
+  @Test void testRewrittenTimestampLiterals()
+      throws CalciteContextException, SqlParseException {
+    expr("TIMESTAMP WITH LOCAL TIME ZONE '2024-01-02 03:04:05'")
+        .columnType("TIMESTAMP_WITH_LOCAL_TIME_ZONE(0) NOT NULL");
+    expr("TIMESTAMP WITH TIME ZONE '2024-01-02 03:04:05 UTC'")
+        .columnType("TIMESTAMP_TZ(0) NOT NULL");
+    expr("TIMESTAMP WITH LOCAL TIME ZONE '2024-01-02 03:04:05.1'")
+        .columnType("TIMESTAMP_WITH_LOCAL_TIME_ZONE(1) NOT NULL");
+    expr("TIMESTAMP WITH TIME ZONE '2024-01-02 03:04:05.123 UTC'")
+        .columnType("TIMESTAMP_TZ(3) NOT NULL");
+    expr("^TIMESTAMP WITH LOCAL TIME ZONE '12-21-99, 12:30:00'^")
+        .fails("(?s).*Illegal TIMESTAMP WITH LOCAL TIME ZONE literal.*");
+    expr("^TIMESTAMP WITH TIME ZONE '12-21-99, 12:30:00'^")
+        .fails("(?s).*Illegal TIMESTAMP WITH TIME ZONE literal.*");
+
+    // A query rewritten with identifier expansion must unparse to SQL
+    // that parses and validates again, with the same types.
+    final String[] queries = {
+        "SELECT TIMESTAMP WITH LOCAL TIME ZONE '2024-01-02 03:04:05'",
+        "SELECT TIMESTAMP WITH TIME ZONE '2024-01-02 03:04:05 UTC'"};
+    for (String sql : queries) {
+      final SqlValidator validator = fixture().factory
+          .withValidatorConfig(c -> c.withIdentifierExpansion(true))
+          .createValidator();
+      final SqlNode validated =
+          validator.validate(SqlParser.create(sql).parseQuery());
+      final String rewritten = validated.toString();
+      assertThat(rewritten, not(containsString("TIMESTAMP_WITH")));
+      assertThat(rewritten, not(containsString("TIMESTAMP_TZ")));
+      final SqlNode revalidated =
+          validator.validate(SqlParser.create(rewritten).parseQuery());
+      assertThat(revalidated, hasToString(rewritten));
+    }
   }
 
   /**
