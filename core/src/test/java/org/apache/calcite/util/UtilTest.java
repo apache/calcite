@@ -1579,6 +1579,27 @@ class UtilTest {
     }
   }
 
+  /** Tests {@link FlatLists#comparableCopyOf}. It accepts elements that are
+   * not {@link Comparable}, copies them, and returns a comparable list. */
+  @Test void testFlatListComparableCopyOf() {
+    final List<Integer> array = Arrays.asList(10, 20);
+    for (int n = 1; n <= 8; n++) {
+      final Object[] elements = Collections.nCopies(n, (Object) array).toArray();
+      final List<Object> flat = FlatLists.comparableCopyOf(elements);
+      assertThat(flat, is(Arrays.asList(elements)));
+      assertThat(flat, instanceOf(FlatLists.ComparableList.class));
+      // The list is a copy; a change to the array does not change the list
+      elements[0] = null;
+      assertThat(flat.get(0), is(array));
+    }
+
+    final FlatLists.ComparableList<Integer> a =
+        (FlatLists.ComparableList<Integer>)
+            FlatLists.comparableCopyOf(1, 2, 3, 4, 5, 6, 7);
+    final List<Integer> b = FlatLists.comparableCopyOf(1, 2, 3, 4, 5, 6, 8);
+    assertThat(a.compareTo(b) < 0, is(true));
+  }
+
   private <E> List<E> l1(E e) {
     return Collections.singletonList(e);
   }
