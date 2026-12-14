@@ -25475,6 +25475,62 @@ LogicalUnion(all=[true])
 ]]>
     </Resource>
   </TestCase>
+  <TestCase name="testWindowToAggregateJoin">
+    <Resource name="sql">
+      <![CDATA[select empno, max(sal) over (partition by deptno) as m
+from emp where sal = 100]]>
+    </Resource>
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalProject(EMPNO=[$0], M=[$9])
+  LogicalWindow(window#0=[window(partition {7} aggs [MAX(100)])])
+    LogicalFilter(condition=[=($5, 100)])
+      LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+    <Resource name="planAfter">
+      <![CDATA[
+LogicalProject(EMPNO=[$0], M=[$9])
+  LogicalProject(EMPNO=[$0], ENAME=[$1], JOB=[$2], MGR=[$3], HIREDATE=[$4], SAL=[$5], COMM=[$6], DEPTNO=[$7], SLACKER=[$8], M=[$10])
+    LogicalJoin(condition=[IS NOT DISTINCT FROM($7, $9)], joinType=[inner])
+      LogicalFilter(condition=[=($5, 100)])
+        LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+      LogicalAggregate(group=[{0}], M=[MAX($1)])
+        LogicalProject(DEPTNO=[$7], $f9=[100])
+          LogicalFilter(condition=[=($5, 100)])
+            LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+  </TestCase>
+  <TestCase name="testWindowToAggregateJoinCalcAndSort">
+    <Resource name="sql">
+      <![CDATA[select x, count(*) over () as n
+from (select x from (values (2), (1)) as t(x) where x > 0 order by x)]]>
+    </Resource>
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalWindow(window#0=[window(aggs [COUNT()])])
+  LogicalSort(sort0=[$0], dir0=[ASC])
+    LogicalProject(X=[$0])
+      LogicalCalc(expr#0=[{inputs}], expr#1=[0], expr#2=[>($t0, $t1)], X=[$t0], $condition=[$t2])
+        LogicalValues(tuples=[[{ 2 }, { 1 }]])
+]]>
+    </Resource>
+    <Resource name="planAfter">
+      <![CDATA[
+LogicalJoin(condition=[true], joinType=[inner])
+  LogicalSort(sort0=[$0], dir0=[ASC])
+    LogicalProject(X=[$0])
+      LogicalCalc(expr#0=[{inputs}], expr#1=[0], expr#2=[>($t0, $t1)], X=[$t0], $condition=[$t2])
+        LogicalValues(tuples=[[{ 2 }, { 1 }]])
+  LogicalAggregate(group=[{}], N=[COUNT()])
+    LogicalSort(sort0=[$0], dir0=[ASC])
+      LogicalProject(X=[$0])
+        LogicalCalc(expr#0=[{inputs}], expr#1=[0], expr#2=[>($t0, $t1)], X=[$t0], $condition=[$t2])
+          LogicalValues(tuples=[[{ 2 }, { 1 }]])
+]]>
+    </Resource>
+  </TestCase>
   <TestCase name="testWithinDistinct">
     <Resource name="sql">
       <![CDATA[SELECT deptno, SUM(sal), SUM(sal) WITHIN DISTINCT (job)

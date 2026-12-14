@@ -217,6 +217,20 @@ public abstract class SqlAggFunction extends SqlFunction implements Context {
     return false;
   }
 
+  /** Returns whether permuting the input rows of this aggregate call is
+   * guaranteed to leave the result unchanged.
+   *
+   * <p>For example, {@code COUNT} is independent of row order, but the
+   * result of {@code SUM} can depend on row order if the type system
+   * uses floating-point arithmetic to accumulate the sum.
+   *
+   * <p>The default is {@code false}, which makes no such guarantee.
+   * A user-defined aggregate may override this method if it guarantees
+   * order independence for the given call. */
+  public boolean isOrderIndependent(SqlOperatorBinding call) {
+    return false;
+  }
+
   /** Returns whether this aggregate function skips NULL input values.
    *
    * <p>Standard SQL aggregate functions skip NULL input values:

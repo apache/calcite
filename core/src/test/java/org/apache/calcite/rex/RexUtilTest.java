@@ -135,4 +135,16 @@ class RexUtilTest {
     final RexNode deepTree = node;
     assertThat(SmallStack.run(() -> RexUtil.isFlat(deepTree)), is(true));
   }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8022">[CALCITE-8022]
+   * Rewrite window aggregates over entire partitions as aggregates and joins</a>.
+   * A deterministic expression can still depend on more than the current row. */
+  @Test void testIsRepeatable() {
+    final RelBuilder b = RelBuilder.create(Frameworks.newConfigBuilder().build());
+    b.values(new String[] {"x"}, 1);
+    assertThat(RexUtil.isRepeatable(b.call(SqlStdOperatorTable.CURRENT_DATE)), is(false));
+    assertThat(RexUtil.isRepeatable(b.count().over().toRex()), is(false));
+    assertThat(RexUtil.isRepeatable(RexSubQuery.exists(b.build())), is(false));
+  }
 }

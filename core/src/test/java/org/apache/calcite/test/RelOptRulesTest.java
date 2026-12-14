@@ -163,6 +163,8 @@ import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -8221,6 +8223,69 @@ class RelOptRulesTest extends RelOptTestBase {
         + "from emp\n"
         + "group by deptno";
     sql(sql).withRule(CoreRules.PROJECT_TO_LOGICAL_PROJECT_AND_WINDOW).check();
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8022">[CALCITE-8022]
+   * Rewrite window aggregates over entire partitions as aggregates and joins</a>. */
+  @Test void testWindowToAggregateJoin() {
+    // The grouped aggregate must retain the literal produced by constant folding.
+    final String sql = "select empno, max(sal) over (partition by deptno) as m\n"
+        + "from emp where sal = 100";
+    sql(sql)
+        .withPreRule(CoreRules.PROJECT_TO_LOGICAL_PROJECT_AND_WINDOW,
+            CoreRules.WINDOW_REDUCE_EXPRESSIONS)
+        .withRule(CoreRules.WINDOW_TO_AGGREGATE_JOIN)
+        .check();
+  }
+
+  /** Tests that a deterministic Calc and a Sort without OFFSET or FETCH
+   * still allow the rewrite to a scalar aggregate and a cross join. */
+  @Test void testWindowToAggregateJoinCalcAndSort() {
+    final String sql = "select x, count(*) over () as n\n"
+        + "from (select x from (values (2), (1)) as t(x) where x > 0 order by x)";
+    sql(sql)
+        .withConfig(c -> c.withRemoveSortInSubQuery(false))
+        .withPreRule(CoreRules.PROJECT_TO_LOGICAL_PROJECT_AND_WINDOW,
+            CoreRules.FILTER_TO_CALC)
+        .withRule(CoreRules.WINDOW_TO_AGGREGATE_JOIN)
+        .check();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {
+      // Reject frames that can omit rows from the partition.
+      "select count(*) over (order by empno) from emp",
+      "select count(*) over (order by empno"
+          + " rows between current row and unbounded following) from emp",
+      "select count(*) over (rows between unbounded preceding and unbounded following"
+          + " exclude current row) from emp",
+      // Reject the rewrite if it would drop DISTINCT, a group or a call.
+      "select count(distinct deptno) over () from emp",
+      "select count(*) over (), count(*) over (partition by deptno) from emp",
+      "select count(*) over w, first_value(sal) over w"
+          + " from emp window w as (order by empno"
+          + " rows between unbounded preceding and unbounded following)",
+      // The input rows and partition keys must be stable across evaluations.
+      "select count(*) over (partition by rand()) from emp",
+      "select count(*) over (partition by k) from (select any_value(deptno) as k from emp)",
+      "select empno, count(*) over ()"
+          + " from (select * from emp order by deptno fetch first 1 row only)",
+      "select empno, count(*) over ()"
+          + " from (select * from emp order by deptno offset 1 row)",
+      "select count(*) over () from emp e join dept d on e.deptno = d.deptno and rand() < 0.5",
+      "select count(*) over () from (select deptno from dept"
+          + " union all select deptno from emp where rand() < 0.5)"
+  })
+  void testWindowToAggregateJoinRejected(String sql) {
+    final HepPlanner planner =
+        new HepPlanner(HepProgram.builder()
+            .addRuleInstance(CoreRules.PROJECT_TO_LOGICAL_PROJECT_AND_WINDOW)
+            .addRuleInstance(CoreRules.FILTER_TO_CALC)
+            .build());
+    planner.setRoot(Fixtures.forSqlToRel().withSql(sql).toRel());
+    assertThat(describeMatches(planner.findBestExp(), CoreRules.WINDOW_TO_AGGREGATE_JOIN),
+        is("[LogicalWindow] rejected"));
   }
 
   @Test void testMeasureSort() {

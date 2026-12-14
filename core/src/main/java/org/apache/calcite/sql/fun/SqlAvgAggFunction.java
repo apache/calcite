@@ -23,8 +23,10 @@ import org.apache.calcite.sql.SqlAggFunction;
 import org.apache.calcite.sql.SqlConstantValueAggFunction;
 import org.apache.calcite.sql.SqlFunctionCategory;
 import org.apache.calcite.sql.SqlKind;
+import org.apache.calcite.sql.SqlOperatorBinding;
 import org.apache.calcite.sql.type.OperandTypes;
 import org.apache.calcite.sql.type.ReturnTypes;
+import org.apache.calcite.sql.type.SqlTypeUtil;
 import org.apache.calcite.util.Optionality;
 
 import org.jspecify.annotations.Nullable;
@@ -95,6 +97,15 @@ public class SqlAvgAggFunction extends SqlAggFunction
     STDDEV_SAMP,
     VAR_POP,
     VAR_SAMP
+  }
+
+  @Override public boolean isOrderIndependent(SqlOperatorBinding call) {
+    // When AVG(x) expands to SUM(x) / COUNT(x), the type of SUM(x)
+    // is inferred separately. A floating-point sum can depend on
+    // the input order.
+    return kind == SqlKind.AVG
+        && SqlTypeUtil.isExactNumeric(inferReturnType(call))
+        && SqlSumAggFunction.isExactSum(call);
   }
 
   @Override public @Nullable RexNode getConstantResult(RexBuilder rexBuilder,

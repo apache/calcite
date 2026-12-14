@@ -30,6 +30,9 @@ import org.apache.calcite.rel.core.Join;
 import org.apache.calcite.rel.core.JoinRelType;
 import org.apache.calcite.rel.core.Project;
 import org.apache.calcite.rel.core.RelFactories;
+import org.apache.calcite.rel.logical.LogicalFilter;
+import org.apache.calcite.rel.logical.LogicalUnion;
+import org.apache.calcite.rel.logical.LogicalValues;
 import org.apache.calcite.rel.type.RelDataType;
 import org.apache.calcite.rel.type.RelDataTypeFactory;
 import org.apache.calcite.rel.type.RelDataTypeField;
@@ -72,6 +75,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.apache.calcite.test.Matchers.isListOf;
 
@@ -81,6 +85,7 @@ import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.hasToString;
+import static org.hamcrest.Matchers.lessThanOrEqualTo;
 import static org.junit.jupiter.api.Assertions.fail;
 
 /**
@@ -1202,6 +1207,37 @@ class RelOptUtilTest {
     final List<RexNode> disjunctions =
         SmallStack.run(() -> RelOptUtil.disjunctions(deepTree));
     assertThat(disjunctions, hasSize(depth));
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8022">[CALCITE-8022]
+   * Rewrite window aggregates over entire partitions as aggregates and joins</a>.
+   * The repeatability check visits a shared input at most once. */
+  @Test void testIsRepeatableSharedInput() {
+    final AtomicInteger visits = new AtomicInteger();
+    final RelNode shared =
+        new LogicalValues(empScan.getCluster(), empScan.getTraitSet(), ImmutableList.of(),
+            empRow, ImmutableList.of()) {
+          @Override public List<RelNode> getInputs() {
+            visits.incrementAndGet();
+            return super.getInputs();
+          }
+        };
+    final RelNode union = LogicalUnion.create(ImmutableList.of(shared, shared), true);
+    assertThat(RelOptUtil.isRepeatable(union), is(true));
+    assertThat(visits.get(), lessThanOrEqualTo(1));
+  }
+
+  /** Tests that a cycle cannot make a volatile input appear repeatable. */
+  @Test void testIsRepeatableCyclicSubset() {
+    final RelBuilder b = relBuilder;
+    final RelNode input = b.push(empScan)
+        .filter(b.lessThan(b.call(SqlStdOperatorTable.RAND), b.literal(0.5)))
+        .build();
+    final RelOptPlanner planner = b.getCluster().getPlanner();
+    final RelNode subset = planner.ensureRegistered(input, null);
+    planner.ensureRegistered(LogicalFilter.create(subset, b.literal(true)), subset);
+    assertThat(RelOptUtil.isRepeatable(subset), is(false));
   }
 
   /** Dummy sub-class of ConverterRule, to check whether generated descriptions

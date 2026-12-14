@@ -1604,4 +1604,146 @@ X INTEGER(10) NOT NULL
 L INTEGER(10)
 !type
 
+# [CALCITE-8022] Rewrite window aggregates over entire partitions
+# as aggregates and joins
+# Check that these queries can run without a native window operator.
+!set planner-rules "
++WINDOW_TO_AGGREGATE_JOIN,
+-EnumerableRules.ENUMERABLE_WINDOW_RULE"
+
+# The rewrite must preserve the NOT NULL type of the window MIN.
+# Rows verified on Postgres and DuckDB.
+# Types checked in Calcite with the rule disabled.
+select x, min(x) over () as m, sum(1) over () as n
+from (values (2), (1), (2)) as t(x);
++---+---+---+
+| X | M | N |
++---+---+---+
+| 1 | 1 | 3 |
+| 2 | 1 | 3 |
+| 2 | 1 | 3 |
++---+---+---+
+(3 rows)
+
+!ok
+X INTEGER(10) NOT NULL
+M INTEGER(10) NOT NULL
+N INTEGER(10) NOT NULL
+!type
+
+# The cross join must not introduce a row on empty input.
+# Verified on Postgres and DuckDB.
+select x, count(*) over () as n
+from (values (1) except all values (1)) as t(x);
++---+---+
+| X | N |
++---+---+
++---+---+
+(0 rows)
+
+!ok
+
+# Each input row must match exactly one group, even if either key is NULL.
+# Rows verified on Postgres and DuckDB.
+# Types checked in Calcite with the rule disabled.
+select x, k, j, count(*) over w as n, sum(x) over w as s
+from (values (4, null, 1), (4, null, 1), (null, null, 1),
+             (null, null, 2), (9, 1, null)) as t(x, k, j)
+window w as (partition by k, j order by x
+  rows between unbounded preceding and unbounded following);
++---+---+---+---+---+
+| X | K | J | N | S |
++---+---+---+---+---+
+| 4 |   | 1 | 3 | 8 |
+| 4 |   | 1 | 3 | 8 |
+| 9 | 1 |   | 1 | 9 |
+|   |   | 1 | 3 | 8 |
+|   |   | 2 | 1 |   |
++---+---+---+---+---+
+(5 rows)
+
+!ok
+X INTEGER(10)
+K INTEGER(10)
+J INTEGER(10)
+N BIGINT(19) NOT NULL
+S INTEGER(10)
+!type
+
+# The window must count each group once, including unmatched departments.
+# Verified on Postgres and DuckDB using the department numbers from SCOTT.DEPT.
+select d.deptno, count(t.k) as c, count(*) over (partition by t.k) as n
+from dept as d
+left join (values (10), (10), (20)) as t(k) on d.deptno = t.k
+group by d.deptno, t.k;
++--------+---+---+
+| DEPTNO | C | N |
++--------+---+---+
+|     10 | 2 | 1 |
+|     20 | 1 | 1 |
+|     30 | 0 | 2 |
+|     40 | 0 | 2 |
++--------+---+---+
+(4 rows)
+
+!ok
+
+!set planner-rules "+AGGREGATE_GROUPING_SETS_TO_UNION"
+
+# Check that the rule finds a repeatable alternative below HAVING.
+# Verified on Postgres and DuckDB.
+select x, count(*) over () as n
+from (values (1), (1), (2)) as t(x)
+group by rollup(x)
+having count(*) > 1;
++---+---+
+| X | N |
++---+---+
+| 1 | 2 |
+|   | 2 |
++---+---+
+(2 rows)
+
+!ok
+
+!set planner-rules original
+
+!set hep-rules "
++PROJECT_TO_LOGICAL_PROJECT_AND_WINDOW,
++WINDOW_TO_AGGREGATE_JOIN"
+
+# Floating-point SUM must respect the window order when rounding affects the result.
+# Verified on Postgres and DuckDB with double-precision inputs.
+select k, sum(v) over (order by k
+  rows between unbounded preceding and unbounded following) as s
+from (values (1, 1e16), (3, -1e16), (2, 1e0)) as t(k, v);
++---+-----+
+| K | S   |
++---+-----+
+| 1 | 0.0 |
+| 2 | 0.0 |
+| 3 | 0.0 |
++---+-----+
+(3 rows)
+
+!ok
+
+# MAX must respect the window order when NaN affects the result.
+# Verified on Postgres and DuckDB with double-precision inputs.
+select k, max(v) over (order by k
+  rows between unbounded preceding and unbounded following) as m
+from (values (1, 3e0), (3, cast('NaN' as double)), (2, 4e0)) as t(k, v);
++---+-----+
+| K | M   |
++---+-----+
+| 1 | NaN |
+| 2 | NaN |
+| 3 | NaN |
++---+-----+
+(3 rows)
+
+!ok
+
+!set hep-rules original
+
 # End winagg.iq

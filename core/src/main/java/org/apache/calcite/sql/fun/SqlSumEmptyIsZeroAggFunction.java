@@ -21,6 +21,7 @@ import org.apache.calcite.rel.type.RelDataTypeFactory;
 import org.apache.calcite.sql.SqlAggFunction;
 import org.apache.calcite.sql.SqlFunctionCategory;
 import org.apache.calcite.sql.SqlKind;
+import org.apache.calcite.sql.SqlOperatorBinding;
 import org.apache.calcite.sql.SqlSplittableAggFunction;
 import org.apache.calcite.sql.type.OperandTypes;
 import org.apache.calcite.sql.type.ReturnTypes;
@@ -56,6 +57,10 @@ public class SqlSumEmptyIsZeroAggFunction extends SqlAggFunction {
   }
 
   //~ Methods ----------------------------------------------------------------
+
+  @Override public boolean isOrderIndependent(SqlOperatorBinding call) {
+    return SqlSumAggFunction.isExactSum(call);
+  }
 
   @SuppressWarnings("deprecation")
   @Override public List<RelDataType> getParameterTypes(RelDataTypeFactory typeFactory) {

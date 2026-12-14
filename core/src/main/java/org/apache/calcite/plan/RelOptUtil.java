@@ -23,6 +23,7 @@ import org.apache.calcite.config.CalciteSystemProperty;
 import org.apache.calcite.interpreter.Bindables;
 import org.apache.calcite.linq4j.Ord;
 import org.apache.calcite.linq4j.function.Experimental;
+import org.apache.calcite.plan.volcano.RelSubset;
 import org.apache.calcite.rel.RelCollations;
 import org.apache.calcite.rel.RelHomogeneousShuttle;
 import org.apache.calcite.rel.RelNode;
@@ -38,8 +39,10 @@ import org.apache.calcite.rel.core.Join;
 import org.apache.calcite.rel.core.JoinRelType;
 import org.apache.calcite.rel.core.Project;
 import org.apache.calcite.rel.core.RelFactories;
+import org.apache.calcite.rel.core.SetOp;
 import org.apache.calcite.rel.core.Sort;
 import org.apache.calcite.rel.core.TableScan;
+import org.apache.calcite.rel.core.Values;
 import org.apache.calcite.rel.externalize.RelDotWriter;
 import org.apache.calcite.rel.externalize.RelJsonWriter;
 import org.apache.calcite.rel.externalize.RelWriterImpl;
@@ -53,6 +56,7 @@ import org.apache.calcite.rel.logical.LogicalCalc;
 import org.apache.calcite.rel.logical.LogicalFilter;
 import org.apache.calcite.rel.logical.LogicalJoin;
 import org.apache.calcite.rel.logical.LogicalProject;
+import org.apache.calcite.rel.logical.LogicalTableScan;
 import org.apache.calcite.rel.metadata.RelMetadataQuery;
 import org.apache.calcite.rel.rules.CoreRules;
 import org.apache.calcite.rel.rules.FilterProjectTransposeRule;
@@ -104,6 +108,10 @@ import org.apache.calcite.util.Litmus;
 import org.apache.calcite.util.Pair;
 import org.apache.calcite.util.Permutation;
 import org.apache.calcite.util.Util;
+import org.apache.calcite.util.graph.DefaultDirectedGraph;
+import org.apache.calcite.util.graph.DefaultEdge;
+import org.apache.calcite.util.graph.DirectedGraph;
+import org.apache.calcite.util.graph.Graphs;
 import org.apache.calcite.util.mapping.Mapping;
 import org.apache.calcite.util.mapping.MappingType;
 import org.apache.calcite.util.mapping.Mappings;
@@ -214,6 +222,100 @@ public abstract class RelOptUtil {
    */
   public static boolean isOffset(RelNode rel) {
     return (rel instanceof Sort) && ((Sort) rel).offset != null;
+  }
+
+  /** Returns {@code true} if {@code rel} is known to produce the same
+   * multiset of rows on each evaluation, or {@code false} if this
+   * cannot be established.
+   *
+   * <p>Assumes that repeated scans of a table within a statement return
+   * the same multiset of rows. The order of the rows may differ.
+   *
+   * @see RexUtil#isRepeatable */
+  public static boolean isRepeatable(RelNode rel) {
+    final DirectedGraph<RelNode, DefaultEdge> dependencies =
+        DefaultDirectedGraph.create();
+    final Deque<RelNode> toVisit = new ArrayDeque<>();
+    final Deque<RelNode> repeatable = new ArrayDeque<>();
+
+    // Edges point from operators to inputs and from subsets to members.
+    dependencies.addVertex(rel);
+    toVisit.add(rel);
+    while (!toVisit.isEmpty()) {
+      final RelNode node = toVisit.remove();
+      final List<RelNode> children;
+      if (node instanceof RelSubset) {
+        children = ((RelSubset) node).getRelList();
+      } else {
+        final RelNode op = node.stripped();
+        if (!op.getVariablesSet().isEmpty() || !preservesRepeatability(op)) {
+          continue;
+        }
+        children = op.getInputs();
+        if (children.isEmpty()) {
+          repeatable.add(node);
+        }
+      }
+      for (RelNode child : children) {
+        if (dependencies.addVertex(child)) {
+          toVisit.add(child);
+        }
+        dependencies.addEdge(node, child);
+      }
+    }
+
+    // Work up from the leaves. If a subset S contains Filter(TRUE) over S,
+    // we need another member to establish that S is repeatable.
+    while (!repeatable.isEmpty()) {
+      final RelNode node = repeatable.remove();
+      if (node == rel) {
+        return true;
+      }
+      final List<RelNode> parents =
+          ImmutableList.copyOf(Graphs.predecessorListOf(dependencies, node));
+      for (RelNode parent : parents) {
+        dependencies.removeEdge(parent, node);
+        // Any member represents the whole subset. For an operator, wait
+        // until all its inputs are repeatable.
+        if (parent instanceof RelSubset
+            || dependencies.getOutwardEdges(parent).isEmpty()) {
+          repeatable.add(parent);
+        }
+      }
+    }
+    return false;
+  }
+
+  /** Returns whether the operator is known to produce the same output
+   * multiset given the same input multisets. */
+  private static boolean preservesRepeatability(RelNode rel) {
+    if (rel instanceof LogicalAggregate) {
+      final Aggregate aggregate = (Aggregate) rel;
+      return Aggregate.isSimple(aggregate)
+          && aggregate.getAggCallList().stream().allMatch(a ->
+              !a.isApproximate() && a.distinctKeys == null && a.rexList.isEmpty()
+                  && a.getAggregation().isDeterministic()
+                  && !a.getAggregation().isDynamicFunction()
+                  && a.getAggregation().isOrderIndependent(a.createBinding(aggregate)));
+    }
+    if (rel instanceof LogicalCalc) {
+      return ((LogicalCalc) rel).getProgram().getExprList().stream()
+          .allMatch(RexUtil::isRepeatable);
+    }
+    if (rel instanceof LogicalProject) {
+      return ((LogicalProject) rel).getProjects().stream()
+          .allMatch(RexUtil::isRepeatable);
+    }
+    if (rel instanceof LogicalFilter) {
+      return RexUtil.isRepeatable(((LogicalFilter) rel).getCondition());
+    }
+    if (rel instanceof LogicalJoin) {
+      return RexUtil.isRepeatable(((LogicalJoin) rel).getCondition());
+    }
+    return rel instanceof Values || rel instanceof LogicalTableScan
+        || rel instanceof SetOp
+        // OFFSET and FETCH may select different rows among ties.
+        || isPureOrder(rel);
   }
 
   /**

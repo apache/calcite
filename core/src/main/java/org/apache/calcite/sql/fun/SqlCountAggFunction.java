@@ -23,6 +23,7 @@ import org.apache.calcite.sql.SqlAggFunction;
 import org.apache.calcite.sql.SqlCall;
 import org.apache.calcite.sql.SqlFunctionCategory;
 import org.apache.calcite.sql.SqlKind;
+import org.apache.calcite.sql.SqlOperatorBinding;
 import org.apache.calcite.sql.SqlSplittableAggFunction;
 import org.apache.calcite.sql.SqlSyntax;
 import org.apache.calcite.sql.type.OperandTypes;
@@ -64,6 +65,11 @@ public class SqlCountAggFunction extends SqlAggFunction {
 
   @Override public SqlSyntax getSyntax() {
     return SqlSyntax.FUNCTION_STAR;
+  }
+
+  @Override public boolean isOrderIndependent(SqlOperatorBinding call) {
+    // APPROX_COUNT_DISTINCT also uses this class and has kind COUNT.
+    return this == SqlStdOperatorTable.COUNT;
   }
 
   @SuppressWarnings("deprecation")
