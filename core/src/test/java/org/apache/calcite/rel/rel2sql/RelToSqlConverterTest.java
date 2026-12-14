@@ -3695,7 +3695,7 @@ class RelToSqlConverterTest {
         "SELECT FORMAT_DATE('%b-%d-%Y', DATE '2012-02-03')\n"
             + "FROM foodmart.product";
     final String expectedBqFormatTimestamp =
-        "SELECT FORMAT_TIMESTAMP('%b-%d-%Y', TIMESTAMP_WITH_LOCAL_TIME_ZONE '2012-02-03 12:30:40')\n"
+        "SELECT FORMAT_TIMESTAMP('%b-%d-%Y', TIMESTAMP WITH LOCAL TIME ZONE '2012-02-03 12:30:40')\n"
             + "FROM foodmart.product";
     final String expectedBqFormatDatetime =
         "SELECT FORMAT_DATETIME('%R', TIMESTAMP '2012-02-03 12:34:34')\n"

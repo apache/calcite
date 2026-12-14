@@ -51,7 +51,7 @@ public class SqlTimestampLiteral extends SqlAbstractDateTimeLiteral {
   }
 
   @Override public String toString() {
-    return getTypeName() + " '" + toFormattedString() + "'";
+    return getTypeName().getSpaceName() + " '" + toFormattedString() + "'";
   }
 
   /**
