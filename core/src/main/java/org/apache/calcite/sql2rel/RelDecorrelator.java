@@ -587,18 +587,24 @@ public class RelDecorrelator implements ReflectiveVisitor {
     // Its output does not change the input ordering, so there's no
     // need to call propagateExpr.
 
-    if (isCorVarDefined && !canDecorrelateOffsetFetch(rel)) {
+    // If the Sort and its input use no correlation variable that is defined
+    // outside the Sort, the Sort gives the same rows for each correlation
+    // value. Keep it as a Sort, even if OFFSET or FETCH is not a literal.
+    final boolean isCorrelated =
+        isCorVarDefined && !RelOptUtil.getVariablesUsed(rel).isEmpty();
+
+    if (isCorrelated && !canDecorrelateOffsetFetch(rel)) {
       return null;
     }
 
     final RelNode oldInput = rel.getInput();
-    final Frame frame = getInvoke(oldInput, isCorVarDefined, rel, parentPropagatesNullValues);
+    final Frame frame = getInvoke(oldInput, isCorrelated, rel, parentPropagatesNullValues);
     if (frame == null) {
       // If input has not been rewritten, do not rewrite this rel.
       return null;
     }
 
-    if (isCorVarDefined && (rel.fetch != null || rel.offset != null)) {
+    if (isCorrelated && (rel.fetch != null || rel.offset != null)) {
       if (rel.offset == null && rel.fetch instanceof RexLiteral) {
         final RexLiteral fetchLiteral = (RexLiteral) requireNonNull(rel.fetch, "fetch");
         final BigDecimal fetch = fetchLiteral.getValueAs(BigDecimal.class);

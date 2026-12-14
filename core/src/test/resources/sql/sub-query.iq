@@ -11746,3 +11746,34 @@ ORDER BY d.deptno;
 (4 rows)
 
 !ok
+
+# [CALCITE-8028] RelDecorrelator rewrites an uncorrelated Sort with OFFSET or
+# FETCH to ROW_NUMBER. The Sort under EXISTS does not use the correlation
+# variable, so it gives the same 3 rows for each row of the outer query.
+SELECT e.empno, e.ename
+FROM emp e
+WHERE EXISTS (
+  SELECT 1
+  FROM (SELECT empno FROM emp ORDER BY sal DESC, empno LIMIT 3) s
+  WHERE s.empno = e.empno)
+ORDER BY e.empno;
++-------+-------+
+| EMPNO | ENAME |
++-------+-------+
+|  7788 | SCOTT |
+|  7839 | KING  |
+|  7902 | FORD  |
++-------+-------+
+(3 rows)
+
+!ok
+!if (use_old_decorr) {
+EnumerableHashJoin(condition=[=($0, $2)], joinType=[semi])
+  EnumerableCalc(expr#0..7=[{inputs}], proj#0..1=[{exprs}])
+    EnumerableTableScan(table=[[scott, EMP]])
+  EnumerableCalc(expr#0..7=[{inputs}], EMPNO=[$t0])
+    EnumerableLimit(fetch=[3])
+      EnumerableSort(sort0=[$5], sort1=[$0], dir0=[DESC], dir1=[ASC])
+        EnumerableTableScan(table=[[scott, EMP]])
+!plan
+!}

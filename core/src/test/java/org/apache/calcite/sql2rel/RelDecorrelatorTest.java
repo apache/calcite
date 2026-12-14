@@ -2653,4 +2653,153 @@ public class RelDecorrelatorTest {
         + "      LogicalValues(tuples=[[]])\n";
     assertThat(decorrelateSql(sql), hasTree(planAfter));
   }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8028">[CALCITE-8028]
+   * RelDecorrelator rewrites an uncorrelated Sort with OFFSET or FETCH to
+   * ROW_NUMBER</a>. The Sort gives the same rows for each correlation value,
+   * so the decorrelator keeps it. */
+  @Test void testDecorrelateUncorrelatedSortWithFetch() {
+    final String sql = "SELECT * FROM emp e WHERE EXISTS (\n"
+        + "  SELECT 1 FROM (SELECT empno FROM emp ORDER BY sal LIMIT 3) s\n"
+        + "  WHERE s.empno = e.empno)";
+    final String planAfter = ""
+        + "LogicalProject(EMPNO=[$0], ENAME=[$1], JOB=[$2], MGR=[$3], HIREDATE=[$4], SAL=[$5], COMM=[$6], DEPTNO=[$7])\n"
+        + "  LogicalJoin(condition=[=($0, $8)], joinType=[inner])\n"
+        + "    LogicalTableScan(table=[[scott, EMP]])\n"
+        + "    LogicalProject(EMPNO=[$0], $f1=[true])\n"
+        + "      LogicalSort(sort0=[$1], dir0=[ASC], fetch=[3])\n"
+        + "        LogicalProject(EMPNO=[$0], SAL=[$5])\n"
+        + "          LogicalTableScan(table=[[scott, EMP]])\n";
+    assertThat(decorrelateSql(sql), hasTree(planAfter));
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8028">[CALCITE-8028]</a>.
+   * Same as {@link #testDecorrelateUncorrelatedSortWithFetch()}, but with
+   * OFFSET and FETCH as dynamic parameters. Before the fix, the plan kept
+   * the Correlate. */
+  @Test void testDecorrelateUncorrelatedSortWithDynamicFetch() {
+    final String sql = "SELECT * FROM emp e WHERE EXISTS (\n"
+        + "  SELECT 1 FROM (SELECT empno FROM emp ORDER BY sal\n"
+        + "    LIMIT ? OFFSET ?) s\n"
+        + "  WHERE s.empno = e.empno)";
+    final String planAfter = ""
+        + "LogicalProject(EMPNO=[$0], ENAME=[$1], JOB=[$2], MGR=[$3], HIREDATE=[$4], SAL=[$5], COMM=[$6], DEPTNO=[$7])\n"
+        + "  LogicalJoin(condition=[=($0, $8)], joinType=[inner])\n"
+        + "    LogicalTableScan(table=[[scott, EMP]])\n"
+        + "    LogicalProject(EMPNO=[$0], $f1=[true])\n"
+        + "      LogicalSort(sort0=[$1], dir0=[ASC], offset=[?1], fetch=[?0])\n"
+        + "        LogicalProject(EMPNO=[$0], SAL=[$5])\n"
+        + "          LogicalTableScan(table=[[scott, EMP]])\n";
+    assertThat(decorrelateSql(sql), hasTree(planAfter));
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8028">[CALCITE-8028]</a>.
+   * Same as {@link #testDecorrelateUncorrelatedSortWithFetch()}, but with
+   * OFFSET only, and on DEPTNO, which is not unique, so the plan keeps the
+   * Aggregate that removes duplicates for EXISTS. */
+  @Test void testDecorrelateUncorrelatedSortWithOffset() {
+    final String sql = "SELECT * FROM emp e WHERE EXISTS (\n"
+        + "  SELECT 1 FROM (SELECT deptno FROM emp ORDER BY sal OFFSET 3) s\n"
+        + "  WHERE s.deptno = e.deptno)";
+    final String planAfter = ""
+        + "LogicalProject(EMPNO=[$0], ENAME=[$1], JOB=[$2], MGR=[$3], HIREDATE=[$4], SAL=[$5], COMM=[$6], DEPTNO=[$7])\n"
+        + "  LogicalJoin(condition=[=($7, $8)], joinType=[inner])\n"
+        + "    LogicalTableScan(table=[[scott, EMP]])\n"
+        + "    LogicalProject(DEPTNO=[$0], $f1=[true])\n"
+        + "      LogicalAggregate(group=[{0}])\n"
+        + "        LogicalProject(DEPTNO=[$0])\n"
+        + "          LogicalFilter(condition=[IS NOT NULL($0)])\n"
+        + "            LogicalProject(DEPTNO=[$0])\n"
+        + "              LogicalSort(sort0=[$1], dir0=[ASC], offset=[3])\n"
+        + "                LogicalProject(DEPTNO=[$7], SAL=[$5])\n"
+        + "                  LogicalTableScan(table=[[scott, EMP]])\n";
+    assertThat(decorrelateSql(sql), hasTree(planAfter));
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8028">[CALCITE-8028]</a>.
+   * A scalar sub-query (a LEFT Correlate) over an uncorrelated Sort with
+   * FETCH as a dynamic parameter. Before the fix, the plan kept the
+   * Correlate. */
+  @Test void testDecorrelateUncorrelatedSortWithDynamicFetchInScalarSubQuery() {
+    final String sql = "SELECT e.empno, (\n"
+        + "  SELECT MAX(s.sal)\n"
+        + "  FROM (SELECT empno, sal FROM emp ORDER BY sal LIMIT ?) s\n"
+        + "  WHERE s.empno = e.empno)\n"
+        + "FROM emp e";
+    final String planAfter = ""
+        + "LogicalProject(EMPNO=[$0], EXPR$1=[$9])\n"
+        + "  LogicalJoin(condition=[=($0, $8)], joinType=[left])\n"
+        + "    LogicalTableScan(table=[[scott, EMP]])\n"
+        + "    LogicalAggregate(group=[{0}], EXPR$0=[MAX($1)])\n"
+        + "      LogicalProject(EMPNO=[$0], SAL=[$1])\n"
+        + "        LogicalSort(sort0=[$1], dir0=[ASC], fetch=[?0])\n"
+        + "          LogicalProject(EMPNO=[$0], SAL=[$5])\n"
+        + "            LogicalTableScan(table=[[scott, EMP]])\n";
+    assertThat(decorrelateSql(sql), hasTree(planAfter));
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8028">[CALCITE-8028]</a>.
+   * Under the Sort there is a Correlate that uses only its own variable, so
+   * the Sort uses no variable from outside it. Before the fix, the plan kept
+   * the Correlate. */
+  @Test void testDecorrelateUncorrelatedSortWithDynamicFetchOverCorrelate() {
+    final String sql = "SELECT * FROM emp e WHERE EXISTS (\n"
+        + "  SELECT 1\n"
+        + "  FROM (SELECT d.deptno FROM dept d\n"
+        + "    WHERE EXISTS (SELECT 1 FROM emp e2 WHERE e2.deptno = d.deptno)\n"
+        + "    ORDER BY d.deptno LIMIT ?) s\n"
+        + "  WHERE s.deptno = e.deptno)";
+    final String planAfter = ""
+        + "LogicalProject(EMPNO=[$0], ENAME=[$1], JOB=[$2], MGR=[$3], HIREDATE=[$4], SAL=[$5], COMM=[$6], DEPTNO=[$7])\n"
+        + "  LogicalJoin(condition=[=($7, $8)], joinType=[inner])\n"
+        + "    LogicalTableScan(table=[[scott, EMP]])\n"
+        + "    LogicalProject(DEPTNO=[$0], $f1=[true])\n"
+        + "      LogicalSort(sort0=[$0], dir0=[ASC], fetch=[?0])\n"
+        + "        LogicalProject(DEPTNO=[$0])\n"
+        + "          LogicalJoin(condition=[=($0, $3)], joinType=[inner])\n"
+        + "            LogicalTableScan(table=[[scott, DEPT]])\n"
+        + "            LogicalProject(DEPTNO=[$0], $f1=[true])\n"
+        + "              LogicalAggregate(group=[{0}])\n"
+        + "                LogicalProject(DEPTNO=[$7])\n"
+        + "                  LogicalFilter(condition=[IS NOT NULL($7)])\n"
+        + "                    LogicalTableScan(table=[[scott, EMP]])\n";
+    assertThat(decorrelateSql(sql), hasTree(planAfter));
+  }
+
+  /** Negative case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8028">[CALCITE-8028]</a>.
+   * Same as {@link #testDecorrelateUncorrelatedSortWithDynamicFetchOverCorrelate()},
+   * but the Correlate under the Sort also uses the variable of the outer
+   * query. So the Sort is correlated, and with a non-literal FETCH the plan
+   * keeps the Correlate. */
+  @Test void testDecorrelateCorrelatedSortWithDynamicFetchOverCorrelate() {
+    final String sql = "SELECT * FROM emp e WHERE EXISTS (\n"
+        + "  SELECT 1\n"
+        + "  FROM (SELECT d.deptno FROM dept d\n"
+        + "    WHERE EXISTS (SELECT 1 FROM emp e2\n"
+        + "      WHERE e2.deptno = d.deptno AND e2.empno = e.empno)\n"
+        + "    ORDER BY d.deptno LIMIT ?) s)";
+    final String planAfter = ""
+        + "LogicalProject(EMPNO=[$0], ENAME=[$1], JOB=[$2], MGR=[$3], HIREDATE=[$4], SAL=[$5], COMM=[$6], DEPTNO=[$7])\n"
+        + "  LogicalProject(EMPNO=[$0], ENAME=[$1], JOB=[$2], MGR=[$3], HIREDATE=[$4], SAL=[$5], COMM=[$6], DEPTNO=[$7])\n"
+        + "    LogicalCorrelate(correlation=[$cor1], joinType=[inner], requiredColumns=[{0}])\n"
+        + "      LogicalTableScan(table=[[scott, EMP]])\n"
+        + "      LogicalAggregate(group=[{0}])\n"
+        + "        LogicalProject(i=[true])\n"
+        + "          LogicalSort(sort0=[$0], dir0=[ASC], fetch=[?0])\n"
+        + "            LogicalProject(DEPTNO=[$0])\n"
+        + "              LogicalProject(DEPTNO=[$0], DNAME=[$1], LOC=[$2])\n"
+        + "                LogicalCorrelate(correlation=[$cor0], joinType=[inner], requiredColumns=[{0}])\n"
+        + "                  LogicalTableScan(table=[[scott, DEPT]])\n"
+        + "                  LogicalAggregate(group=[{0}])\n"
+        + "                    LogicalProject(i=[true])\n"
+        + "                      LogicalFilter(condition=[AND(=($7, $cor0.DEPTNO), =($0, $cor1.EMPNO))])\n"
+        + "                        LogicalTableScan(table=[[scott, EMP]])\n";
+    assertThat(decorrelateSql(sql), hasTree(planAfter));
+  }
 }
