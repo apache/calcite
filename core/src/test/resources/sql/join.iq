@@ -1474,4 +1474,42 @@ EnumerableAggregate(group=[{0, 2}])
       EnumerableTableScan(table=[[scott, EMP]])
 !plan
 
+# [CALCITE-8027] Join or GROUP BY with more than 6 keys and an ARRAY key
+# generates broken Java
+# Equality join on 7 keys; key "a" is an ARRAY.
+# Result validated with PostgreSQL 14 and DuckDB 2.0.
+select v.x1, w.x1 as y1
+from (values (1, 2, 3, 4, 5, 6, array[10, 20]),
+             (7, 2, 3, 4, 5, 6, array[10, 20])) as v(x1, x2, x3, x4, x5, x6, a)
+join (values (1, 2, 3, 4, 5, 6, array[10, 20]),
+             (8, 2, 3, 4, 5, 6, array[10, 20])) as w(x1, x2, x3, x4, x5, x6, a)
+on v.x1 = w.x1 and v.x2 = w.x2 and v.x3 = w.x3 and v.x4 = w.x4
+  and v.x5 = w.x5 and v.x6 = w.x6 and v.a = w.a;
++----+----+
+| X1 | Y1 |
++----+----+
+|  1 |  1 |
++----+----+
+(1 row)
+
+!ok
+
+# As above, with IN on 7 columns (a semi-join).
+# Result validated with PostgreSQL 14 and DuckDB 2.0.
+select x1
+from (values (1, 2, 3, 4, 5, 6, array[10, 20]),
+             (7, 8, 9, 10, 11, 12, array[30])) as v(x1, x2, x3, x4, x5, x6, a)
+where (x1, x2, x3, x4, x5, x6, a) in (
+  select x1, x2, x3, x4, x5, x6, a
+  from (values (1, 2, 3, 4, 5, 6, array[10, 20]),
+               (8, 8, 9, 10, 11, 12, array[30])) as w(x1, x2, x3, x4, x5, x6, a));
++----+
+| X1 |
++----+
+|  1 |
++----+
+(1 row)
+
+!ok
+
 # End join.iq

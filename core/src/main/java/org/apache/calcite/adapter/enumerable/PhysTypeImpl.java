@@ -790,7 +790,7 @@ public class PhysTypeImpl implements PhysType {
               List.class,
               null,
               BuiltInMethod.LIST_N.method,
-              Expressions.newArrayInit(Comparable.class, list));
+              Expressions.newArrayInit(Object.class, list));
     }
   }
 
