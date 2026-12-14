@@ -18,12 +18,16 @@ package org.apache.calcite.test;
 
 import org.apache.calcite.adapter.java.JavaTypeFactory;
 import org.apache.calcite.jdbc.JavaTypeFactoryImpl;
+import org.apache.calcite.rel.type.DelegatingTypeSystem;
 import org.apache.calcite.rel.type.RelDataType;
+import org.apache.calcite.rel.type.RelDataTypeFactory;
 import org.apache.calcite.rel.type.RelDataTypeSystem;
 import org.apache.calcite.rex.RexBuilder;
 import org.apache.calcite.rex.RexCallBinding;
 import org.apache.calcite.rex.RexNode;
 import org.apache.calcite.rex.RexUtil;
+import org.apache.calcite.sql.ExplicitOperatorBinding;
+import org.apache.calcite.sql.SqlAggFunction;
 import org.apache.calcite.sql.SqlCallBinding;
 import org.apache.calcite.sql.SqlCharStringLiteral;
 import org.apache.calcite.sql.SqlDataTypeSpec;
@@ -36,6 +40,7 @@ import org.apache.calcite.sql.parser.SqlParserPos;
 import org.apache.calcite.sql.type.SqlTypeName;
 import org.apache.calcite.sql.type.SqlTypeUtil;
 
+import com.google.common.collect.ImmutableList;
 import com.google.common.collect.Lists;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -142,5 +147,37 @@ class SqlOperatorBindingTest {
     assertThat(RexUtil.isLiteral(castLiteral, true), is(true));
     // CAST(CAST(RexLiteral as type) as type) is NOT considered a literal
     assertThat(RexUtil.isLiteral(castCastLiteral, true), is(false));
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8022">[CALCITE-8022]
+   * Rewrite window aggregates over entire partitions as aggregates and joins</a>.
+   * A deterministic aggregate may still depend on row order. */
+  @Test void testAggregateOrderIndependence() {
+    final RelDataTypeFactory factory = rexBuilder.getTypeFactory();
+    assertThat(isOrderIndependent(factory, new MockSqlOperatorTable.MyAggFunc()), is(false));
+    assertThat(isOrderIndependent(factory, SqlStdOperatorTable.SUM), is(true));
+    assertThat(isOrderIndependent(factory, SqlStdOperatorTable.AVG), is(true));
+    assertThat(isOrderIndependent(factory, SqlStdOperatorTable.STDDEV_POP), is(false));
+    assertThat(isOrderIndependent(factory, SqlStdOperatorTable.APPROX_COUNT_DISTINCT), is(false));
+  }
+
+  /** AVG can have an exact result type even when its SUM uses floating point. */
+  @Test void testApproximateSumType() {
+    final RelDataTypeFactory factory =
+        new JavaTypeFactoryImpl(new DelegatingTypeSystem(RelDataTypeSystem.DEFAULT) {
+          @Override public RelDataType deriveSumType(RelDataTypeFactory typeFactory,
+              RelDataType argumentType) {
+            return typeFactory.createSqlType(SqlTypeName.DOUBLE);
+          }
+        });
+    assertThat(isOrderIndependent(factory, SqlStdOperatorTable.SUM), is(false));
+    assertThat(isOrderIndependent(factory, SqlStdOperatorTable.AVG), is(false));
+  }
+
+  private static boolean isOrderIndependent(RelDataTypeFactory factory, SqlAggFunction agg) {
+    final RelDataType type = factory.createSqlType(SqlTypeName.INTEGER);
+    return agg.isOrderIndependent(
+        new ExplicitOperatorBinding(factory, agg, ImmutableList.of(type)));
   }
 }

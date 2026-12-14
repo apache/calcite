@@ -892,6 +892,15 @@ public class RexUtil {
     }
   }
 
+  /** Returns whether repeated evaluations of an expression are known to
+   * yield the same value for a given input row. */
+  public static boolean isRepeatable(RexNode rex) {
+    return isDeterministic(rex)
+        && !containsDynamicFunction(rex)
+        && !RexOver.containsOver(rex)
+        && SubQueryFinder.find(rex) == null;
+  }
+
   /** Returns whether an expression contains a dynamic function. */
   public static boolean containsDynamicFunction(RexNode e) {
     try {

@@ -953,6 +953,11 @@ public class CoreRules {
       ReduceExpressionsRule.WindowReduceExpressionsRule.WindowReduceExpressionsRuleConfig
           .DEFAULT.toRule();
 
+  /** Rule that converts a {@link LogicalWindow} over entire partitions
+   * to an {@link Aggregate} and a {@link Join}. */
+  public static final WindowToAggregateJoinRule WINDOW_TO_AGGREGATE_JOIN =
+      WindowToAggregateJoinRule.Config.DEFAULT.toRule();
+
   /** Rule that flattens a tree of {@link LogicalJoin}s
    * into a single {@link HyperGraph} with N inputs. */
   @Experimental

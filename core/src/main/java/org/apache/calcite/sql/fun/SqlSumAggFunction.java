@@ -21,9 +21,11 @@ import org.apache.calcite.rel.type.RelDataTypeFactory;
 import org.apache.calcite.sql.SqlAggFunction;
 import org.apache.calcite.sql.SqlFunctionCategory;
 import org.apache.calcite.sql.SqlKind;
+import org.apache.calcite.sql.SqlOperatorBinding;
 import org.apache.calcite.sql.SqlSplittableAggFunction;
 import org.apache.calcite.sql.type.OperandTypes;
 import org.apache.calcite.sql.type.ReturnTypes;
+import org.apache.calcite.sql.type.SqlTypeUtil;
 import org.apache.calcite.util.Optionality;
 
 import com.google.common.collect.ImmutableList;
@@ -63,6 +65,19 @@ public class SqlSumAggFunction extends SqlAggFunction {
   }
 
   //~ Methods ----------------------------------------------------------------
+
+  @Override public boolean isOrderIndependent(SqlOperatorBinding call) {
+    return isExactSum(call);
+  }
+
+  /** Returns whether SUM, SUM0 or AVG sums exact values using exact arithmetic. */
+  static boolean isExactSum(SqlOperatorBinding call) {
+    final RelDataType operandType = call.getOperandType(0);
+    final RelDataTypeFactory typeFactory = call.getTypeFactory();
+    return SqlTypeUtil.isExactNumeric(operandType)
+        && SqlTypeUtil.isExactNumeric(
+            typeFactory.getTypeSystem().deriveSumType(typeFactory, operandType));
+  }
 
   @SuppressWarnings("deprecation")
   @Override public List<RelDataType> getParameterTypes(RelDataTypeFactory typeFactory) {
