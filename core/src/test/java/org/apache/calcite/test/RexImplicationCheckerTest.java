@@ -19,10 +19,12 @@ import org.apache.calcite.avatica.util.TimeUnitRange;
 import org.apache.calcite.plan.RexImplicationChecker;
 import org.apache.calcite.rel.type.RelDataType;
 import org.apache.calcite.rex.RexCall;
+import org.apache.calcite.rex.RexInputRef;
 import org.apache.calcite.rex.RexLiteral;
 import org.apache.calcite.rex.RexNode;
 import org.apache.calcite.rex.RexSimplify;
 import org.apache.calcite.rex.RexUnknownAs;
+import org.apache.calcite.sql.SqlCollation;
 import org.apache.calcite.sql.SqlKind;
 import org.apache.calcite.sql.SqlOperator;
 import org.apache.calcite.sql.fun.SqlStdOperatorTable;
@@ -35,6 +37,9 @@ import org.apache.calcite.util.Util;
 import com.google.common.collect.ImmutableList;
 
 import org.junit.jupiter.api.Test;
+
+import java.nio.charset.StandardCharsets;
+import java.util.Locale;
 
 import static org.apache.calcite.test.RexImplicationCheckerFixtures.Fixture;
 
@@ -71,6 +76,78 @@ public class RexImplicationCheckerTest {
     // identity
     f.checkImplies(iGt10, iGt10);
     f.checkImplies(iGe30, iGe30);
+  }
+
+  /** A CASE condition is not a bound on the input. For example, 30 satisfies
+   * the comparison but not the CASE predicate, and 5 satisfies only the latter. */
+  @Test void testComparisonInCase() {
+    final Fixture f = new Fixture();
+    final RexNode iGt10 = f.gt(f.i, f.literal(10));
+    final RexNode caseExpr =
+        f.rexBuilder.makeCall(SqlStdOperatorTable.CASE,
+            f.gt(f.i, f.literal(20)), f.literal(0), f.literal(1));
+    final RexNode predicate = f.eq(caseExpr, f.literal(1));
+    f.checkNotImplies(iGt10, predicate);
+    f.checkNotImplies(predicate, iGt10);
+    f.checkImplies(f.and(predicate, iGt10), f.gt(f.i, f.literal(5)));
+  }
+
+  /** Even a lossless cast to VARCHAR changes the ordering: 10 is greater
+   * than 2, but '10' sorts before '2'. */
+  @Test void testCastChangesOrdering() {
+    final Fixture f = new Fixture();
+    final RexNode text = f.cast(f.typeFactory.createSqlType(SqlTypeName.VARCHAR, 20), f.i);
+    f.checkNotImplies(f.ge(f.i, f.literal(2)), f.ge(text, f.charLiteral("2")));
+  }
+
+  /** Do not use the string bound of a cast input as an integer bound.
+   * For example, 3 satisfies the first predicate but not the second. */
+  @Test void testCastInPremise() {
+    final Fixture f = new Fixture();
+    final RexNode text = f.cast(f.typeFactory.createSqlType(SqlTypeName.VARCHAR, 20), f.i);
+    f.checkNotImplies(f.le(f.charLiteral("2"), text), f.ge(f.i, f.literal(10)));
+  }
+
+  /** A cast can also change the value of the literal used as a bound. */
+  @Test void testCastTruncatesLiteral() {
+    final Fixture f = new Fixture();
+    final RexNode truncated =
+        f.rexBuilder.makeAbstractCast(f.typeFactory.createSqlType(SqlTypeName.VARCHAR, 1),
+            f.charLiteral("abc"), false);
+    f.checkNotImplies(f.eq(f.str, truncated), f.eq(f.str, f.charLiteral("abc")));
+  }
+
+  /** A cast that only changes nullability preserves the comparison. */
+  @Test void testNullabilityCastInComparison() {
+    final Fixture f = new Fixture();
+    final RexNode bound = f.rexBuilder.makeNullable(f.literal(10));
+    f.checkImplies(f.ge(f.i, bound), f.gt(f.i, f.literal(5)));
+  }
+
+  /** Consecutive integers 2^24 and 2^24 + 1 have the same REAL value. */
+  @Test void testCastLosesPrecision() {
+    final Fixture f = new Fixture();
+    final RelDataType real = f.typeFactory.createSqlType(SqlTypeName.REAL);
+    final RexNode rounded = f.rexBuilder.makeApproxLiteral(16777216D, real);
+    f.checkNotImplies(f.eq(f.cast(real, f.i), rounded), f.eq(f.i, f.literal(16777216)));
+  }
+
+  /** Use the rounded value of the literal as the comparison bound. */
+  @Test void testCastRoundsLiteral() {
+    final Fixture f = new Fixture();
+    final RelDataType real = f.typeFactory.createSqlType(SqlTypeName.REAL);
+    final RexNode rounded = f.cast(real, f.literal(16777217));
+    f.checkImplies(f.eq(f.dec, rounded), f.eq(f.dec, f.floatLiteral(16777216)));
+    f.checkNotImplies(f.eq(f.dec, rounded), f.eq(f.dec, f.floatLiteral(16777217)));
+  }
+
+  /** Widening a REAL input to DOUBLE preserves its ordering. */
+  @Test void testWideningCastInComparison() {
+    final Fixture f = new Fixture();
+    final RelDataType real = f.typeFactory.createSqlType(SqlTypeName.REAL);
+    final RelDataType doubleType = f.typeFactory.createSqlType(SqlTypeName.DOUBLE);
+    f.checkImplies(f.gt(f.cast(real, f.fl), f.cast(real, f.literal(3000))),
+        f.gt(f.cast(doubleType, f.fl), f.floatLiteral(2000.5)));
   }
 
   @Test void testSimpleLesserCond() {
@@ -206,6 +283,123 @@ public class RexImplicationCheckerTest {
     f.checkNotImplies(xGeA, xGeB);
   }
 
+  /** A cast that preserves both the order and the value of the input keeps
+   * the bound usable: INTEGER fits in BIGINT and in a DECIMAL(38, 0). */
+  @Test void testCastWidensInteger() {
+    final Fixture f = new Fixture();
+    final RelDataType bigint = f.typeFactory.createSqlType(SqlTypeName.BIGINT);
+    final RelDataType decimal =
+        f.typeFactory.createSqlType(SqlTypeName.DECIMAL, 38, 0);
+    f.checkImplies(f.ge(f.cast(bigint, f.i), f.literal(5)),
+        f.ge(f.i, f.literal(3)));
+    f.checkImplies(f.ge(f.cast(decimal, f.i), f.literal(5)),
+        f.ge(f.i, f.literal(3)));
+  }
+
+  /** A cast that rounds loses the difference between two values: BIGINT to
+   * DOUBLE maps 2^53 + 1 and 2^53 + 2 to the same value, and INTEGER does not
+   * fit in REAL. */
+  @Test void testCastDropsRounding() {
+    final Fixture f = new Fixture();
+    final RelDataType dbl = f.typeFactory.createSqlType(SqlTypeName.DOUBLE);
+    final RelDataType real = f.typeFactory.createSqlType(SqlTypeName.REAL);
+    f.checkNotImplies(f.ge(f.cast(dbl, f.lg), f.literal(5)),
+        f.ge(f.lg, f.literal(3)));
+    f.checkNotImplies(f.ge(f.cast(real, f.i), f.literal(5)),
+        f.ge(f.i, f.literal(3)));
+  }
+
+  /** A cast that truncates characters could make two different strings
+   * compare equal; a wider one keeps the bound usable. */
+  @Test void testCastChangesLength() {
+    final Fixture f = new Fixture();
+    final RelDataType rowType = f.typeFactory.builder()
+        .add("v", SqlTypeName.VARCHAR, 2).nullable(true).build();
+    final RexImplicationChecker checker =
+        new RexImplicationChecker(f.rexBuilder, f.executor, rowType);
+    final RexNode v = RexInputRef.of(0, rowType);
+    final RexNode ab = f.charLiteral("ab");
+    final RelDataType wider = f.typeFactory.createSqlType(SqlTypeName.VARCHAR, 10);
+    final RelDataType narrower = f.typeFactory.createSqlType(SqlTypeName.VARCHAR, 1);
+    assertThat(checker.implies(f.eq(f.cast(wider, v), ab), f.eq(v, ab)), is(true));
+    assertThat(
+        checker.implies(f.eq(f.cast(narrower, v), f.charLiteral("a")),
+        f.eq(v, f.charLiteral("a"))), is(false));
+  }
+
+  /** A comparison tested by {@code = TRUE}, {@code IS TRUE} or {@code NOT}
+   * still bounds the input. */
+  @Test void testComparisonUnderBooleanTest() {
+    final Fixture f = new Fixture();
+    final RexNode iGt10 = f.gt(f.i, f.literal(10));
+    final RexNode isTrue =
+        f.eq(iGt10, f.rexBuilder.makeLiteral(true));
+    final RexNode isTrueOp =
+        f.rexBuilder.makeCall(SqlStdOperatorTable.IS_TRUE, iGt10);
+    final RexNode isFalse =
+        f.eq(f.rexBuilder.makeLiteral(false), iGt10);
+
+    f.checkImplies(isTrue, f.gt(f.i, f.literal(5)));
+    f.checkImplies(isTrueOp, f.gt(f.i, f.literal(5)));
+    f.checkImplies(isFalse, f.lt(f.i, f.literal(15)));
+    f.checkNotImplies(isTrue, f.lt(f.i, f.literal(5)));
+  }
+
+  /** A cast that changes the collation orders the same values differently, so
+   * the bound is not reused. */
+  @Test void testCastChangesCollation() {
+    final Fixture f = new Fixture();
+    final RelDataType tag = f.typeFactory.createSqlType(SqlTypeName.VARCHAR, 10);
+    final RelDataType implicit =
+        f.typeFactory.createTypeWithCharsetAndCollation(tag, StandardCharsets.UTF_8,
+        new SqlCollation(SqlCollation.Coercibility.IMPLICIT));
+    final RelDataType secondary =
+        f.typeFactory.createTypeWithCharsetAndCollation(tag, StandardCharsets.ISO_8859_1,
+        new SqlCollation(SqlCollation.Coercibility.IMPLICIT, Locale.US,
+            StandardCharsets.ISO_8859_1, "secondary"));
+    final RelDataType rowType = f.typeFactory.builder()
+        .add("v", implicit).nullable(true).build();
+    final RexImplicationChecker checker =
+        new RexImplicationChecker(f.rexBuilder, f.executor, rowType);
+    final RexNode v = RexInputRef.of(0, rowType);
+    final RexNode abc = f.charLiteral("abc");
+    // Same collation: the cast only widens the type.
+    assertThat(checker.implies(f.eq(f.cast(tag, v), abc), f.eq(v, abc)),
+        is(true));
+    // Different collation. makeCast() copies the collation of its operand,
+    // so build the call with an explicit return type.
+    final RexNode reordered =
+        f.rexBuilder.makeCall(secondary, SqlStdOperatorTable.CAST, ImmutableList.of(v));
+    assertThat(checker.implies(f.eq(reordered, abc), f.eq(v, abc)), is(false));
+  }
+
+  /** An INTEGER fits in a DECIMAL(10, 0) but not in a DECIMAL(9, 0). */
+  @Test void testCastIntegerToDecimalFits() {
+    final Fixture f = new Fixture();
+    final RelDataType ten = f.typeFactory.createSqlType(SqlTypeName.DECIMAL, 10, 0);
+    final RelDataType nine = f.typeFactory.createSqlType(SqlTypeName.DECIMAL, 9, 0);
+    f.checkImplies(f.ge(f.cast(ten, f.i), f.literal(5)), f.ge(f.i, f.literal(3)));
+    f.checkNotImplies(f.ge(f.cast(nine, f.i), f.literal(5)),
+        f.ge(f.i, f.literal(3)));
+  }
+
+  /** SQL CHAR bounds must retain all characters, even when the two
+   * literals have the same first character. */
+  @Test void testMultiCharacterBound() {
+    final Fixture f = new Fixture();
+    final RelDataType rowType = f.typeFactory.builder()
+        .add("c", SqlTypeName.CHAR, 3).nullable(true).build();
+    final RexImplicationChecker checker =
+        new RexImplicationChecker(f.rexBuilder, f.executor, rowType);
+    final RexNode c = RexInputRef.of(0, rowType);
+    final RexNode abc = f.charLiteral("abc");
+    final RexNode leAaa = f.le(c, f.charLiteral("aaa"));
+    final RexNode leAbc = f.le(c, abc);
+    assertThat(checker.implies(leAbc, leAaa), is(false));
+    assertThat(checker.implies(leAaa, leAbc), is(true));
+    assertThat(checker.implies(f.eq(c, abc), f.ne(c, abc)), is(false));
+  }
+
   @Test void testSimpleString() {
     final Fixture f = new Fixture();
     final RexNode node1 = f.eq(f.str, f.rexBuilder.makeLiteral("en"));
@@ -276,6 +470,24 @@ public class RexImplicationCheckerTest {
     f.checkImplies(iGe50AndLt60, iGe30);
   }
 
+  /** Both endpoints differ from 20, but the interval includes 20. */
+  @Test void testRangeDoesNotExcludeInteriorValue() {
+    final Fixture f = new Fixture();
+    final RexNode range = f.and(f.ge(f.i, f.literal(10)), f.le(f.i, f.literal(30)));
+    f.checkNotImplies(range, f.ne(f.i, f.literal(20)));
+    f.checkNotImplies(range, f.ne(f.i, f.literal(10)));
+    f.checkImplies(range, f.ne(f.i, f.literal(5)));
+    f.checkImplies(range, f.ne(f.i, f.literal(40)));
+  }
+
+  /** Reversing the bounds and negating equality must give the same result. */
+  @Test void testOpenRangeWithNegatedEquality() {
+    final Fixture f = new Fixture();
+    final RexNode range = f.and(f.lt(f.i, f.literal(30)), f.gt(f.i, f.literal(10)));
+    f.checkNotImplies(range, f.not(f.eq(f.literal(20), f.i)));
+    f.checkImplies(range, f.not(f.eq(f.literal(40), f.i)));
+  }
+
   @Test void testSimpleBetweenCornerCases() {
     final Fixture f = new Fixture();
     final RexNode node1 = f.gt(f.i, f.literal(30));
@@ -321,6 +533,19 @@ public class RexImplicationCheckerTest {
     f.checkNotImplies(node2, node1);
     f.checkImplies(node3, node2);
     f.checkImplies(node2, node2);
+  }
+
+  /** An unbound parameter is not necessarily null. A non-null binding
+   * and i = 10 disprove both implications. */
+  @Test void testDynamicParamIsNull() {
+    final Fixture f = new Fixture();
+    final RexNode param = f.rexBuilder.makeDynamicParam(f.i.getType(), 0);
+    final RexNode isNull = f.isNull(param);
+    final RexNode iGe10 = f.ge(f.i, f.literal(10));
+    f.checkNotImplies(iGe10, isNull);
+    f.checkNotImplies(iGe10, f.or(isNull, f.ge(f.i, f.literal(30))));
+    f.checkImplies(f.and(iGe10, isNull), isNull);
+    f.checkImplies(iGe10, f.or(isNull, f.ge(f.i, f.literal(5))));
   }
 
   @Test void testIsNull() {

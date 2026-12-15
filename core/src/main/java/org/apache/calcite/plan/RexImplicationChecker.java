@@ -24,12 +24,16 @@ import org.apache.calcite.rex.RexExecutable;
 import org.apache.calcite.rex.RexExecutor;
 import org.apache.calcite.rex.RexExecutorImpl;
 import org.apache.calcite.rex.RexInputRef;
+import org.apache.calcite.rex.RexLiteral;
 import org.apache.calcite.rex.RexNode;
+import org.apache.calcite.rex.RexSimplify;
 import org.apache.calcite.rex.RexUtil;
 import org.apache.calcite.rex.RexVisitorImpl;
 import org.apache.calcite.runtime.PairList;
 import org.apache.calcite.sql.SqlKind;
 import org.apache.calcite.sql.SqlOperator;
+import org.apache.calcite.sql.type.SqlTypeName;
+import org.apache.calcite.sql.type.SqlTypeUtil;
 import org.apache.calcite.util.Pair;
 import org.apache.calcite.util.trace.CalciteLogger;
 
@@ -40,9 +44,11 @@ import com.google.common.collect.Sets;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.LoggerFactory;
 
+import java.math.BigDecimal;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 import static java.util.Objects.requireNonNull;
@@ -201,11 +207,18 @@ public class RexImplicationChecker {
       break;
     }
 
+    // VisitorDataContext supplies input values but no parameter bindings.
+    // Evaluating an unbound parameter as NULL cannot prove an implication
+    // that must hold for every binding.
+    if (RexUtil.containsDynamicParam(second)) {
+      return false;
+    }
+
     final InputUsageFinder firstUsageFinder = new InputUsageFinder(builder);
     final InputUsageFinder secondUsageFinder = new InputUsageFinder(builder);
 
-    RexUtil.apply(firstUsageFinder, ImmutableList.of(), first);
-    RexUtil.apply(secondUsageFinder, ImmutableList.of(), second);
+    firstUsageFinder.analyze(first);
+    secondUsageFinder.analyze(second);
 
     // Check Support
     if (!checkSupport(firstUsageFinder, secondUsageFinder)) {
@@ -304,7 +317,7 @@ public class RexImplicationChecker {
    *
    * @return whether input usage pattern is supported
    */
-  private static boolean checkSupport(InputUsageFinder firstUsageFinder,
+  private boolean checkSupport(InputUsageFinder firstUsageFinder,
       InputUsageFinder secondUsageFinder) {
     final Map<RexInputRef, InputRefUsage<SqlOperator, @Nullable RexNode>> firstUsageMap =
         firstUsageFinder.usageMap;
@@ -367,10 +380,27 @@ public class RexImplicationChecker {
             && !(isEquivalentOp(fKind, fKind2) && isEquivalentOp(fKind, sKind))) {
           return false;
         }
+        // Both endpoints of [10, 30] satisfy x <> 20, but 20 does not.
+        // Require the excluded value to violate at least one bound.
+        if (sKind == SqlKind.NOT_EQUALS
+            && !excludes(firstUsageList, secondUsageList.right(0))) {
+          return false;
+        }
       }
     }
 
     return true;
+  }
+
+  private boolean excludes(PairList<SqlOperator, @Nullable RexNode> bounds,
+      @Nullable RexNode value) {
+    if (value == null) {
+      return false;
+    }
+    final RexSimplify simplify =
+        new RexSimplify(builder, RelOptPredicateList.EMPTY, executor);
+    return bounds.anyMatch((op, bound) -> bound != null
+        && simplify.simplify(builder.makeCall(op, value, bound)).isAlwaysFalse());
   }
 
   private static boolean isSupportedUnaryOperators(SqlKind kind) {
@@ -457,13 +487,32 @@ public class RexImplicationChecker {
       return null;
     }
 
-    @Override public Void visitCall(RexCall call) {
-      switch (call.getOperator().getKind()) {
+    /** Counts every input reference, but records bounds only for comparisons
+     * that hold whenever the condition is true: the operands of a top-level
+     * conjunct, and the condition tested by {@code = TRUE}, {@code IS TRUE} or
+     * {@code NOT}. A comparison nested anywhere else, for example inside a CASE
+     * or to the left of a further comparison, need not hold, so it contributes
+     * to the count only and {@link #checkSupport} declines. */
+    void analyze(RexNode condition) {
+      condition.accept(this);
+      for (RexNode conjunct : RelOptUtil.conjunctions(condition)) {
+        if (conjunct instanceof RexCall) {
+          analyzeConjunct((RexCall) conjunct);
+        }
+      }
+    }
+
+    private void analyzeConjunct(RexCall call) {
+      switch (call.getKind()) {
       case GREATER_THAN:
       case GREATER_THAN_OR_EQUAL:
       case LESS_THAN:
       case LESS_THAN_OR_EQUAL:
       case EQUALS:
+        updateBinaryOpUsage(call);
+        // p = TRUE is p; p = FALSE is NOT p.
+        analyzeBooleanComparison(call);
+        break;
       case NOT_EQUALS:
         updateBinaryOpUsage(call);
         break;
@@ -471,25 +520,58 @@ public class RexImplicationChecker {
       case IS_NOT_NULL:
         updateUnaryOpUsage(call);
         break;
+      case IS_TRUE:
+        analyzeBoolean(call.getOperands().get(0), true);
+        break;
+      case IS_FALSE:
+        analyzeBoolean(call.getOperands().get(0), false);
+        break;
       case NOT:
-        return visitNot(call);
+        analyzeBoolean(call.getOperands().get(0), false);
+        break;
       default:
+        break;
       }
-      return super.visitCall(call);
     }
 
-    /** Rewrites {@code NOT(a = b)} to its positive form {@code a <> b}; for anything
-     * else, leaves the usage unrecorded so {@code checkSupport()} declines rather
-     * than guess. */
-    private @Nullable Void visitNot(RexCall call) {
-      final RexNode operand = call.getOperands().get(0);
-      if (operand instanceof RexCall) {
-        final RexNode negated = RexUtil.negate(builder, (RexCall) operand);
-        if (negated != null) {
-          return negated.accept(this);
-        }
+    /** Records the bounds of the condition tested by a comparison with a
+     * boolean literal, in either operand order. */
+    private void analyzeBooleanComparison(RexCall call) {
+      final List<RexNode> operands = call.getOperands();
+      Boolean value = booleanValue(operands.get(1));
+      if (value != null) {
+        analyzeBoolean(operands.get(0), value);
+        return;
+      }
+      value = booleanValue(operands.get(0));
+      if (value != null) {
+        analyzeBoolean(operands.get(1), value);
+      }
+    }
+
+    /** Returns the value of a BOOLEAN literal, or null for any other node. */
+    private static @Nullable Boolean booleanValue(RexNode node) {
+      if (node instanceof RexLiteral
+          && node.getType().getSqlTypeName() == SqlTypeName.BOOLEAN) {
+        final Object value = ((RexLiteral) node).getValue();
+        return (Boolean) value;
       }
       return null;
+    }
+
+    /** Records the bounds of {@code condition}, or of its negation. */
+    private void analyzeBoolean(RexNode condition, boolean positive) {
+      if (!(condition instanceof RexCall)) {
+        return;
+      }
+      if (positive) {
+        analyzeConjunct((RexCall) condition);
+        return;
+      }
+      final RexNode negated = RexUtil.negate(builder, (RexCall) condition);
+      if (negated instanceof RexCall) {
+        analyzeConjunct((RexCall) negated);
+      }
     }
 
     private void updateUnaryOpUsage(RexCall call) {
@@ -501,10 +583,138 @@ public class RexImplicationChecker {
       }
     }
 
+    /** Leaves unsupported casts in place so that {@code checkSupport} declines the
+     * comparison. Even a lossless cast (e.g. INTEGER to VARCHAR) can change
+     * the ordering. */
+    private RexNode comparisonOperand(RexNode operand) {
+      final RexNode node = RexUtil.removeNullabilityCast(builder.getTypeFactory(), operand);
+      if (!node.isA(SqlKind.CAST)) {
+        return node;
+      }
+      final RexNode arg = ((RexCall) node).getOperands().get(0);
+      final RelDataType source = arg.getType();
+      final RelDataType target = node.getType();
+      if (arg instanceof RexInputRef) {
+        return castPreservesValue(source, target) ? arg : node;
+      }
+      if (arg instanceof RexLiteral) {
+        if (SqlTypeUtil.isExactNumeric(source) && SqlTypeUtil.isApproximateNumeric(target)) {
+          // Round directly to the target precision before using the bound.
+          final BigDecimal value = ((RexLiteral) arg).getValueAs(BigDecimal.class);
+          if (value != null) {
+            return builder.makeApproxLiteral(target.getSqlTypeName() == SqlTypeName.REAL
+                ? value.floatValue() : value.doubleValue(), target);
+          }
+        }
+        return castPreservesValue(source, target) ? arg : node;
+      }
+      return node;
+    }
+
+    /** Returns whether {@code CAST(x AS target)} preserves both the order and
+     * the value of {@code x}, so that a bound on the cast is also a bound on
+     * {@code x}. A wider type of the same numeric family does. A narrower type,
+     * a cast that rounds (for example BIGINT to DOUBLE, which maps 2^53 + 1
+     * and 2^53 + 2 to the same value) or a change of family does not. */
+    private static boolean castPreservesValue(RelDataType source, RelDataType target) {
+      final SqlTypeName s = source.getSqlTypeName();
+      final SqlTypeName t = target.getSqlTypeName();
+      if (!Objects.equals(source.getCollation(), target.getCollation())) {
+        // A different collation orders the same values differently.
+        return false;
+      }
+      if (s != t) {
+        final int sourceRank = integralRank(s);
+        final int targetRank = integralRank(t);
+        if (sourceRank > 0 && targetRank > 0) {
+          return targetRank >= sourceRank;
+        }
+        final int sourceApproxRank = approximateRank(s);
+        final int targetApproxRank = approximateRank(t);
+        if (sourceApproxRank > 0 && targetApproxRank > 0) {
+          return targetApproxRank >= sourceApproxRank;
+        }
+        return integralDigits(s) > 0 && t == SqlTypeName.DECIMAL
+            && target.getScale() == 0
+            && target.getPrecision() - target.getScale() >= integralDigits(s);
+      }
+      switch (s) {
+      case CHAR:
+      case VARCHAR:
+      case BINARY:
+      case VARBINARY:
+      case TIME:
+      case TIMESTAMP:
+        // No truncation of characters, bytes or fractional seconds.
+        return precisionAtLeast(target, source);
+      case DECIMAL:
+        // Keep every integer and fractional digit.
+        return target.getScale() >= source.getScale()
+            && target.getPrecision() - target.getScale()
+                >= source.getPrecision() - source.getScale();
+      default:
+        return true;
+      }
+    }
+
+    /** Rank of an integral type; -1 if the type is not integral. */
+    private static int integralRank(SqlTypeName t) {
+      switch (t) {
+      case TINYINT:
+        return 1;
+      case SMALLINT:
+        return 2;
+      case INTEGER:
+        return 3;
+      case BIGINT:
+        return 4;
+      default:
+        return -1;
+      }
+    }
+
+    /** Rank of an approximate numeric type; -1 if the type is not approximate. */
+    private static int approximateRank(SqlTypeName t) {
+      switch (t) {
+      case REAL:
+      case FLOAT:
+        return 1;
+      case DOUBLE:
+        return 2;
+      default:
+        return -1;
+      }
+    }
+
+    /** Number of decimal digits needed for every value of an integral type;
+     * -1 if the type is not integral. */
+    private static int integralDigits(SqlTypeName t) {
+      switch (t) {
+      case TINYINT:
+        return 3; // 127
+      case SMALLINT:
+        return 5; // 32767
+      case INTEGER:
+        return 10; // 2147483647
+      case BIGINT:
+        return 19; // 9223372036854775807
+      default:
+        return -1;
+      }
+    }
+
+    private static boolean precisionAtLeast(RelDataType target, RelDataType source) {
+      final int sourcePrecision = source.getPrecision();
+      final int targetPrecision = target.getPrecision();
+      return targetPrecision == RelDataType.PRECISION_NOT_SPECIFIED
+          || (sourcePrecision != RelDataType.PRECISION_NOT_SPECIFIED
+              && targetPrecision >= sourcePrecision);
+    }
+
     private void updateBinaryOpUsage(RexCall call) {
       final List<RexNode> operands = call.getOperands();
-      RexNode first = RexUtil.removeCast(operands.get(0));
-      RexNode second = RexUtil.removeCast(operands.get(1));
+      final RexNode first = comparisonOperand(operands.get(0));
+      final RexNode second = comparisonOperand(operands.get(1));
 
       if (first.isA(SqlKind.INPUT_REF)
           && second.isA(SqlKind.LITERAL)) {
