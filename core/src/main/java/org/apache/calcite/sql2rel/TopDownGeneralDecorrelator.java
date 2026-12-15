@@ -277,11 +277,16 @@ public class TopDownGeneralDecorrelator implements ReflectiveVisitor {
   }
 
   /** Returns whether correlated Sorts in a tree have OFFSET and FETCH values
-   * that can be decorrelated without changing their row-count semantics. */
+   * that can be decorrelated without changing their row-count semantics.
+   *
+   * <p>A Sort that uses no correlation variable from outside its subtree
+   * gives the same rows for each correlation value, so its OFFSET and FETCH
+   * are not checked. */
   private static boolean canDecorrelateOffsetFetch(RelNode rel,
       boolean isCorVarDefined) {
     if (isCorVarDefined && rel instanceof Sort
-        && !RelDecorrelator.canDecorrelateOffsetFetch((Sort) rel)) {
+        && !RelDecorrelator.canDecorrelateOffsetFetch((Sort) rel)
+        && !RelOptUtil.getVariablesUsed(rel).isEmpty()) {
       return false;
     }
     if (rel instanceof Correlate) {
