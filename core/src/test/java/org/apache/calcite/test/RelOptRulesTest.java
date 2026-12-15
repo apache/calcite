@@ -13730,6 +13730,24 @@ class RelOptRulesTest extends RelOptTestBase {
         .check();
   }
 
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8029">[CALCITE-8029]
+   * TopDownGeneralDecorrelator does not decorrelate a query with an
+   * uncorrelated Sort that has a dynamic OFFSET or FETCH</a>. The Sort under
+   * EXISTS uses no correlation variable, so it gives the same rows for each
+   * correlation value. Before the fix, the plan kept the Correlate. */
+  @Test void testTopDownGeneralDecorrelateUncorrelatedSortWithDynamicFetch() {
+    final String sql = "select * from emp e where exists (\n"
+        + "  select 1 from (select empno from emp order by sal\n"
+        + "    limit ? offset ?) s\n"
+        + "  where s.empno = e.empno)";
+    sql(sql)
+        .withRule(CoreRules.FILTER_SUB_QUERY_TO_CORRELATE)
+        .withLateDecorrelate(true)
+        .withTopDownGeneralDecorrelate(true)
+        .check();
+  }
+
   @Test void testTopDownGeneralDecorrelateForCannotRemoveD() {
     final String sql = "select empno from emp where "
         + "exists(select * from empnullables where emp.deptno > empnullables.deptno)";
