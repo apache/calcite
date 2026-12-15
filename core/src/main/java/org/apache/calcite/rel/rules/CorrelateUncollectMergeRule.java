@@ -17,6 +17,7 @@
 package org.apache.calcite.rel.rules;
 
 import org.apache.calcite.plan.RelOptRuleCall;
+import org.apache.calcite.plan.RelOptUtil;
 import org.apache.calcite.plan.RelRule;
 import org.apache.calcite.rel.RelNode;
 import org.apache.calcite.rel.core.Correlate;
@@ -32,6 +33,7 @@ import org.apache.calcite.rex.RexCorrelVariable;
 import org.apache.calcite.rex.RexFieldAccess;
 import org.apache.calcite.rex.RexInputRef;
 import org.apache.calcite.rex.RexNode;
+import org.apache.calcite.rex.RexShuttle;
 import org.apache.calcite.rex.RexUtil;
 import org.apache.calcite.sql.type.MapSqlType;
 import org.apache.calcite.sql.type.SqlTypeName;
@@ -57,17 +59,18 @@ import static java.util.Objects.requireNonNull;
  * <pre>
  * LogicalCorrelate(cor=[$cor0], joinType=[inner|left])
  *   left (any RelNode)
- *   LogicalProject($i, $j, ...)  (optional; field references only)
+ *   LogicalProject(expressions)  (optional)
  *     Uncollect
- *       LogicalProject($cor0.f_i, $cor0.f_j, ...)  (innerProject)
+ *       LogicalProject($cor0.f_i, $cor0.f_j, ..., c_k, ...)  (innerProject)
  *         LogicalValues
  * </pre>
  *
  * <p>Converted to:
  * <pre>
  * LogicalProject (restores the correlate's columns)
- *   Uncollect(passthrough=[all left fields], collectionFields=[f_i, f_j, ...])
- *     left
+ *   Uncollect(passthrough=[all input fields], collectionFields=[f_i, f_j, ..., c_k, ...])
+ *     LogicalProject(left fields, c_k, ...)  (only if there are constants)
+ *       left
  * </pre>
  *
  * <p>Every left field becomes a passthrough field, so the merged
@@ -79,12 +82,19 @@ import static java.util.Objects.requireNonNull;
  *
  * <p>The merge requires every expression in {@code innerProject} to be a
  * direct field access on the correlation variable (no nested struct paths,
- * no computed collections).  This can be done using {@link CorrelateProjectExtractor}.
+ * no computed collections), or a constant {@code c_k}, such as
+ * {@code ARRAY[1, 2]}. {@link CorrelateProjectExtractor} moves other
+ * expressions to the left input. The rule adds each constant to the left
+ * input as a new field.
  *
  * <p>The merge accepts a {@code Project} between the {@code Correlate} and
- * the {@code Uncollect} (for example, a {@code Project} that renames the
- * unnested columns) if each expression of the {@code Project} is a field
- * reference.
+ * the {@code Uncollect}, for example a {@code Project} that renames the
+ * unnested columns or reads a field of each unnested struct. The projection
+ * on top computes its expressions. For a LEFT correlate over an
+ * {@code Uncollect} that is not outer, each expression must be a field
+ * reference: for an empty collection, the correlate gives NULL in the
+ * columns of the {@code Project}, but an expression can convert NULL to a
+ * value.
  *
  * <p>The {@code Uncollect} can have pass-through fields, for example after
  * this rule merges a nested {@code Correlate}. The rule does not merge a LEFT
@@ -211,10 +221,18 @@ public class CorrelateUncollectMergeRule
       return;
     }
 
-    // Check that each expression in innerProject is a direct $cor0.field access;
-    // bail out if not. For each expression, the left field that it reads.
-    final List<Integer> leftFieldIndices = new ArrayList<>();
+    // Check that each expression in innerProject is a direct $cor0.field access
+    // or a constant; bail out if not. The input of the merged Uncollect is the
+    // left input followed by the constants. For each expression, the input
+    // field that it reads.
+    final List<Integer> inputFieldIndices = new ArrayList<>();
+    final List<RexNode> constants = new ArrayList<>();
     for (RexNode expr : innerProject.getProjects()) {
+      if (RexUtil.isConstant(expr)) {
+        inputFieldIndices.add(leftCount + constants.size());
+        constants.add(expr);
+        continue;
+      }
       if (!(expr instanceof RexFieldAccess)) {
         return;
       }
@@ -225,24 +243,29 @@ public class CorrelateUncollectMergeRule
       if (((RexCorrelVariable) fa.getReferenceExpr()).id != corId) {
         return;
       }
-      leftFieldIndices.add(fa.getField().getIndex());
+      inputFieldIndices.add(fa.getField().getIndex());
+    }
+    final int inputCount = leftCount + constants.size();
+    final List<RelDataType> inputTypes =
+        new ArrayList<>(RelOptUtil.getFieldTypeList(left.getRowType()));
+    for (RexNode constant : constants) {
+      inputTypes.add(constant.getType());
     }
 
     final ImmutableBitSet.Builder collBuilder = ImmutableBitSet.builder();
     for (int i : uncollect.getCollectionFieldIndices()) {
-      collBuilder.set(leftFieldIndices.get(i));
+      collBuilder.set(inputFieldIndices.get(i));
     }
     final ImmutableBitSet collBitSet = collBuilder.build();
-    final List<RelDataTypeField> leftFields = left.getRowType().getFieldList();
     final boolean expandStructFields = uncollect.expandStructFields;
 
     // Start offset of each collection's expansion block in the merged
     // Uncollect's output, which expands collections in ascending input-index
     // order after the passthrough fields.
-    final int[] blockStart = new int[leftCount];
-    int nextStart = leftCount;
+    final int[] blockStart = new int[inputCount];
+    int nextStart = inputCount;
     for (int c : collBitSet) {
-      final RelDataType collType = leftFields.get(c).getType();
+      final RelDataType collType = inputTypes.get(c);
       if (collType.getSqlTypeName() == SqlTypeName.ANY) {
         // If type is not precisely known bail out
         return;
@@ -253,15 +276,15 @@ public class CorrelateUncollectMergeRule
     final int mergedOrdinality = nextStart;
 
     // For each output column of the right input, the source column that
-    // produces it. The merged Uncollect passes each left field through at the
-    // same index.
-    List<Integer> rightSource = new ArrayList<>();
+    // produces it. The merged Uncollect passes each input field through at
+    // the same index.
+    final List<Integer> rightSource = new ArrayList<>();
     for (int i : uncollect.getPassthroughFieldIndices()) {
-      rightSource.add(leftFieldIndices.get(i));
+      rightSource.add(inputFieldIndices.get(i));
     }
     for (int i : uncollect.getCollectionFieldIndices()) {
-      final int c = leftFieldIndices.get(i);
-      final int width = expansionWidth(leftFields.get(c).getType(), expandStructFields);
+      final int c = inputFieldIndices.get(i);
+      final int width = expansionWidth(inputTypes.get(c), expandStructFields);
       for (int j = 0; j < width; j++) {
         rightSource.add(blockStart[c] + j);
       }
@@ -273,25 +296,21 @@ public class CorrelateUncollectMergeRule
       // The NULL values that a LEFT correlate adds for an empty collection
       // are the same before and after a field reference, but not before and
       // after other expressions
-      final List<Integer> projectSource = new ArrayList<>();
+      final boolean nullPadded = joinType == JoinRelType.LEFT && !uncollect.isOuter;
       for (RexNode expr : rightProject.getProjects()) {
-        if (!(expr instanceof RexInputRef)) {
+        if (nullPadded
+            ? !(expr instanceof RexInputRef)
+            : RexUtil.containsCorrelation(expr)) {
           return;
         }
-        projectSource.add(rightSource.get(((RexInputRef) expr).getIndex()));
       }
-      rightSource = projectSource;
     }
-
-    // For each output column the source column that produces it
-    final List<Integer> outputSource = new ArrayList<>();
-    for (int i = 0; i < leftCount; i++) {
-      outputSource.add(i);
-    }
-    outputSource.addAll(rightSource);
 
     final List<RelDataTypeField> corFields = correlate.getRowType().getFieldList();
-    if (outputSource.size() != corFields.size()) {
+    final int rightCount = rightProject != null
+        ? rightProject.getProjects().size()
+        : rightSource.size();
+    if (leftCount + rightCount != corFields.size()) {
       return;
     }
 
@@ -299,18 +318,45 @@ public class CorrelateUncollectMergeRule
     // under an INNER correlate, so the merged Uncollect must stay outer.
     final boolean isOuter = uncollect.isOuter || joinType == JoinRelType.LEFT;
     final RelBuilder builder = call.builder();
-    builder.push(left)
-        .uncollect(ImmutableBitSet.range(leftCount), collBitSet,
-            uncollect.withOrdinality, expandStructFields, isOuter);
+    builder.push(left);
+    if (!constants.isEmpty()) {
+      builder.projectPlus(constants);
+    }
+    builder.uncollect(ImmutableBitSet.range(inputCount), collBitSet,
+        uncollect.withOrdinality, expandStructFields, isOuter);
 
     final RexBuilder rexBuilder = correlate.getCluster().getRexBuilder();
     final List<RelDataTypeField> mergedFields = builder.peek().getRowType().getFieldList();
+    // For each output column of the Uncollect, a reference to the column of
+    // the merged Uncollect that produces it
+    final List<RexNode> rightRefs = new ArrayList<>();
+    for (int source : rightSource) {
+      rightRefs.add(rexBuilder.makeInputRef(mergedFields.get(source).getType(), source));
+    }
+    // The left fields, then the right input; the expressions of the Project
+    // above the Uncollect now read the merged Uncollect
+    final List<RexNode> outputs = new ArrayList<>();
+    for (int i = 0; i < leftCount; i++) {
+      outputs.add(rexBuilder.makeInputRef(mergedFields.get(i).getType(), i));
+    }
+    if (rightProject == null) {
+      outputs.addAll(rightRefs);
+    } else {
+      final RexShuttle shuttle = new RexShuttle() {
+        @Override public RexNode visitInputRef(RexInputRef ref) {
+          return rightRefs.get(ref.getIndex());
+        }
+      };
+      for (RexNode expr : rightProject.getProjects()) {
+        outputs.add(expr.accept(shuttle));
+      }
+    }
+
     final List<RexNode> exprs = new ArrayList<>();
-    for (int i = 0; i < outputSource.size(); i++) {
-      final int source = outputSource.get(i);
-      final RelDataType mergedType = mergedFields.get(source).getType();
+    for (int i = 0; i < outputs.size(); i++) {
+      RexNode expr = outputs.get(i);
+      final RelDataType mergedType = expr.getType();
       final RelDataType corType = corFields.get(i).getType();
-      RexNode ref = rexBuilder.makeInputRef(mergedType, source);
       if (!mergedType.equals(corType)) {
         if (!corType.isNullable()
             || !SqlTypeUtil.equalSansNullability(
@@ -318,9 +364,9 @@ public class CorrelateUncollectMergeRule
           // Type derived for result is unexpected -- bail out
           return;
         }
-        ref = rexBuilder.makeCast(corType, ref);
+        expr = rexBuilder.makeCast(corType, expr);
       }
-      exprs.add(ref);
+      exprs.add(expr);
     }
 
     // Restore the correlate's column order and field names
