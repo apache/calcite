@@ -3446,10 +3446,33 @@ public class RelBuilder {
   /** Creates a {@link Join} with correlating variables. */
   public RelBuilder join(JoinRelType joinType, RexNode condition,
       Set<CorrelationId> variablesSet) {
+    return join(joinType, condition, variablesSet, ImmutableList.of(), false, true);
+  }
+
+  /**
+   * Creates a join that defines {@code variablesSet} for sub-queries that
+   * remain in {@code condition}. Unlike {@link #join(JoinRelType, RexNode, Set)},
+   * this never creates a {@link Correlate}: a Correlate cannot represent a
+   * condition that references both inputs. The configured join factory creates
+   * the join.
+   *
+   * @param hints Hints to keep from the join being rebuilt
+   * @param semiJoinDone Whether the join was already rewritten to a semi-join
+   */
+  public RelBuilder join(JoinRelType joinType, RexNode condition,
+      Set<CorrelationId> variablesSet, List<RelHint> hints, boolean semiJoinDone) {
+    return join(joinType, condition, variablesSet, hints, semiJoinDone, false);
+  }
+
+  /** Creates a join, optionally turning one correlation variable into a Correlate. */
+  private RelBuilder join(JoinRelType joinType, RexNode condition,
+      Set<CorrelationId> variablesSet, List<RelHint> hints, boolean semiJoinDone,
+      boolean allowCorrelate) {
     Frame right = stack.pop();
     final Frame left = stack.pop();
     final RelNode join;
-    final boolean correlate = checkIfCorrelated(variablesSet, joinType, left.rel, right.rel);
+    final boolean correlate = allowCorrelate
+        && checkIfCorrelated(variablesSet, joinType, left.rel, right.rel);
     RexNode postCondition = literal(true);
     if (config.simplify()) {
       // Normalize expanded versions IS NOT DISTINCT FROM so that simplifier does not
@@ -3500,7 +3523,7 @@ public class RelBuilder {
     } else {
       RelNode join0 =
           struct.joinFactory.createJoin(left.rel, right.rel,
-              ImmutableList.of(), condition, variablesSet, joinType, false);
+              hints, condition, variablesSet, joinType, semiJoinDone);
 
       if (join0 instanceof Join && config.pushJoinCondition()) {
         join = RelOptUtil.pushDownJoinConditions((Join) join0, this);

@@ -29,7 +29,6 @@ import org.apache.calcite.rel.core.JoinRelType;
 import org.apache.calcite.rel.core.Project;
 import org.apache.calcite.rel.core.TableFunctionScan;
 import org.apache.calcite.rel.logical.LogicalCorrelate;
-import org.apache.calcite.rel.logical.LogicalJoin;
 import org.apache.calcite.rel.metadata.RelMdUtil;
 import org.apache.calcite.rel.metadata.RelMetadataQuery;
 import org.apache.calcite.rel.type.RelDataType;
@@ -1505,14 +1504,15 @@ public class SubQueryRemoveRule
         remapCorrelationVariables(condition, remainingVariables, correlRowType,
             start, offset, builder.getRexBuilder());
 
-    // Not RelBuilder#join: given a non-empty variablesSet it may create a
-    // Correlate (and a Correlate has no room for a condition that references
-    // both inputs). Not Join#copy either, because that would keep the original,
-    // now stale, variablesSet.
-    builder.push(
-        LogicalJoin.create(left, right, join.getHints(), newCondition,
-            remainingVariables, join.getJoinType(), join.isSemiJoinDone(),
-            ImmutableList.copyOf(join.getSystemFieldList())));
+    // The three-argument RelBuilder#join may turn one correlation variable
+    // into a Correlate, which cannot hold a condition that references both
+    // inputs. This overload keeps a Join from the configured factory and
+    // preserves hints. Join#copy would keep the original, now stale,
+    // variablesSet.
+    builder.push(left);
+    builder.push(right);
+    builder.join(join.getJoinType(), newCondition, remainingVariables,
+        join.getHints(), join.isSemiJoinDone());
   }
 
   /** Rewrites references to the correlation variables {@code ids} inside the

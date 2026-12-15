@@ -11225,7 +11225,9 @@ ORDER BY empno;
 
 # [CALCITE-7882] JOIN ON condition with an uncorrelated sub-query followed by
 # a correlated EXISTS fails with "Unable to implement"
-# A scalar sub-query and a correlated EXISTS, in both orders
+# Checked against the Scott tables. max(sal) is 5000, so KING is excluded.
+# The EXISTS keeps employees who are someone's manager: BLAKE, CLARK, FORD,
+# JONES and SCOTT.
 select e.ename
 from emp as e join dept as d
 on e.deptno = d.deptno
@@ -11245,15 +11247,86 @@ order by e.ename;
 
 !ok
 
-# Several sub-queries in one ON, OR, NOT EXISTS, GROUP BY, IN lists,
-# LATERAL, a sub-query in FROM, composite keys, and correlation with
-# an outer query
+# The correlated EXISTS comes before the uncorrelated scalar sub-query.
+select e.ename
+from emp as e join dept as d
+on e.deptno = d.deptno
+  and exists (select 1 from emp as s where s.mgr = e.empno)
+  and e.sal < (select max(s.sal) from emp as s)
+order by e.ename;
++-------+
+| ENAME |
++-------+
+| BLAKE |
+| CLARK |
+| FORD  |
+| JONES |
+| SCOTT |
++-------+
+(5 rows)
+
+!ok
+
+# NOT IN removes the managers of clerks (BLAKE 7698, CLARK 7782, SCOTT 7788
+# and FORD 7902). Only JONES remains.
 select e.ename, d.dname
 from emp as e join dept as d
 on e.deptno = d.deptno
   and e.sal < (select max(s.sal) from emp as s)
   and exists (select 1 from emp as s where s.mgr = e.empno)
-  and e.mgr not in (select s.mgr from emp as s where s.job = 'CLERK')
+  and e.empno not in (select s.mgr from emp as s where s.job = 'CLERK')
+order by e.ename;
++-------+----------+
+| ENAME | DNAME    |
++-------+----------+
+| JONES | RESEARCH |
++-------+----------+
+(1 row)
+
+!ok
+
+# The IN references only the left input, so its rewrite appends auxiliary
+# fields there and the EXISTS must see DNAME at its shifted index.
+# Every employee deptno occurs in EMP, and every such department has an
+# employee, so this is the same as joining EMP to DEPT on deptno.
+select e.ename, d.dname
+from emp as e
+left join dept as d
+on e.deptno in (select s.deptno from emp as s)
+  and e.deptno = d.deptno
+  and exists (select 1 from emp as s where s.deptno = d.deptno)
+order by e.ename;
++--------+------------+
+| ENAME  | DNAME      |
++--------+------------+
+| ADAMS  | RESEARCH   |
+| ALLEN  | SALES      |
+| BLAKE  | SALES      |
+| CLARK  | ACCOUNTING |
+| FORD   | RESEARCH   |
+| JAMES  | SALES      |
+| JONES  | RESEARCH   |
+| KING   | ACCOUNTING |
+| MARTIN | SALES      |
+| MILLER | ACCOUNTING |
+| SCOTT  | RESEARCH   |
+| SMITH  | RESEARCH   |
+| TURNER | SALES      |
+| WARD   | SALES      |
++--------+------------+
+(14 rows)
+
+!ok
+
+# Both EXISTS clauses use the join's correlation variable. Rewriting one
+# must give it a fresh id, so the other can keep the original id.
+# KING is included: JONES, BLAKE and CLARK report to KING, and this query
+# does not compare salaries.
+select e.ename, d.dname
+from emp as e join dept as d
+on exists (select 1 from emp as s where s.mgr = e.empno)
+  and exists (select 1 from emp as s where s.deptno = d.deptno)
+  and e.deptno = d.deptno
 order by e.ename;
 +-------+------------+
 | ENAME | DNAME      |
@@ -11262,9 +11335,31 @@ order by e.ename;
 | CLARK | ACCOUNTING |
 | FORD  | RESEARCH   |
 | JONES | RESEARCH   |
+| KING  | ACCOUNTING |
 | SCOTT | RESEARCH   |
 +-------+------------+
-(5 rows)
+(6 rows)
+
+!ok
+
+# The same two EXISTS clauses, with the right-side one rewritten first.
+select e.ename, d.dname
+from emp as e join dept as d
+on exists (select 1 from emp as s where s.deptno = d.deptno)
+  and exists (select 1 from emp as s where s.mgr = e.empno)
+  and e.deptno = d.deptno
+order by e.ename;
++-------+------------+
+| ENAME | DNAME      |
++-------+------------+
+| BLAKE | SALES      |
+| CLARK | ACCOUNTING |
+| FORD  | RESEARCH   |
+| JONES | RESEARCH   |
+| KING  | ACCOUNTING |
+| SCOTT | RESEARCH   |
++-------+------------+
+(6 rows)
 
 !ok
 
