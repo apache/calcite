@@ -866,6 +866,8 @@ public class SqlValidatorUtil {
   public static boolean hasEmptyGroup(List<SqlNode> groupClause) {
     for (SqlNode groupItem : groupClause) {
       switch (groupItem.getKind()) {
+      case GROUP_BY_DISTINCT:
+        return hasEmptyGroup(((SqlCall) groupItem).getOperandList());
       case ROLLUP:
       case CUBE:
         break;

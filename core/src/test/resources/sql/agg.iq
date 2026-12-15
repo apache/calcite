@@ -5282,3 +5282,19 @@ order by 1;
 (3 rows)
 
 !ok
+
+# [CALCITE-8030] SqlValidatorUtil.hasEmptyGroup fails to detect empty grouping sets
+# under GROUP BY DISTINCT
+# Result validated with PostgreSQL 17.
+select sum(k) is null as b
+from (values (1), (2)) as t(k)
+where false
+group by distinct grouping sets ((k), ());
++------+
+| B    |
++------+
+| true |
++------+
+(1 row)
+
+!ok
