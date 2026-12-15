@@ -151,13 +151,33 @@ public class FlatLists {
 
   /**
    * Creates a memory-, CPU- and cache-efficient comparable immutable list,
+   * always copying the contents.
+   *
+   * <p>Unlike {@link #copyOf(Comparable[])}, the elements need not implement
+   * {@link Comparable}. As for {@link ComparableList}, the elements must be
+   * comparable only if {@link ComparableList#compareTo} is invoked.
+   * Generated code uses this method to build a key of more than 6 fields;
+   * a field can be an ARRAY value, which is a {@link List}.
+   * Elements may be null.
+   *
+   * @param t Array of members of list
+   * @param <T> Element type
+   * @return List containing the given members; it implements
+   * {@link ComparableList}
+   */
+  public static <T extends @Nullable Object> List<T> comparableCopyOf(T... t) {
+    return flatList_(t, true);
+  }
+
+  /**
+   * Creates a memory-, CPU- and cache-efficient comparable immutable list,
    * optionally copying the list.
    *
    * @param copy Whether to always copy the list
    * @param t Array of members of list
    * @return List containing the given members
    */
-  private static <T extends Comparable> ComparableList<T> flatList_(
+  private static <T extends @Nullable Object> ComparableList<T> flatList_(
       T[] t, boolean copy) {
     switch (t.length) {
     case 0:

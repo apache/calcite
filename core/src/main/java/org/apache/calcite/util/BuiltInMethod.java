@@ -345,7 +345,7 @@ public enum BuiltInMethod {
       boolean.class),
   // Calcite no longer uses FLAT_LIST.
   FLAT_LIST(SqlFunctions.class, "flatList"),
-  LIST_N(FlatLists.class, "copyOf", Comparable[].class),
+  LIST_N(FlatLists.class, "comparableCopyOf", Object[].class),
   LIST1(FlatLists.class, "ofSingle", Object.class),
   LIST2(FlatLists.class, "of", Object.class, Object.class),
   LIST3(FlatLists.class, "of", Object.class, Object.class, Object.class),
