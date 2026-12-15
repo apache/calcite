@@ -17265,6 +17265,16 @@ public class SqlValidatorTest extends SqlValidatorTestCase {
         .type("RecordType(INTEGER S) NOT NULL");
   }
 
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8030">[CALCITE-8030]
+   * SqlValidatorUtil.hasEmptyGroup fails to detect empty grouping sets
+   * under GROUP BY DISTINCT</a>. */
+  @Test void testSumNullableWithGroupByDistinct() {
+    sql("select sum(sal) as s from emp group by distinct grouping sets (deptno, ())")
+        .ok()
+        .type("RecordType(INTEGER S) NOT NULL");
+  }
+
   /** Validator that rewrites columnar sql identifiers 'UNEXPANDED'.'Something'
    * to 'DEPT'.'Something', where 'Something' is any string. */
   private static class UnexpandedToDeptValidator extends SqlValidatorImpl {
