@@ -5713,6 +5713,19 @@ class SqlToRelConverterTest extends SqlToRelTestBase {
     sql(sql).withDynamicTable().ok();
   }
 
+  /** As {@link #testDynamicSchemaUnnest()}, with the top-down general
+   * decorrelator. The collection has type ANY, so the decorrelator keeps the
+   * Correlate. */
+  @Test void testDynamicSchemaUnnestTopDownDecorrelate() {
+    final String sql = "select t1.c_nationkey, t3.fake_col3\n"
+        + "from SALES.CUSTOMER as t1,\n"
+        + "lateral (select t2 as fake_col3\n"
+        + "         from unnest(t1.fake_col) as t2) as t3";
+    sql(sql).withDynamicTable()
+        .withConfig(c -> c.withTopDownGeneralDecorrelationEnabled(true))
+        .ok();
+  }
+
   /** Test case for
    * <a href="https://issues.apache.org/jira/browse/CALCITE-7776">[CALCITE-7776]
    * UNNEST WITH ORDINALITY over a column of type ANY has no ORDINALITY

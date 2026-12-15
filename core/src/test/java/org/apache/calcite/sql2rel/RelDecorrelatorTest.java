@@ -2653,4 +2653,36 @@ public class RelDecorrelatorTest {
         + "      LogicalValues(tuples=[[]])\n";
     assertThat(decorrelateSql(sql), hasTree(planAfter));
   }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7969">[CALCITE-7969]
+   * Query with unnest of a column of the outer query cannot be
+   * decorrelated</a>. */
+  @Test void testDecorrelateUncollectOfOuterColumn() {
+    final String sql = "SELECT d.deptno,\n"
+        + "  (SELECT COUNT(*) FROM UNNEST(d.a) AS u(x)) AS c\n"
+        + "FROM (SELECT deptno, ARRAY[deptno, deptno * 2] AS a FROM dept) AS d";
+    // The Uncollect passes the outer column A through (as A1), so the
+    // sub-query can group by A, and join with the outer query on A.
+    final String planAfter = ""
+        + "LogicalProject(DEPTNO=[$0], C=[$3])\n"
+        + "  LogicalJoin(condition=[=($1, $2)], joinType=[left])\n"
+        + "    LogicalProject(DEPTNO=[$0], A=[ARRAY(CAST($0):INTEGER NOT NULL, *($0, 2))])\n"
+        + "      LogicalTableScan(table=[[scott, DEPT]])\n"
+        + "    LogicalProject(A1=[$0], EXPR$0=[CASE(IS NOT NULL($2), $2, 0)])\n"
+        + "      LogicalJoin(condition=[IS NOT DISTINCT FROM($0, $1)], joinType=[left])\n"
+        + "        LogicalAggregate(group=[{0}])\n"
+        + "          LogicalProject(A=[ARRAY(CAST($0):INTEGER NOT NULL, *($0, 2))])\n"
+        + "            LogicalTableScan(table=[[scott, DEPT]])\n"
+        + "        LogicalAggregate(group=[{0}], EXPR$0=[COUNT()])\n"
+        + "          LogicalProject(A1=[$0])\n"
+        + "            Uncollect(passthrough=[{1}], collectionFields=[{0}])\n"
+        + "              LogicalProject(A=[$1], A1=[$1])\n"
+        + "                LogicalJoin(condition=[true], joinType=[inner])\n"
+        + "                  LogicalValues(tuples=[[{ 0 }]])\n"
+        + "                  LogicalAggregate(group=[{0}])\n"
+        + "                    LogicalProject(A=[ARRAY(CAST($0):INTEGER NOT NULL, *($0, 2))])\n"
+        + "                      LogicalTableScan(table=[[scott, DEPT]])\n";
+    assertThat(decorrelateSql(sql), hasTree(planAfter));
+  }
 }
