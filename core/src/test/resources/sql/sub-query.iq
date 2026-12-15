@@ -11746,3 +11746,66 @@ ORDER BY d.deptno;
 (4 rows)
 
 !ok
+
+# [CALCITE-8028] RelDecorrelator rewrites an uncorrelated Sort with OFFSET or FETCH to ROW_NUMBER
+# The limit does not use the correlation, so it selects the same employees for
+# every outer row: the three lowest salaries, 800, 950 and 1100.
+# Result validated with PostgreSQL
+SELECT e.empno, e.ename, e.sal
+FROM "scott".emp AS e
+WHERE EXISTS (
+  SELECT 1
+  FROM (SELECT empno FROM "scott".emp ORDER BY sal LIMIT 3) AS s
+  WHERE s.empno = e.empno)
+ORDER BY e.sal;
++-------+-------+---------+
+| EMPNO | ENAME | SAL     |
++-------+-------+---------+
+|  7369 | SMITH |  800.00 |
+|  7900 | JAMES |  950.00 |
+|  7876 | ADAMS | 1100.00 |
++-------+-------+---------+
+(3 rows)
+
+!ok
+!if (use_old_decorr) {
+EnumerableSort(sort0=[$2], dir0=[ASC])
+  EnumerableHashJoin(condition=[=($0, $3)], joinType=[semi])
+    EnumerableCalc(expr#0..7=[{inputs}], proj#0..1=[{exprs}], SAL=[$t5])
+      EnumerableTableScan(table=[[scott, EMP]])
+    EnumerableCalc(expr#0..7=[{inputs}], EMPNO=[$t0])
+      EnumerableLimit(fetch=[3])
+        EnumerableSort(sort0=[$5], dir0=[ASC])
+          EnumerableTableScan(table=[[scott, EMP]])
+!plan
+!}
+
+# The same limit with an offset still does not depend on the outer row.
+# Result validated with PostgreSQL
+SELECT e.empno, e.ename, e.sal
+FROM "scott".emp AS e
+WHERE EXISTS (
+  SELECT 1
+  FROM (SELECT empno FROM "scott".emp ORDER BY sal LIMIT 2 OFFSET 1) AS s
+  WHERE s.empno = e.empno)
+ORDER BY e.sal;
++-------+-------+---------+
+| EMPNO | ENAME | SAL     |
++-------+-------+---------+
+|  7900 | JAMES |  950.00 |
+|  7876 | ADAMS | 1100.00 |
++-------+-------+---------+
+(2 rows)
+
+!ok
+!if (use_old_decorr) {
+EnumerableSort(sort0=[$2], dir0=[ASC])
+  EnumerableHashJoin(condition=[=($0, $3)], joinType=[semi])
+    EnumerableCalc(expr#0..7=[{inputs}], proj#0..1=[{exprs}], SAL=[$t5])
+      EnumerableTableScan(table=[[scott, EMP]])
+    EnumerableCalc(expr#0..7=[{inputs}], EMPNO=[$t0])
+      EnumerableLimit(offset=[1], fetch=[2])
+        EnumerableSort(sort0=[$5], dir0=[ASC])
+          EnumerableTableScan(table=[[scott, EMP]])
+!plan
+!}

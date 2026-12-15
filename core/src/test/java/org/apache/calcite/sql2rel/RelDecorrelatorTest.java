@@ -1508,6 +1508,61 @@ public class RelDecorrelatorTest {
     assertThat(after, hasTree(planAfter));
   }
 
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8028">[CALCITE-8028]
+   * RelDecorrelator rewrites an uncorrelated Sort with OFFSET or FETCH to
+   * ROW_NUMBER</a>.
+   *
+   * <p>The limit is below the correlation predicate, so it selects the same
+   * rows for every outer value and remains a Sort. */
+  @Test void testDecorrelateUncorrelatedSortLimit() {
+    final String sql = "SELECT * FROM emp e WHERE EXISTS (\n"
+        + "  SELECT 1 FROM (SELECT empno FROM emp ORDER BY sal LIMIT 3) s\n"
+        + "  WHERE s.empno = e.empno)";
+    final String plan = ""
+        + "LogicalProject(EMPNO=[$0], ENAME=[$1], JOB=[$2], MGR=[$3], HIREDATE=[$4], SAL=[$5], COMM=[$6], DEPTNO=[$7])\n"
+        + "  LogicalJoin(condition=[=($0, $8)], joinType=[inner])\n"
+        + "    LogicalTableScan(table=[[scott, EMP]])\n"
+        + "    LogicalProject(EMPNO=[$0], $f1=[true])\n"
+        + "      LogicalSort(sort0=[$1], dir0=[ASC], fetch=[3])\n"
+        + "        LogicalProject(EMPNO=[$0], SAL=[$5])\n"
+        + "          LogicalTableScan(table=[[scott, EMP]])\n";
+    assertThat(decorrelateSql(sql), hasTree(plan));
+  }
+
+  /** A non-literal fetch on an uncorrelated Sort must not make decorrelation
+   * fail. The Sort cannot be rewritten to ROW_NUMBER. */
+  @Test void testDecorrelateUncorrelatedSortDynamicFetch() {
+    final String sql = "SELECT * FROM emp e WHERE EXISTS (\n"
+        + "  SELECT 1 FROM (SELECT empno FROM emp ORDER BY sal LIMIT ?) s\n"
+        + "  WHERE s.empno = e.empno)";
+    final String plan = ""
+        + "LogicalProject(EMPNO=[$0], ENAME=[$1], JOB=[$2], MGR=[$3], HIREDATE=[$4], SAL=[$5], COMM=[$6], DEPTNO=[$7])\n"
+        + "  LogicalJoin(condition=[=($0, $8)], joinType=[inner])\n"
+        + "    LogicalTableScan(table=[[scott, EMP]])\n"
+        + "    LogicalProject(EMPNO=[$0], $f1=[true])\n"
+        + "      LogicalSort(sort0=[$1], dir0=[ASC], fetch=[?0])\n"
+        + "        LogicalProject(EMPNO=[$0], SAL=[$5])\n"
+        + "          LogicalTableScan(table=[[scott, EMP]])\n";
+    assertThat(decorrelateSql(sql), hasTree(plan));
+  }
+
+  /** An uncorrelated offset is kept on the Sort as well. */
+  @Test void testDecorrelateUncorrelatedSortOffset() {
+    final String sql = "SELECT * FROM emp e WHERE EXISTS (\n"
+        + "  SELECT 1 FROM (SELECT empno FROM emp ORDER BY sal LIMIT 2 OFFSET 1) s\n"
+        + "  WHERE s.empno = e.empno)";
+    final String plan = ""
+        + "LogicalProject(EMPNO=[$0], ENAME=[$1], JOB=[$2], MGR=[$3], HIREDATE=[$4], SAL=[$5], COMM=[$6], DEPTNO=[$7])\n"
+        + "  LogicalJoin(condition=[=($0, $8)], joinType=[inner])\n"
+        + "    LogicalTableScan(table=[[scott, EMP]])\n"
+        + "    LogicalProject(EMPNO=[$0], $f1=[true])\n"
+        + "      LogicalSort(sort0=[$1], dir0=[ASC], offset=[1], fetch=[2])\n"
+        + "        LogicalProject(EMPNO=[$0], SAL=[$5])\n"
+        + "          LogicalTableScan(table=[[scott, EMP]])\n";
+    assertThat(decorrelateSql(sql), hasTree(plan));
+  }
+
   /**
    * Test case for
    * <a href="https://issues.apache.org/jira/browse/CALCITE-709">[CALCITE-709]
