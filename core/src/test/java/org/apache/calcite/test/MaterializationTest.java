@@ -239,6 +239,61 @@ public class MaterializationTest {
             + "DEPTNO=30; M=950.00; C=2\n");
   }
 
+  /** The query joins "depts", which is not in the view, so only
+   * MaterializedViewAggregateRule can answer it from the view. It rolls up
+   * the view by "name". Eric and Sebastian earn less than 9000, so C is 0
+   * and S is null for them. */
+  @Test void testMaterializationRollUpFilterArg() {
+    final String aggs = "count(*) filter (where \"salary\" > 9000) as c,\n"
+        + " sum(\"salary\") filter (where \"salary\" > 9000) as s\n";
+    try (TryThreadLocal.Memo ignored = Prepare.THREAD_TRIM.push(true)) {
+      MaterializationService.setThreadLocal();
+      CalciteAssert.that()
+          .withMaterializations(HR_FKUK_MODEL, "m0",
+              "select \"deptno\", \"empid\", \"name\",\n"
+                  + aggs
+                  + "from \"emps\" group by \"deptno\", \"empid\", \"name\"")
+          .query("select \"emps\".\"name\",\n"
+              + aggs
+              + "from \"emps\" join \"depts\" using (\"deptno\")\n"
+              + "group by \"emps\".\"name\" order by \"emps\".\"name\"")
+          .enableMaterializations(true)
+          .explainContains("EnumerableTableScan(table=[[hr, m0]])")
+          .returns("name=Bill; C=1; S=10000.0\n"
+              + "name=Eric; C=0; S=null\n"
+              + "name=Sebastian; C=0; S=null\n"
+              + "name=Theodore; C=1; S=10000.0\n")
+          .sameResultWithMaterializationsDisabled();
+    }
+  }
+
+  /** The view has only the departments above 15, so union rewriting reads
+   * department 10 from "emps", where the aggregate keeps the FILTER, and
+   * department 20 from the view, where the rollup has no FILTER. Eric earns
+   * less than 9000, so C is 0 and S is null for department 20. */
+  @Test void testUnionRewritingFilterArg() {
+    final String aggs = "count(*) filter (where \"salary\" > 9000) as c,\n"
+        + " sum(\"commission\") filter (where \"salary\" > 9000) as s\n";
+    try (TryThreadLocal.Memo ignored = Prepare.THREAD_TRIM.push(true)) {
+      MaterializationService.setThreadLocal();
+      CalciteAssert.that()
+          .withMaterializations(HR_FKUK_MODEL, "m0",
+              "select \"deptno\",\n"
+                  + aggs
+                  + "from \"emps\" where \"deptno\" > 15 group by \"deptno\"")
+          .query("select \"deptno\",\n"
+              + aggs
+              + "from \"emps\" where \"deptno\" > 5\n"
+              + "group by \"deptno\" order by \"deptno\"")
+          .enableMaterializations(true)
+          .explainContains("EnumerableUnion(all=[true])")
+          .explainContains("EnumerableTableScan(table=[[hr, m0]])")
+          .returns("deptno=10; C=2; S=1250\n"
+              + "deptno=20; C=0; S=null\n")
+          .sameResultWithMaterializationsDisabled();
+    }
+  }
+
   /** Test case for
    * <a href="https://issues.apache.org/jira/browse/CALCITE-7636">[CALCITE-7636]
    * Materialized view union rewriting drops rows when the view filter is not
