@@ -51,10 +51,12 @@ import org.codehaus.commons.compiler.CompileException;
 import org.codehaus.commons.compiler.CompilerFactoryFactory;
 import org.codehaus.commons.compiler.ICompilerFactory;
 import org.codehaus.commons.compiler.ISimpleCompiler;
+import org.codehaus.janino.SimpleCompiler;
 import org.jspecify.annotations.Nullable;
 
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Modifier;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutionException;
@@ -164,20 +166,47 @@ public class EnumerableInterpretable extends ConverterImpl
       StaticFieldDetector detector = new StaticFieldDetector();
       expr.accept(detector);
       if (!detector.containsStaticField) {
-        return BINDABLE_CACHE.get(classBody, () ->  compileToBindable(expr.name, s, compiler));
+        return BINDABLE_CACHE.get(classBody,
+            () -> compileToBindable(expr.name, s, compiler, classLoader));
       }
     }
-    return compileToBindable(expr.name, s, compiler);
+    return compileToBindable(expr.name, s, compiler, classLoader);
   }
 
-  private static Bindable<?> compileToBindable(String className, String s, ISimpleCompiler compiler)
+  private static Bindable<?> compileToBindable(String className, String s,
+      ISimpleCompiler compiler, ClassLoader parentClassLoader)
       throws CompileException, ClassNotFoundException, InvocationTargetException,
       InstantiationException, IllegalAccessException {
     compiler.cook(s);
-    return (Bindable<?>) compiler.getClassLoader()
+    // Let the compiler manage privileged class loading under a security manager.
+    final ClassLoader loader =
+        compiler instanceof SimpleCompiler && System.getSecurityManager() == null
+            ? new BindableClassLoader(parentClassLoader, compiler.getBytecodes())
+            : compiler.getClassLoader();
+    return (Bindable<?>) loader
         .loadClass(className)
         .getDeclaredConstructors()[0]
         .newInstance();
+  }
+
+  /** Loads generated classes and retains bytecode only until each class is defined. */
+  private static final class BindableClassLoader extends ClassLoader {
+    private final Map<String, byte[]> pendingClasses;
+
+    BindableClassLoader(ClassLoader parent, Map<String, byte[]> bytecodes) {
+      super(parent);
+      this.pendingClasses = new HashMap<>(bytecodes);
+    }
+
+    @Override protected Class<?> findClass(String name) throws ClassNotFoundException {
+      final byte[] bytecode = pendingClasses.get(name);
+      if (bytecode == null) {
+        throw new ClassNotFoundException(name);
+      }
+      final Class<?> definedClass = defineClass(name, bytecode, 0, bytecode.length);
+      pendingClasses.remove(name);
+      return definedClass;
+    }
   }
 
   /**
