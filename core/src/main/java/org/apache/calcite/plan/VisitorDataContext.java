@@ -22,6 +22,7 @@ import org.apache.calcite.linq4j.QueryProvider;
 import org.apache.calcite.rel.RelNode;
 import org.apache.calcite.rel.logical.LogicalFilter;
 import org.apache.calcite.rel.type.RelDataType;
+import org.apache.calcite.rel.type.RelDataTypeFactoryImpl;
 import org.apache.calcite.rex.RexCall;
 import org.apache.calcite.rex.RexInputRef;
 import org.apache.calcite.rex.RexLiteral;
@@ -228,7 +229,13 @@ public class VisitorDataContext implements DataContext {
         }
         break;
       case CHAR:
-        return Pair.of(index, rexLiteral.getValueAs(Character.class));
+        // SQL CHAR(n) uses String. Only a Java char or Character input
+        // requires a single character; never truncate a longer bound.
+        final String s = rexLiteral.getValueAs(String.class);
+        if (RelDataTypeFactoryImpl.isJavaType(type)) {
+          return s != null && s.length() == 1 ? Pair.of(index, s.charAt(0)) : null;
+        }
+        return Pair.of(index, s);
       case VARCHAR:
         return Pair.of(index, rexLiteral.getValueAs(String.class));
       default:

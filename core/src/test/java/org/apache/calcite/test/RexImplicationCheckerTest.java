@@ -19,6 +19,7 @@ import org.apache.calcite.avatica.util.TimeUnitRange;
 import org.apache.calcite.plan.RexImplicationChecker;
 import org.apache.calcite.rel.type.RelDataType;
 import org.apache.calcite.rex.RexCall;
+import org.apache.calcite.rex.RexInputRef;
 import org.apache.calcite.rex.RexLiteral;
 import org.apache.calcite.rex.RexNode;
 import org.apache.calcite.rex.RexSimplify;
@@ -204,6 +205,23 @@ public class RexImplicationCheckerTest {
 
     f.checkImplies(xGeB, xGeA);
     f.checkNotImplies(xGeA, xGeB);
+  }
+
+  /** SQL CHAR bounds must retain all characters, even when the two
+   * literals have the same first character. */
+  @Test void testMultiCharacterBound() {
+    final Fixture f = new Fixture();
+    final RelDataType rowType = f.typeFactory.builder()
+        .add("c", SqlTypeName.CHAR, 3).nullable(true).build();
+    final RexImplicationChecker checker =
+        new RexImplicationChecker(f.rexBuilder, f.executor, rowType);
+    final RexNode c = RexInputRef.of(0, rowType);
+    final RexNode abc = f.charLiteral("abc");
+    final RexNode leAaa = f.le(c, f.charLiteral("aaa"));
+    final RexNode leAbc = f.le(c, abc);
+    assertThat(checker.implies(leAbc, leAaa), is(false));
+    assertThat(checker.implies(leAaa, leAbc), is(true));
+    assertThat(checker.implies(f.eq(c, abc), f.ne(c, abc)), is(false));
   }
 
   @Test void testSimpleString() {
