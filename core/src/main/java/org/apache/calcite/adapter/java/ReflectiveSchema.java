@@ -148,11 +148,15 @@ public class ReflectiveSchema
           // This enables to keep the same Statistics.of below
           referentialConstraints = ImmutableList.of();
         }
+        final Statistic before = table.getStatistic();
         table.statistic =
             Statistics.of(
+                before.getRowCount(),
+                before.getKeys(),
                 ImmutableList.copyOf(
                     Iterables.concat(referentialConstraints,
-                        Collections.singleton(rc))));
+                        Collections.singleton(rc))),
+                before.getCollations());
       }
     }
     return tableMap;
