@@ -1300,6 +1300,52 @@ class MaterializedViewRelOptRulesTest {
         .ok();
   }
 
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8035">[CALCITE-8035]
+   * MaterializedViewAggregateRule should match aggregate calls with a FILTER
+   * argument</a>. */
+  @Test void testAggregateMaterializationFilterArgSameQuery() {
+    sql("select \"deptno\", count(*) filter (where \"salary\" > 1000) as c\n"
+            + "from \"emps\" group by \"deptno\"",
+        "select \"deptno\", count(*) filter (where \"salary\" > 1000) as c\n"
+            + "from \"emps\" group by \"deptno\"")
+        .checkingThatResultContains("EnumerableTableScan(table=[[hr, MV0]])")
+        .ok();
+  }
+
+  /** The view groups by "empid" and "deptno", the query by "deptno", so the
+   * rollup sums the filtered counts of the view. */
+  @Test void testAggregateMaterializationFilterArgRollup() {
+    sql("select \"empid\", \"deptno\",\n"
+            + "  count(*) filter (where \"salary\" > 1000) as c\n"
+            + "from \"emps\" group by \"empid\", \"deptno\"",
+        "select \"deptno\", count(*) filter (where \"salary\" > 1000) as c\n"
+            + "from \"emps\" group by \"deptno\"")
+        .checkingThatResultContains(""
+            + "EnumerableAggregate(group=[{1}], C=[$SUM0($2)])\n"
+            + "  EnumerableTableScan(table=[[hr, MV0]])")
+        .ok();
+  }
+
+  /** The view counts rows with a different condition than the query. */
+  @Test void testAggregateMaterializationFilterArgDifferentCondition() {
+    sql("select \"deptno\", count(*) filter (where \"salary\" > 2000) as c\n"
+            + "from \"emps\" group by \"deptno\"",
+        "select \"deptno\", count(*) filter (where \"salary\" > 1000) as c\n"
+            + "from \"emps\" group by \"deptno\"")
+        .noMat();
+  }
+
+  /** The view counts only rows matching a condition, the query counts all
+   * rows, so the view cannot answer the query. */
+  @Test void testAggregateMaterializationFilterArgOnlyInView() {
+    sql("select \"deptno\", count(*) filter (where \"salary\" > 1000) as c\n"
+            + "from \"emps\" group by \"deptno\"",
+        "select \"deptno\", count(*) as c\n"
+            + "from \"emps\" group by \"deptno\"")
+        .noMat();
+  }
+
   @Test void testAggregateMaterializationOnCountDistinctQuery1() {
     // The column empid is already unique, thus DISTINCT is not
     // in the COUNT of the resulting rewriting
