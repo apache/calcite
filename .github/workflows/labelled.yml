@@ -43,6 +43,9 @@ jobs:
     if: github.ref == 'refs/heads/main' || contains(github.event.pull_request.labels.*.name, 'slow-tests-needed')
     name: 'Linux (JDK 8) Slow Tests'
     runs-on: ubuntu-latest
+    env:
+      # Error Prone and NullAway run in the ErrorProne job of main.yml only
+      ORG_GRADLE_PROJECT_enableErrorprone: false
     steps:
       - uses: actions/checkout@v7
         with:

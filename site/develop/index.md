@@ -247,9 +247,10 @@ the build when a class in a verified module is neither `@NullMarked` nor `@NullU
 A new module needs no build change to be verified, but `RequireExplicitNullMarking` fails its build
 until each of its packages declares `@NullMarked`.
 
-To execute NullAway locally, run the same command as CI:
+NullAway runs whenever Gradle compiles main sources with `jdkBuildVersion` 21 or later, which
+includes the default build. To check only the main and `jmh` sources, run the same command as CI:
 
-    ./gradlew -PenableErrorprone classes jmhClasses
+    ./gradlew classes jmhClasses
 
 Here's a small introduction to null-safe programming:
 
