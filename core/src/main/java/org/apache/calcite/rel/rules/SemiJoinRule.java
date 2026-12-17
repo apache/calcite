@@ -32,12 +32,11 @@ import org.apache.calcite.rex.RexNode;
 import org.apache.calcite.tools.RelBuilder;
 import org.apache.calcite.tools.RelBuilderFactory;
 import org.apache.calcite.util.ImmutableBitSet;
-import org.apache.calcite.util.ImmutableIntList;
+import org.apache.calcite.util.Util;
 
 import org.immutables.value.Value;
 import org.jspecify.annotations.Nullable;
 
-import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -98,20 +97,42 @@ public abstract class SemiJoinRule
     if (!joinInfo.isEqui()) {
       return;
     }
+    final ImmutableBitSet groupSet = aggregate.getGroupSet();
+    final List<ImmutableBitSet> groupSets = aggregate.getGroupSets();
+    // Grouping sets and the semi-join both use the aggregate's input ordinals.
+    final List<Integer> aggregateInputKeys =
+        Util.transform(joinInfo.rightKeys, groupSet::nth);
+
+    // An omitted key is NULL. It can match a nullable left key only under
+    // IS NOT DISTINCT FROM (false in nullExclusionFlags).
+    if (groupSets.size() > 1 && joinInfo.nullExclusionFlags.contains(false)) {
+      final ImmutableBitSet requiredKeys = Util.range(aggregateInputKeys.size()).stream()
+          .filter(i -> joinInfo.nullExclusionFlags.get(i)
+              || !left.fieldIsNullable(joinInfo.leftKeys.get(i)))
+          .map(aggregateInputKeys::get)
+          .collect(ImmutableBitSet.toImmutableBitSet());
+      // Each grouping set contributes at most one match per left row.
+      if (groupSets.stream().filter(set -> set.contains(requiredKeys)).limit(2).count() > 1) {
+        return;
+      }
+    }
+
     final RelBuilder relBuilder = call.builder();
     relBuilder.push(left);
     switch (join.getJoinType()) {
     case INNER:
-      final List<Integer> newRightKeyBuilder = new ArrayList<>();
-      final List<Integer> aggregateKeys = aggregate.getGroupSet().asList();
-      for (int key : joinInfo.rightKeys) {
-        newRightKeyBuilder.add(aggregateKeys.get(key));
+      if (!groupSets.contains(groupSet)) {
+        // The input may have a match that the aggregate does not produce.
+        return;
       }
-      final ImmutableIntList newRightKeys = ImmutableIntList.copyOf(newRightKeyBuilder);
+      if (groupSet.isEmpty()) {
+        // A global aggregate always matches, even on empty input.
+        break;
+      }
       relBuilder.push(aggregate.getInput());
       final RexNode newCondition =
           RelOptUtil.createHashJoinCondition(relBuilder.peek(2, 0),
-              joinInfo.leftKeys, relBuilder.peek(2, 1), newRightKeys,
+              joinInfo.leftKeys, relBuilder.peek(2, 1), aggregateInputKeys,
               joinInfo.nullExclusionFlags, rexBuilder);
       relBuilder.semiJoin(newCondition).hints(join.getHints());
       break;
