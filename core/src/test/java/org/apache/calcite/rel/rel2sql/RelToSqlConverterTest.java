@@ -83,6 +83,7 @@ import org.apache.calcite.sql.dialect.PhoenixSqlDialect;
 import org.apache.calcite.sql.dialect.PostgresqlSqlDialect;
 import org.apache.calcite.sql.dialect.PrestoSqlDialect;
 import org.apache.calcite.sql.dialect.SqliteSqlDialect;
+import org.apache.calcite.sql.dialect.StarRocksSqlDialect;
 import org.apache.calcite.sql.fun.SqlBetweenOperator;
 import org.apache.calcite.sql.fun.SqlLibrary;
 import org.apache.calcite.sql.fun.SqlStdOperatorTable;
@@ -3743,6 +3744,70 @@ class RelToSqlConverterTest {
         + "FROM [foodmart].[product]";
 
     sql(query).withLibrary(SqlLibrary.BIG_QUERY).withMssql().ok(expected);
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8040">[CALCITE-8040]
+   * MysqlSqlDialect throws ClassCastException when unparsing a parsed EXTRACT
+   * call</a>.
+   *
+   * <p>A parsed EXTRACT call has a
+   * {@link org.apache.calcite.sql.SqlIntervalQualifier}, rather than a literal,
+   * as its first operand. */
+  @Test void testMysqlExtractFromParsedSql() throws Exception {
+    final SqlDialect dialect = MysqlSqlDialect.DEFAULT;
+    final String date = "CAST('2000-01-01' AS DATE)";
+    final String timestamp = "CAST('2000-01-01 00:00:00' AS TIMESTAMP)";
+    checkParsedExtract(dialect, "DAY", date,
+        "SELECT EXTRACT(DAY FROM CAST('2000-01-01' AS DATE))");
+    checkParsedExtract(dialect, "HOUR", timestamp,
+        "SELECT EXTRACT(HOUR FROM CAST('2000-01-01 00:00:00' AS TIMESTAMP))");
+    checkParsedExtract(dialect, "DOW", date,
+        "SELECT DAYOFWEEK(CAST('2000-01-01' AS DATE))");
+    checkParsedExtract(dialect, "DOY", date,
+        "SELECT DAYOFYEAR(CAST('2000-01-01' AS DATE))");
+  }
+
+  /** As {@link #testMysqlExtractFromParsedSql()}, but for ClickHouse. */
+  @Test void testClickHouseExtractFromParsedSql() throws Exception {
+    final SqlDialect dialect = ClickHouseSqlDialect.DEFAULT;
+    final String date = "DATE '2000-01-01'";
+    checkParsedExtract(dialect, "DAY", date,
+        "SELECT EXTRACT(DAY FROM DATE '2000-01-01')");
+    checkParsedExtract(dialect, "DOW", date,
+        "SELECT DAYOFWEEK(DATE '2000-01-01')");
+    checkParsedExtract(dialect, "DOY", date,
+        "SELECT DAYOFYEAR(DATE '2000-01-01')");
+    checkParsedExtract(dialect, "WEEK", date,
+        "SELECT toWeek(DATE '2000-01-01')");
+  }
+
+  /** As {@link #testMysqlExtractFromParsedSql()}, but for StarRocks. */
+  @Test void testStarRocksExtractFromParsedSql() throws Exception {
+    final SqlDialect dialect = StarRocksSqlDialect.DEFAULT;
+    final String date = "DATE '2000-01-01'";
+    checkParsedExtract(dialect, "DAY", date,
+        "SELECT EXTRACT(DAY FROM '2000-01-01')");
+    checkParsedExtract(dialect, "DOW", date,
+        "SELECT EXTRACT(DAYOFWEEK FROM '2000-01-01')");
+    checkParsedExtract(dialect, "DOY", date,
+        "SELECT EXTRACT(DAYOFYEAR FROM '2000-01-01')");
+    // The second operand need not be a literal
+    checkParsedExtract(dialect, "DAY", "D",
+        "SELECT EXTRACT(DAY FROM `D`)");
+    checkParsedExtract(dialect, "DOW", "D",
+        "SELECT EXTRACT(DAYOFWEEK FROM `D`)");
+  }
+
+  /** Parses {@code SELECT EXTRACT(<unit> FROM <operand>)} and checks
+   * how it unparses in a given dialect. */
+  private static void checkParsedExtract(SqlDialect dialect, String unit,
+      String operand, String expected) throws Exception {
+    final SqlParser.Config config = dialect.configureParser(SqlParser.config());
+    final SqlNode node =
+        SqlParser.create("SELECT EXTRACT(" + unit + " FROM " + operand + ")",
+            config).parseQuery();
+    assertThat(node.toSqlString(dialect).getSql(), is(expected));
   }
 
   /** Test case for
