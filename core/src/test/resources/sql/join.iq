@@ -730,6 +730,121 @@ group by cube(emp.deptno, dept.deptno);
 
 !ok
 
+# [CALCITE-8038] SemiJoinRule can add or drop rows with GROUPING SETS or a global aggregate
+# Null-safe LEFT JOIN with two matching grouping sets.
+# Same result on PostgreSQL 17.
+with t(id, k) as (values (1, null), (2, 1))
+select l.id
+from t as l
+left join (select k from t group by grouping sets ((k), ())) as r
+  on l.k is not distinct from r.k;
++----+
+| ID |
++----+
+|  1 |
+|  1 |
+|  2 |
++----+
+(3 rows)
+
+!ok
+
+# Semi-join conversion for IS NOT DISTINCT FROM with a non-nullable left key.
+# Same result on PostgreSQL 17.
+with t(k) as (values (1), (2))
+select l.k
+from t as l
+join (select k from t group by grouping sets ((k), ())) as r
+  on l.k is not distinct from r.k;
+
+EnumerableHashJoin(condition=[IS NOT DISTINCT FROM($0, $1)], joinType=[semi])
+  EnumerableValues(tuples=[[{ 1 }, { 2 }]])
+  EnumerableValues(tuples=[[{ 1 }, { 2 }]])
+!plan
+
+# INNER JOIN with a grouping set that omits the null-safe join key.
+# Same result on PostgreSQL 17.
+with t(id, k) as (values (1, null), (2, 1))
+select l.id
+from t as l
+join (select id, k from t group by grouping sets ((id, k), (id))) as r
+  on l.k is not distinct from r.k and l.id = r.id;
++----+
+| ID |
++----+
+|  1 |
+|  1 |
+|  2 |
++----+
+(3 rows)
+
+!ok
+
+# Semi-join conversion when a grouping set omits the key compared using '='.
+# Same result on PostgreSQL 17.
+with t(id, k) as (values (1, null), (2, 1))
+select l.id
+from t as l
+join (select id, k from t group by grouping sets ((id, k), (k))) as r
+  on l.k is not distinct from r.k and l.id = r.id;
++----+
+| ID |
++----+
+|  1 |
+|  2 |
++----+
+(2 rows)
+
+!ok
+
+EnumerableCalc(expr#0..1=[{inputs}], ID=[$t0])
+  EnumerableHashJoin(condition=[AND(IS NOT DISTINCT FROM($1, $3), =($0, $2))], joinType=[semi])
+    EnumerableValues(tuples=[[{ 1, null }, { 2, 1 }]])
+    EnumerableValues(tuples=[[{ 1, null }, { 2, 1 }]])
+!plan
+
+# INNER JOIN with no grouping set covering both join keys.
+# Same result on PostgreSQL 17.
+with t(a, b) as (values (1, 2), (3, 4))
+select l.a
+from t as l
+join (select a, b from t group by grouping sets ((a), (b))) as r
+  on l.a = r.a and l.b = r.b;
++---+
+| A |
++---+
++---+
+(0 rows)
+
+!ok
+
+# LEFT JOIN elimination when only one grouping set can match.
+# Same result on PostgreSQL 17.
+with t(a, b) as (values (1, null), (null, 2))
+select l.a
+from t as l
+left join (select a, b from t group by grouping sets ((a), (b))) as r
+  on l.a = r.a and l.b is not distinct from r.b;
+
+EnumerableCalc(expr#0..1=[{inputs}], A=[$t0])
+  EnumerableValues(tuples=[[{ 1, null }, { null, 2 }]])
+!plan
+
+# INNER JOIN ON TRUE with a global aggregate over empty input.
+# Same result on PostgreSQL 17.
+select l.id
+from (values (1), (2)) as l(id)
+join (select count(*) from (values (1)) where false) as r on true;
++----+
+| ID |
++----+
+|  1 |
+|  2 |
++----+
+(2 rows)
+
+!ok
+
 # [CALCITE-688] splitCondition does not behave correctly
 # when one side of the condition references columns from
 # different inputs
