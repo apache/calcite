@@ -132,10 +132,13 @@ public class StarRocksSqlDialect extends MysqlSqlDialect {
       unparseHiveTrim(writer, call, leftPrec, rightPrec);
       break;
     case EXTRACT:
+      final TimeUnitRange unit = getExtractTimeUnitRange(call);
+      if (unit == null) {
+        super.unparseCall(writer, call, leftPrec, rightPrec);
+        return;
+      }
       writer.print(call.getOperator().getName());
       final SqlWriter.Frame extractFrame = writer.startList("(", ")");
-      SqlLiteral node = call.operand(0);
-      TimeUnitRange unit = node.getValueAs(TimeUnitRange.class);
       String funName;
       switch (unit) {
       case DOW:
@@ -149,8 +152,12 @@ public class StarRocksSqlDialect extends MysqlSqlDialect {
       }
       writer.print(funName);
       writer.print(" FROM ");
-      String value = ((SqlLiteral) call.operand(1)).toValue();
-      writer.print("'" + value + "'");
+      final SqlNode operand = call.operand(1);
+      if (operand instanceof SqlLiteral) {
+        writer.print("'" + ((SqlLiteral) operand).toValue() + "'");
+      } else {
+        operand.unparse(writer, 0, 0);
+      }
       writer.endList(extractFrame);
       break;
     case FLOOR:

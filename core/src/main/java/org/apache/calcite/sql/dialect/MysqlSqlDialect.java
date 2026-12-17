@@ -310,8 +310,11 @@ public class MysqlSqlDialect extends SqlDialect {
       break;
 
     case EXTRACT:
-      SqlLiteral node = call.operand(0);
-      TimeUnitRange unit = node.getValueAs(TimeUnitRange.class);
+      final TimeUnitRange unit = getExtractTimeUnitRange(call);
+      if (unit == null) {
+        super.unparseCall(writer, call, leftPrec, rightPrec);
+        return;
+      }
       String funName;
       switch (unit) {
       case DOW:
