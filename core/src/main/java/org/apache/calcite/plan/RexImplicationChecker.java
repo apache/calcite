@@ -201,6 +201,13 @@ public class RexImplicationChecker {
       break;
     }
 
+    // VisitorDataContext supplies input values but no parameter bindings.
+    // Evaluating an unbound parameter as NULL cannot prove an implication
+    // that must hold for every binding.
+    if (RexUtil.containsDynamicParam(second)) {
+      return false;
+    }
+
     final InputUsageFinder firstUsageFinder = new InputUsageFinder(builder);
     final InputUsageFinder secondUsageFinder = new InputUsageFinder(builder);
 

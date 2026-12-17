@@ -341,6 +341,19 @@ public class RexImplicationCheckerTest {
     f.checkImplies(node2, node2);
   }
 
+  /** An unbound parameter is not necessarily null. A non-null binding
+   * and i = 10 disprove both implications. */
+  @Test void testDynamicParamIsNull() {
+    final Fixture f = new Fixture();
+    final RexNode param = f.rexBuilder.makeDynamicParam(f.i.getType(), 0);
+    final RexNode isNull = f.isNull(param);
+    final RexNode iGe10 = f.ge(f.i, f.literal(10));
+    f.checkNotImplies(iGe10, isNull);
+    f.checkNotImplies(iGe10, f.or(isNull, f.ge(f.i, f.literal(30))));
+    f.checkImplies(f.and(iGe10, isNull), isNull);
+    f.checkImplies(iGe10, f.or(isNull, f.ge(f.i, f.literal(5))));
+  }
+
   @Test void testIsNull() {
     final Fixture f = new Fixture();
     final RexNode sEqEn = f.eq(f.str, f.charLiteral("en"));
