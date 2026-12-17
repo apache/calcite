@@ -701,6 +701,13 @@ public class RelMdPredicates
     final Set<RexNode> equalityPredicates;
     final @Nullable RexNode leftChildPredicates;
     final @Nullable RexNode rightChildPredicates;
+    /** Conjunction of the conjuncts of {@link #leftChildPredicates} that can
+     * yield an inferred predicate; see {@link #register(RexNode)}. */
+    private final @Nullable RexNode inferableLeftPredicates;
+    private final @Nullable RexNode inferableRightPredicates;
+    /** Columns that the join condition equates with at least one other
+     * column. */
+    private final ImmutableBitSet inferableFields;
     final RexSimplify simplify;
 
     @SuppressWarnings("JdkObsolete")
@@ -723,64 +730,6 @@ public class RelMdPredicates
       exprFields = new HashMap<>();
       allExprs = new HashSet<>();
 
-      if (leftPredicates == null) {
-        leftChildPredicates = null;
-      } else {
-        Mappings.TargetMapping leftMapping =
-            Mappings.createShiftMapping(nSysFields + nFieldsLeft, nSysFields, 0,
-                nFieldsLeft);
-        RexNode lcp =
-            leftPredicates.accept(
-                new RexPermuteInputsShuttle(leftMapping, joinRel.getInput(0)));
-        leftChildPredicates = lcp;
-
-        if (lcp != null) {
-          allExprs.add(lcp);
-          for (RexNode r : RelOptUtil.conjunctions(lcp)) {
-            exprFields.put(r, RelOptUtil.InputFinder.bits(r));
-            allExprs.add(r);
-          }
-          RexNode simplified =
-              simplify.simplifyFilterPredicates(RelOptUtil.conjunctions(lcp));
-          if (simplified != null && !simplified.equals(lcp)) {
-            allExprs.add(simplified);
-            for (RexNode r : RelOptUtil.conjunctions(simplified)) {
-              exprFields.put(r, RelOptUtil.InputFinder.bits(r));
-              allExprs.add(r);
-            }
-          }
-        }
-      }
-
-      if (rightPredicates == null) {
-        rightChildPredicates = null;
-      } else {
-        Mappings.TargetMapping rightMapping =
-            Mappings.createShiftMapping(nSysFields + nFieldsLeft + nFieldsRight,
-                nSysFields + nFieldsLeft, 0, nFieldsRight);
-        RexNode rcp =
-            rightPredicates.accept(
-                new RexPermuteInputsShuttle(rightMapping, joinRel.getInput(1)));
-        rightChildPredicates = rcp;
-
-        if (rcp != null) {
-          allExprs.add(rcp);
-          for (RexNode r : RelOptUtil.conjunctions(rcp)) {
-            exprFields.put(r, RelOptUtil.InputFinder.bits(r));
-            allExprs.add(r);
-          }
-          RexNode simplified =
-              simplify.simplifyFilterPredicates(RelOptUtil.conjunctions(rcp));
-          if (simplified != null && !simplified.equals(rcp)) {
-            allExprs.add(simplified);
-            for (RexNode r : RelOptUtil.conjunctions(simplified)) {
-              exprFields.put(r, RelOptUtil.InputFinder.bits(r));
-              allExprs.add(r);
-            }
-          }
-        }
-      }
-
       equivalence = new TreeMap<>();
       equalityPredicates = new HashSet<>();
       for (int i = 0; i < nSysFields + nFieldsLeft + nFieldsRight; i++) {
@@ -789,13 +738,109 @@ public class RelMdPredicates
 
       // Only process equivalences found in the join conditions. Processing
       // Equivalences from the left or right side infer predicates that are
-      // already present in the Tree below the join.
+      // already present in the Tree below the join. The equivalences are
+      // computed before the child predicates, because register uses them to
+      // select the conjuncts that can yield an inferred predicate
       List<RexNode> exprs = RelOptUtil.conjunctions(joinRel.getCondition());
 
       final EquivalenceFinder eF = new EquivalenceFinder();
       exprs.forEach(input -> input.accept(eF));
 
       equivalence = BitSets.closure(equivalence);
+
+      final ImmutableBitSet.Builder inferable = ImmutableBitSet.builder();
+      equivalence.forEach((i, set) -> {
+        if (set.cardinality() > 1) {
+          inferable.set(i);
+        }
+      });
+      inferableFields = inferable.build();
+
+      if (leftPredicates == null) {
+        leftChildPredicates = null;
+      } else {
+        Mappings.TargetMapping leftMapping =
+            Mappings.createShiftMapping(nSysFields + nFieldsLeft, nSysFields, 0,
+                nFieldsLeft);
+        leftChildPredicates =
+            leftPredicates.accept(
+                new RexPermuteInputsShuttle(leftMapping, joinRel.getInput(0)));
+      }
+
+      if (rightPredicates == null) {
+        rightChildPredicates = null;
+      } else {
+        Mappings.TargetMapping rightMapping =
+            Mappings.createShiftMapping(nSysFields + nFieldsLeft + nFieldsRight,
+                nSysFields + nFieldsLeft, 0, nFieldsRight);
+        rightChildPredicates =
+            rightPredicates.accept(
+                new RexPermuteInputsShuttle(rightMapping, joinRel.getInput(1)));
+      }
+
+      inferableLeftPredicates = register(leftChildPredicates);
+      inferableRightPredicates = register(rightChildPredicates);
+    }
+
+    /** Returns the conjunction of the conjuncts of {@code predicates} that can
+     * yield an inferred predicate, or null if there are none, and records these
+     * conjuncts and their simplified form in {@link #exprFields} and
+     * {@link #allExprs}.
+     *
+     * <p>A conjunct that references no column of {@link #inferableFields}
+     * cannot yield an inferred predicate. If a conjunct is always false, all
+     * conjuncts are kept, so that the contradiction still suppresses
+     * inference.
+     *
+     * <p>All conjuncts go to {@link #allExprs}, whether kept or not:
+     * {@link #allExprs} holds the predicates that are already known, and a
+     * mapped conjunct is inferred only if it is not in {@link #allExprs}. A
+     * mapped conjunct can simplify to a conjunct that is not kept. For
+     * example, if the join condition equates SAL and DEPTNO (NOT NULL),
+     * mapping SAL to DEPTNO turns {@code JOB = 'x' OR SAL <> DEPTNO} into
+     * {@code JOB = 'x' OR DEPTNO <> DEPTNO}, which simplifies to
+     * {@code JOB = 'x'}. If the input also has the conjunct
+     * {@code JOB = 'x'}, it must be in {@link #allExprs}, otherwise
+     * {@code JOB = 'x'} is inferred again. */
+    private @Nullable RexNode register(@Nullable RexNode predicates) {
+      if (predicates == null) {
+        return null;
+      }
+      final List<RexNode> conjuncts = RelOptUtil.conjunctions(predicates);
+      allExprs.add(predicates);
+      allExprs.addAll(conjuncts);
+      final RexNode relevant;
+      if (conjuncts.stream().anyMatch(RexNode::isAlwaysFalse)) {
+        relevant = predicates;
+      } else {
+        final List<RexNode> kept = new ArrayList<>();
+        for (RexNode r : conjuncts) {
+          if (RelOptUtil.InputFinder.bits(r).intersects(inferableFields)) {
+            kept.add(r);
+          }
+        }
+        if (kept.isEmpty()) {
+          return null;
+        }
+        relevant =
+            RexUtil.composeConjunction(joinRel.getCluster().getRexBuilder(),
+                kept);
+      }
+      allExprs.add(relevant);
+      for (RexNode r : RelOptUtil.conjunctions(relevant)) {
+        exprFields.put(r, RelOptUtil.InputFinder.bits(r));
+        allExprs.add(r);
+      }
+      RexNode simplified =
+          simplify.simplifyFilterPredicates(RelOptUtil.conjunctions(relevant));
+      if (simplified != null && !simplified.equals(relevant)) {
+        allExprs.add(simplified);
+        for (RexNode r : RelOptUtil.conjunctions(simplified)) {
+          exprFields.put(r, RelOptUtil.InputFinder.bits(r));
+          allExprs.add(r);
+        }
+      }
+      return relevant;
     }
 
     /**
@@ -821,7 +866,7 @@ public class RelMdPredicates
       case INNER:
       case LEFT:
       case ANTI:
-        infer(leftChildPredicates, allExprs, inferredPredicates,
+        infer(inferableLeftPredicates, allExprs, inferredPredicates,
             includeEqualityInference,
             joinType == JoinRelType.LEFT ? rightFieldsBitSet
                 : allFieldsBitSet);
@@ -833,7 +878,7 @@ public class RelMdPredicates
       case SEMI:
       case INNER:
       case RIGHT:
-        infer(rightChildPredicates, allExprs, inferredPredicates,
+        infer(inferableRightPredicates, allExprs, inferredPredicates,
             includeEqualityInference,
             joinType == JoinRelType.RIGHT ? leftFieldsBitSet
                 : allFieldsBitSet);

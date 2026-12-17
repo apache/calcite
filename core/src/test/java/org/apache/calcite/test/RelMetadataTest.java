@@ -4027,6 +4027,55 @@ public class RelMetadataTest {
     }
   }
 
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8039">[CALCITE-8039]
+   * RelMdPredicates should infer join predicates only from the conjuncts that
+   * reference an equi-join column</a>. */
+  @Test void testPullUpPredicatesOnJoinChain() {
+    final RelBuilder b = RelBuilderTest.createBuilder();
+    final RelNode rel = b
+        .scan("EMP").filter(b.greaterThan(b.field("SAL"), b.literal(0)))
+        .scan("EMP").filter(b.greaterThan(b.field("SAL"), b.literal(1)))
+        // e0.MGR = e1.EMPNO and e0.DEPTNO = e1.DEPTNO
+        .join(JoinRelType.INNER,
+            b.equals(b.field(2, 0, 3), b.field(2, 1, "EMPNO")),
+            b.equals(b.field(2, 0, 7), b.field(2, 1, "DEPTNO")))
+        .scan("EMP").filter(b.greaterThan(b.field("SAL"), b.literal(2)))
+        // e1.MGR = e2.EMPNO and e0.DEPTNO = e2.DEPTNO
+        .join(JoinRelType.INNER,
+            b.equals(b.field(2, 0, 11), b.field(2, 1, "EMPNO")),
+            b.equals(b.field(2, 0, 7), b.field(2, 1, "DEPTNO")))
+        .build();
+    final RelMetadataQuery mq = rel.getCluster().getMetadataQuery();
+    // Pulled-up predicates of the top join:
+    // - from the left input: >($5, 0), >($13, 1), =($3, $8), =($7, $15)
+    // - from the right input: >($21, 2), which is >($5, 2) shifted by 16
+    // - from the condition: =($11, $16), =($7, $23)
+    // - inferred: =($23, $15), from =($7, $15) and $7 = $23. The other
+    //   conjuncts of the left input reference no column of the condition
+    assertThat(mq.getPulledUpPredicates(rel).pulledUpPredicates,
+        sortsAs("[=($11, $16), =($23, $15), =($3, $8), =($7, $15), "
+            + "=($7, $23), >($13, 1), >($21, 2), >($5, 0)]"));
+  }
+
+  /** Unit test for
+   * {@link org.apache.calcite.rel.metadata.RelMdPredicates#getPredicates(Join, RelMetadataQuery)}.
+   * Mapping SAL to DEPTNO simplifies the first conjunct of the left input to
+   * {@code JOB = 'x'}, which the left input already has, so it is not
+   * inferred. */
+  @Test void testPullUpPredicatesFromJoinDoesNotInferInputPredicate() {
+    final String sql = "select * from (\n"
+        + "  select * from (select * from emp where job = 'x' or sal <> deptno)\n"
+        + "  where job = 'x') e\n"
+        + "join emp e2 on e.sal = e2.deptno and e.deptno = e2.deptno";
+    final RelNode rel = sql(sql).toRel();
+    final RelMetadataQuery mq = rel.getCluster().getMetadataQuery();
+    final RelOptPredicateList list =
+        mq.getPulledUpPredicates((Join) rel.getInput(0));
+    assertThat(list.leftInferredPredicates, empty());
+    assertThat(list.rightInferredPredicates, empty());
+  }
+
   @Test void testPullUpPredicatesOnConstant() {
     final String sql = "select deptno, mgr, x, 'y' as y, z from (\n"
         + "  select deptno, mgr, cast(null as integer) as x, cast('1' as int) as z\n"
