@@ -72,6 +72,39 @@ select * from dept where deptno not in (select deptno from emp);
 
 !ok
 
+# CALCITE-8043: SubQueryRemoveRule returns wrong results for an IN sub-query compared with a boolean under IS [NOT] TRUE
+# UNKNOWN from IN must not be treated as FALSE under a comparison
+select * from dept where ((deptno in (select deptno from emp)) = false) is true;
++--------+-------+
+| DEPTNO | DNAME |
++--------+-------+
++--------+-------+
+(0 rows)
+
+!ok
+
+select * from dept where ((deptno in (select deptno from emp)) <> true) is true;
++--------+-------+
+| DEPTNO | DNAME |
++--------+-------+
++--------+-------+
+(0 rows)
+
+!ok
+
+select * from dept where ((deptno in (select deptno from emp)) = false) is not true;
++--------+-------------+
+| DEPTNO | DNAME       |
++--------+-------------+
+|     10 | Sales       |
+|     20 | Marketing   |
+|     30 | Engineering |
+|     40 | Empty       |
++--------+-------------+
+(4 rows)
+
+!ok
+
 # [CALCITE-5638] Assertion Failure during planning correlated query
 SELECT "hr"."emps"."empid", "hr"."emps"."deptno",
  (SELECT count(*) FROM "hr"."emps" AS x WHERE x."salary">"hr"."emps"."salary" AND x."deptno"<"hr"."emps"."deptno")
