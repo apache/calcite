@@ -839,6 +839,23 @@ class RelOptRulesTest extends RelOptTestBase {
         .check();
   }
 
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7969">[CALCITE-7969]
+   * Query with unnest of a column of the outer query cannot be
+   * decorrelated</a>.
+   * {@link CoreRules#CORRELATE_UNCOLLECT_MERGE} fires when one of the
+   * collections is a constant. The rule adds the constant to the left input as
+   * a new field. */
+  @Test void testCorrelateUncollectMergeConstantCollection() {
+    final String sql = "select t1.name, t2.a, t2.b\n"
+        + "from DEPT_NESTED_EXPANDED as t1,\n"
+        + "unnest(t1.admins, array[1, 2]) as t2(a, b)";
+    sql(sql)
+        .withPreRule(CoreRules.PROJECT_REMOVE)
+        .withRule(CoreRules.CORRELATE_UNCOLLECT_MERGE)
+        .check();
+  }
+
   /** Tests that {@link CoreRules#CORRELATE_UNCOLLECT_MERGE} fires in
    * PRESTO conformance, where each element stays a single ROW-typed column. The
    * merged Uncollect inherits {@code expandStructFields=false}. */
@@ -893,14 +910,42 @@ class RelOptRulesTest extends RelOptTestBase {
   }
 
   /** Tests that {@link CoreRules#CORRELATE_UNCOLLECT_MERGE} does not fire
-   * when the Project between the Correlate and the Uncollect computes an
-   * expression: the rule moves only field references above the merged
-   * Uncollect. */
+   * when the Project between a LEFT Correlate and the Uncollect computes an
+   * expression. For an empty collection the Correlate gives NULL, but an
+   * expression over the NULL columns of the merged outer Uncollect can give a
+   * value (UPPER does not, but the rule does not check this). */
   @Test void testCorrelateProjectUncollectMergeExpression() {
     final String sql = "select *\n"
         + "from DEPT_NESTED_EXPANDED as t1\n"
         + "left join lateral (select upper(admin) as a\n"
         + "  from unnest(t1.admins) as t2(admin)) as t3 on true";
+    sql(sql)
+        .withRule(CoreRules.CORRELATE_UNCOLLECT_MERGE)
+        .checkUnchanged();
+  }
+
+  /** As {@link #testCorrelateProjectUncollectMergeExpression()}, with an INNER
+   * Correlate. The merged Uncollect is not outer, so the rule fires, and the
+   * projection on top computes the expression. */
+  @Test void testCorrelateProjectUncollectMergeExpressionInner() {
+    final String sql = "select *\n"
+        + "from DEPT_NESTED_EXPANDED as t1,\n"
+        + "lateral (select upper(admin) as a\n"
+        + "  from unnest(t1.admins) as t2(admin)) as t3";
+    sql(sql)
+        .withRule(CoreRules.CORRELATE_UNCOLLECT_MERGE)
+        .check();
+  }
+
+  /** As {@link #testCorrelateProjectUncollectMergeExpressionInner()}, but the
+   * Project above the Uncollect reads the correlation variable. The rule does
+   * not fire: the merged plan would have no Correlate that defines the
+   * variable. */
+  @Test void testCorrelateProjectUncollectMergeCorrelatedExpression() {
+    final String sql = "select *\n"
+        + "from DEPT_NESTED_EXPANDED as t1,\n"
+        + "lateral (select t1.name as n, admin\n"
+        + "  from unnest(t1.admins) as t2(admin)) as t3";
     sql(sql)
         .withRule(CoreRules.CORRELATE_UNCOLLECT_MERGE)
         .checkUnchanged();

@@ -48,6 +48,7 @@ import org.apache.calcite.rel.core.Project;
 import org.apache.calcite.rel.core.RelFactories;
 import org.apache.calcite.rel.core.SetOp;
 import org.apache.calcite.rel.core.Sort;
+import org.apache.calcite.rel.core.Uncollect;
 import org.apache.calcite.rel.logical.LogicalAggregate;
 import org.apache.calcite.rel.logical.LogicalCorrelate;
 import org.apache.calcite.rel.logical.LogicalFilter;
@@ -88,6 +89,7 @@ import org.apache.calcite.sql.SqlOperator;
 import org.apache.calcite.sql.fun.SqlCountAggFunction;
 import org.apache.calcite.sql.fun.SqlSingleValueAggFunction;
 import org.apache.calcite.sql.fun.SqlStdOperatorTable;
+import org.apache.calcite.sql.type.SqlTypeName;
 import org.apache.calcite.tools.RelBuilder;
 import org.apache.calcite.tools.RelBuilderFactory;
 import org.apache.calcite.tools.RuleSet;
@@ -356,8 +358,9 @@ public class RelDecorrelator implements ReflectiveVisitor {
           + RelOptUtil.toString(root));
     }
     root = root.accept(new CorrelateProjectExtractor(f));
-    // Decorrelation does not support Uncollect; merge each Correlate over an
-    // Uncollect into an Uncollect with pass-through fields
+    // Merge each Correlate over an Uncollect into an Uncollect with
+    // pass-through fields. Decorrelation of the Uncollect gives a larger plan:
+    // it computes the left input two times, and joins on the collection.
     root =
         applyHepProgram(root,
             HepProgram.builder()
@@ -2002,6 +2005,113 @@ public class RelDecorrelator implements ReflectiveVisitor {
         frame.corDefOutputs);
   }
 
+  public @Nullable Frame decorrelateRel(Uncollect rel, boolean isCorVarDefined,
+      boolean parentPropagatesNullValues) {
+    //
+    // Rewrite logic:
+    //
+    // The decorrelated input has one more field for each correlated
+    // variable. Uncollect expands each input row on its own, so the new
+    // Uncollect passes these fields through, and each output row keeps the
+    // values of the variables of its input row:
+    //
+    //                  | Input fields        | Output fields
+    //   ---------------+---------------------+-------------------
+    //   Old Uncollect  | f1 .. fn            | p, e
+    //   New Uncollect  | f1 .. fn, v1 .. vk  | p, v1 .. vk, e
+    //
+    // p:        the pass-through fields of the old Uncollect
+    // e:        the fields of the unnested elements, and ORDINALITY
+    // v1 .. vk: the correlated variables
+    //
+    // For example, in
+    //
+    //   SELECT d.deptno,
+    //     (SELECT COUNT(*) FROM UNNEST(d.a) AS u(x)) AS c
+    //   FROM (SELECT deptno, ARRAY[deptno] AS a FROM dept) AS d
+    //
+    // v1 is $cor0.A. Before the rewrite, the Uncollect and its input are:
+    //
+    //   Uncollect                                             -- the elements of A
+    //     LogicalProject(A=[$cor0.A])                         -- A
+    //       LogicalValues(tuples=[[{ 0 }]])
+    //
+    // After the rewrite:
+    //
+    //   1 Uncollect(passthrough=[{1}], collectionFields=[{0}])  -- v1, the elements of A
+    //   2   LogicalProject(A=[$1], A1=[$1])                     -- A, v1
+    //   3     LogicalJoin(condition=[true], joinType=[inner])
+    //   4       LogicalValues(tuples=[[{ 0 }]])
+    //   5       LogicalAggregate(group=[{0}])                   -- the values of v1
+    //   6         LogicalProject(A=[ARRAY($0)])
+    //   7           LogicalTableScan(table=[[scott, DEPT]])
+    //
+    // The Aggregate above the Uncollect then groups by v1.
+
+    final RelNode oldInput = rel.getInput();
+    for (int i : rel.getCollectionFieldIndices()) {
+      if (oldInput.getRowType().getFieldList().get(i).getType().getSqlTypeName()
+          == SqlTypeName.ANY) {
+        // An Uncollect with pass-through fields cannot expand a collection of
+        // type ANY, so an Uncollect of such a collection is not rewritten.
+        return decorrelateRel((RelNode) rel, isCorVarDefined, parentPropagatesNullValues);
+      }
+    }
+    // Produce ines 2-7: the decorrelated input. decorrelateRel(Project) replaces
+    // $cor0.A with a field of the value generator (lines 3-7), and adds v1.
+    final Frame frame = getInvoke(oldInput, isCorVarDefined, rel, parentPropagatesNullValues);
+    if (frame == null) {
+      // If input has not been rewritten, do not rewrite this rel.
+      return null;
+    }
+
+    // Line 2: the new input has the fields of the old input, in the same
+    // order, followed by the correlated variables. Here these are the fields
+    // of the decorrelated input, so the plan keeps its Project.
+    final int oldInputCount = oldInput.getRowType().getFieldCount();
+    final List<RelDataTypeField> newInputFields = frame.r.getRowType().getFieldList();
+    final PairList<RexNode, String> projects = PairList.of();
+    for (int i = 0; i < oldInputCount; i++) {
+      projects.add(
+          RexInputRef.of(requireNonNull(frame.oldToNewOutputs.get(i)), newInputFields),
+          oldInput.getRowType().getFieldList().get(i).getName());
+    }
+    for (int index : frame.corDefOutputs.values()) {
+      RexInputRef.add2(projects, index, newInputFields);
+    }
+    final RelNode newInput = relBuilder.push(frame.r)
+        .projectNamed(projects.leftList(), projects.rightList(), false)
+        .build();
+
+    // The item aliases of an Uncollect are indexed by input field
+    final List<String> itemAliases = rel.getItemAliases().isEmpty()
+        ? ImmutableList.of()
+        : ImmutableList.<String>builder().addAll(rel.getItemAliases())
+            .addAll(Util.skip(newInput.getRowType().getFieldNames(), oldInputCount))
+            .build();
+    final ImmutableBitSet corDefFields =
+        ImmutableBitSet.range(oldInputCount, newInput.getRowType().getFieldCount());
+    // Line 1
+    final Uncollect newUncollect =
+        Uncollect.create(rel.getTraitSet(), newInput, rel.withOrdinality,
+            itemAliases, rel.getPassthroughFieldIndices().union(corDefFields),
+            rel.getCollectionFieldIndices(), rel.expandStructFields, rel.isOuter);
+
+    // The correlated variables follow the old pass-through fields, and
+    // precede the unnested fields.
+    final int passthroughCount = rel.getPassthroughFieldIndices().cardinality();
+    final int corDefCount = frame.corDefOutputs.size();
+    final Map<Integer, Integer> mapOldToNewOutputs = new HashMap<>();
+    for (int i = 0; i < rel.getRowType().getFieldCount(); i++) {
+      mapOldToNewOutputs.put(i, i < passthroughCount ? i : i + corDefCount);
+    }
+    final NavigableMap<CorDef, Integer> corDefOutputs = new TreeMap<>();
+    for (CorDef corDef : frame.corDefOutputs.keySet()) {
+      corDefOutputs.put(corDef, passthroughCount + corDefOutputs.size());
+    }
+    return register(rel, newUncollect, mapOldToNewOutputs, corDefOutputs);
+  }
+
   public @Nullable Frame decorrelateRel(LogicalCorrelate rel, boolean isCorVarDefined,
       boolean parentPropagatesNullValues) {
     return decorrelateRel((Correlate) rel, isCorVarDefined, parentPropagatesNullValues);
@@ -2684,7 +2794,7 @@ public class RelDecorrelator implements ReflectiveVisitor {
           newInputOutputOffset += input.getRowType().getFieldCount();
         }
       }
-      return fieldAccess;
+      return super.visitFieldAccess(fieldAccess);
     }
 
     /**
