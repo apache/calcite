@@ -86,7 +86,7 @@ public class MaterializationTest {
       + "       type: 'custom',\n"
       + "       name: 'hr',\n"
       + "       factory: '"
-      + ReflectiveSchema.Factory.class.getName()
+      + ReflectiveSchemaWithoutRowCount.Factory.class.getName()
       + "',\n"
       + "       operand: {\n"
       + "         class: '" + HrFKUKSchema.class.getName() + "'\n"

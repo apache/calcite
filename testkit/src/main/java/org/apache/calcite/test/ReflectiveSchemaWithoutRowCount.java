@@ -17,8 +17,12 @@
 package org.apache.calcite.test;
 
 import org.apache.calcite.adapter.java.ReflectiveSchema;
+import org.apache.calcite.schema.Schema;
+import org.apache.calcite.schema.SchemaPlus;
 
 import org.jspecify.annotations.Nullable;
+
+import java.util.Map;
 
 /**
  * A ReflectiveSchema that does not return row count statistics.
@@ -37,5 +41,17 @@ public class ReflectiveSchemaWithoutRowCount extends ReflectiveSchema  {
 
   @Override protected @Nullable Double getRowCount(Object o) {
     return null;
+  }
+
+  /**
+   * Factory that creates a {@link ReflectiveSchemaWithoutRowCount}, for use in JSON models.
+   * Accepts the same operands as {@link ReflectiveSchema.Factory}.
+   */
+  public static class Factory extends ReflectiveSchema.Factory {
+    @Override public Schema create(
+        SchemaPlus parentSchema, String name, Map<String, Object> operand) {
+      final ReflectiveSchema schema = (ReflectiveSchema) super.create(parentSchema, name, operand);
+      return new ReflectiveSchemaWithoutRowCount(schema.getTarget());
+    }
   }
 }

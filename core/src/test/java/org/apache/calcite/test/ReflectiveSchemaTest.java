@@ -1100,6 +1100,20 @@ public class ReflectiveSchemaTest {
     assertThat(statistic.getRowCount(), is(4D));
   }
 
+  /**
+   * Tests that the row count statistic survives definition of a foreign key constraint.
+   *
+   * @see <a href="https://issues.apache.org/jira/browse/CALCITE-8036">[CALCITE-8036]</a>
+   */
+  @Test void testRowCountSurvivesForeignKey() {
+    ReflectiveSchema schema = new ReflectiveSchema(new MaterializationTest.HrFKUKSchema());
+    Table table = schema.tables().get("emps");
+    assertNotNull(table);
+    Statistic statistic = table.getStatistic();
+    assertThat(statistic.getReferentialConstraints(), hasSize(1));
+    assertThat(statistic.getRowCount(), is(4D));
+  }
+
   @Test void testCollectionFieldTableHasRowCount() {
     ReflectiveSchema schema = new ReflectiveSchema(new HrSchemaPlus());
     Table table = schema.tables().get("xlocations");
