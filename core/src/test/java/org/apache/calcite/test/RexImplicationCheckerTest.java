@@ -294,6 +294,24 @@ public class RexImplicationCheckerTest {
     f.checkImplies(iGe50AndLt60, iGe30);
   }
 
+  /** Both endpoints differ from 20, but the interval includes 20. */
+  @Test void testRangeDoesNotExcludeInteriorValue() {
+    final Fixture f = new Fixture();
+    final RexNode range = f.and(f.ge(f.i, f.literal(10)), f.le(f.i, f.literal(30)));
+    f.checkNotImplies(range, f.ne(f.i, f.literal(20)));
+    f.checkNotImplies(range, f.ne(f.i, f.literal(10)));
+    f.checkImplies(range, f.ne(f.i, f.literal(5)));
+    f.checkImplies(range, f.ne(f.i, f.literal(40)));
+  }
+
+  /** Reversing the bounds and negating equality must give the same result. */
+  @Test void testOpenRangeWithNegatedEquality() {
+    final Fixture f = new Fixture();
+    final RexNode range = f.and(f.lt(f.i, f.literal(30)), f.gt(f.i, f.literal(10)));
+    f.checkNotImplies(range, f.not(f.eq(f.literal(20), f.i)));
+    f.checkImplies(range, f.not(f.eq(f.literal(40), f.i)));
+  }
+
   @Test void testSimpleBetweenCornerCases() {
     final Fixture f = new Fixture();
     final RexNode node1 = f.gt(f.i, f.literal(30));
