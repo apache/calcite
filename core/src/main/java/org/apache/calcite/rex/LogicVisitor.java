@@ -133,6 +133,22 @@ public class LogicVisitor extends RexUnaryBiVisitor<@Nullable Logic> {
         logic = Logic.TRUE_FALSE_UNKNOWN;
       }
       break;
+    case UNKNOWN_AS_FALSE:
+    case UNKNOWN_AS_TRUE:
+    case FALSE:
+      switch (call.getKind()) {
+      case AND:
+      case OR:
+      case NOT:
+      case IS_TRUE:
+      case IS_NOT_TRUE:
+      case IS_FALSE:
+      case IS_NOT_FALSE:
+        break;
+      default:
+        logic = Logic.TRUE_FALSE_UNKNOWN;
+      }
+      break;
     default:
       break;
     }

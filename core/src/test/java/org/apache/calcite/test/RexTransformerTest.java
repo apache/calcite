@@ -34,6 +34,8 @@ import org.apache.calcite.rex.RexTransformer;
 import org.apache.calcite.sql.fun.SqlStdOperatorTable;
 import org.apache.calcite.sql.type.SqlTypeName;
 
+import com.google.common.collect.ImmutableList;
+
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -399,6 +401,30 @@ class RexTransformerTest {
         is(Logic.UNKNOWN_AS_TRUE));
     assertThat(deduceLogic(or(x, y), x, Logic.TRUE),
         is(Logic.TRUE_FALSE_UNKNOWN));
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8043">[CALCITE-8043]
+   * SubQueryRemoveRule returns wrong results for an IN sub-query
+   * compared with a boolean under IS [NOT] TRUE</a>.*/
+  @Test void testLogicComparison() {
+    for (RexNode node
+        : ImmutableList.of(equals(x, falseRex), notEquals(x, falseRex),
+            lessThan(x, y), lessThanOrEqual(x, y),
+            greaterThan(x, y), greaterThanOrEqual(x, y))) {
+      assertThat(deduceLogic(isTrue(node), x, Logic.TRUE),
+          is(Logic.TRUE_FALSE_UNKNOWN));
+      assertThat(deduceLogic(isFalse(node), x, Logic.TRUE),
+          is(Logic.TRUE_FALSE_UNKNOWN));
+    }
+    assertThat(deduceLogic(isTrue(or(x, y)), x, Logic.TRUE),
+        is(Logic.UNKNOWN_AS_FALSE));
+    assertThat(deduceLogic(isTrue(and(x, y)), x, Logic.TRUE),
+        is(Logic.UNKNOWN_AS_FALSE));
+    assertThat(deduceLogic(isTrue(not(x)), x, Logic.TRUE),
+        is(Logic.UNKNOWN_AS_TRUE));
+    assertThat(deduceLogic(isFalse(or(x, y)), x, Logic.TRUE),
+        is(Logic.UNKNOWN_AS_TRUE));
   }
 
   private Logic deduceLogic(RexNode root, RexNode seek, Logic logic) {
