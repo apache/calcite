@@ -74,6 +74,20 @@ public class RexImplicationCheckerTest {
     f.checkImplies(iGe30, iGe30);
   }
 
+  /** A CASE condition is not a bound on the input. For example, 30 satisfies
+   * the comparison but not the CASE predicate, and 5 satisfies only the latter. */
+  @Test void testComparisonInCase() {
+    final Fixture f = new Fixture();
+    final RexNode iGt10 = f.gt(f.i, f.literal(10));
+    final RexNode caseExpr =
+        f.rexBuilder.makeCall(SqlStdOperatorTable.CASE,
+            f.gt(f.i, f.literal(20)), f.literal(0), f.literal(1));
+    final RexNode predicate = f.eq(caseExpr, f.literal(1));
+    f.checkNotImplies(iGt10, predicate);
+    f.checkNotImplies(predicate, iGt10);
+    f.checkImplies(f.and(predicate, iGt10), f.gt(f.i, f.literal(5)));
+  }
+
   @Test void testSimpleLesserCond() {
     final Fixture f = new Fixture();
     final RexNode iLt10 = f.lt(f.i, f.literal(10));
@@ -222,6 +236,33 @@ public class RexImplicationCheckerTest {
     assertThat(checker.implies(leAbc, leAaa), is(false));
     assertThat(checker.implies(leAaa, leAbc), is(true));
     assertThat(checker.implies(f.eq(c, abc), f.ne(c, abc)), is(false));
+  }
+
+  /** A comparison tested by {@code = TRUE}, {@code IS TRUE}, {@code = FALSE},
+   * {@code IS FALSE} or {@code NOT} still bounds the input. The negated tests
+   * bound it with the negated comparison, {@code i <= 10}. */
+  @Test void testComparisonUnderBooleanTest() {
+    final Fixture f = new Fixture();
+    final RexNode iGt10 = f.gt(f.i, f.literal(10));
+    final RexNode isTrue =
+        f.eq(iGt10, f.rexBuilder.makeLiteral(true));
+    final RexNode isTrueOp =
+        f.rexBuilder.makeCall(SqlStdOperatorTable.IS_TRUE, iGt10);
+    final RexNode isFalse =
+        f.eq(f.rexBuilder.makeLiteral(false), iGt10);
+    final RexNode isFalseOp =
+        f.rexBuilder.makeCall(SqlStdOperatorTable.IS_FALSE, iGt10);
+    final RexNode not = f.not(iGt10);
+
+    f.checkImplies(isTrue, f.gt(f.i, f.literal(5)));
+    f.checkImplies(isTrueOp, f.gt(f.i, f.literal(5)));
+    f.checkImplies(isFalse, f.lt(f.i, f.literal(15)));
+    f.checkNotImplies(isTrue, f.lt(f.i, f.literal(5)));
+
+    f.checkImplies(isFalseOp, f.lt(f.i, f.literal(15)));
+    f.checkImplies(not, f.lt(f.i, f.literal(15)));
+    f.checkNotImplies(isFalseOp, f.gt(f.i, f.literal(5)));
+    f.checkNotImplies(not, f.gt(f.i, f.literal(5)));
   }
 
   @Test void testSimpleString() {

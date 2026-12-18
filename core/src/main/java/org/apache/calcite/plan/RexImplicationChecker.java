@@ -24,6 +24,7 @@ import org.apache.calcite.rex.RexExecutable;
 import org.apache.calcite.rex.RexExecutor;
 import org.apache.calcite.rex.RexExecutorImpl;
 import org.apache.calcite.rex.RexInputRef;
+import org.apache.calcite.rex.RexLiteral;
 import org.apache.calcite.rex.RexNode;
 import org.apache.calcite.rex.RexSimplify;
 import org.apache.calcite.rex.RexUtil;
@@ -31,6 +32,7 @@ import org.apache.calcite.rex.RexVisitorImpl;
 import org.apache.calcite.runtime.PairList;
 import org.apache.calcite.sql.SqlKind;
 import org.apache.calcite.sql.SqlOperator;
+import org.apache.calcite.sql.type.SqlTypeName;
 import org.apache.calcite.util.Pair;
 import org.apache.calcite.util.trace.CalciteLogger;
 
@@ -212,8 +214,8 @@ public class RexImplicationChecker {
     final InputUsageFinder firstUsageFinder = new InputUsageFinder(builder);
     final InputUsageFinder secondUsageFinder = new InputUsageFinder(builder);
 
-    RexUtil.apply(firstUsageFinder, ImmutableList.of(), first);
-    RexUtil.apply(secondUsageFinder, ImmutableList.of(), second);
+    firstUsageFinder.analyze(first);
+    secondUsageFinder.analyze(second);
 
     // Check Support
     if (!checkSupport(firstUsageFinder, secondUsageFinder)) {
@@ -484,13 +486,32 @@ public class RexImplicationChecker {
       return null;
     }
 
-    @Override public Void visitCall(RexCall call) {
-      switch (call.getOperator().getKind()) {
+    /** Counts every input reference, but records bounds only for comparisons
+     * that hold whenever the condition is true: the operands of a top-level
+     * conjunct, and the condition tested by {@code = TRUE}, {@code IS TRUE} or
+     * {@code NOT}. A comparison nested anywhere else, for example inside a CASE
+     * or to the left of a further comparison, need not hold, so it contributes
+     * to the count only and {@link #checkSupport} declines. */
+    void analyze(RexNode condition) {
+      condition.accept(this);
+      for (RexNode conjunct : RelOptUtil.conjunctions(condition)) {
+        if (conjunct instanceof RexCall) {
+          analyzeConjunct((RexCall) conjunct);
+        }
+      }
+    }
+
+    private void analyzeConjunct(RexCall call) {
+      switch (call.getKind()) {
       case GREATER_THAN:
       case GREATER_THAN_OR_EQUAL:
       case LESS_THAN:
       case LESS_THAN_OR_EQUAL:
       case EQUALS:
+        updateBinaryOpUsage(call);
+        // p = TRUE is p; p = FALSE is NOT p.
+        analyzeBooleanComparison(call);
+        break;
       case NOT_EQUALS:
         updateBinaryOpUsage(call);
         break;
@@ -498,25 +519,58 @@ public class RexImplicationChecker {
       case IS_NOT_NULL:
         updateUnaryOpUsage(call);
         break;
+      case IS_TRUE:
+        analyzeBoolean(call.getOperands().get(0), true);
+        break;
+      case IS_FALSE:
+        analyzeBoolean(call.getOperands().get(0), false);
+        break;
       case NOT:
-        return visitNot(call);
+        analyzeBoolean(call.getOperands().get(0), false);
+        break;
       default:
+        break;
       }
-      return super.visitCall(call);
     }
 
-    /** Rewrites {@code NOT(a = b)} to its positive form {@code a <> b}; for anything
-     * else, leaves the usage unrecorded so {@code checkSupport()} declines rather
-     * than guess. */
-    private @Nullable Void visitNot(RexCall call) {
-      final RexNode operand = call.getOperands().get(0);
-      if (operand instanceof RexCall) {
-        final RexNode negated = RexUtil.negate(builder, (RexCall) operand);
-        if (negated != null) {
-          return negated.accept(this);
-        }
+    /** Records the bounds of the condition tested by a comparison with a
+     * boolean literal, in either operand order. */
+    private void analyzeBooleanComparison(RexCall call) {
+      final List<RexNode> operands = call.getOperands();
+      Boolean value = booleanValue(operands.get(1));
+      if (value != null) {
+        analyzeBoolean(operands.get(0), value);
+        return;
+      }
+      value = booleanValue(operands.get(0));
+      if (value != null) {
+        analyzeBoolean(operands.get(1), value);
+      }
+    }
+
+    /** Returns the value of a BOOLEAN literal, or null for any other node. */
+    private static @Nullable Boolean booleanValue(RexNode node) {
+      if (node instanceof RexLiteral
+          && node.getType().getSqlTypeName() == SqlTypeName.BOOLEAN) {
+        final Object value = ((RexLiteral) node).getValue();
+        return (Boolean) value;
       }
       return null;
+    }
+
+    /** Records the bounds of {@code condition}, or of its negation. */
+    private void analyzeBoolean(RexNode condition, boolean positive) {
+      if (!(condition instanceof RexCall)) {
+        return;
+      }
+      if (positive) {
+        analyzeConjunct((RexCall) condition);
+        return;
+      }
+      final RexNode negated = RexUtil.negate(builder, (RexCall) condition);
+      if (negated instanceof RexCall) {
+        analyzeConjunct((RexCall) negated);
+      }
     }
 
     private void updateUnaryOpUsage(RexCall call) {
