@@ -3331,16 +3331,27 @@ class RexProgramTest extends RexProgramTestBase {
     checkSimplify(isNotNull(mul(cast(vVarchar(), tInt(false)), literal(2))),
         "IS NOT NULL(CAST(?0.varchar0):INTEGER NOT NULL)");
 
-    // The outer PLUS / MULT is shallow-safe, and the CAST is safe too (lossless CAST),
-    // so fully simplified
+    // The outer PLUS / MULT is shallow-safe, and the CAST is safe too (lossless CAST
+    // on a NOT NULL input), so fully simplified
+    checkSimplify(isNull(plus(cast(vSmallIntNotNull(), tInt(false)), literal(2))),
+        "false");
+    checkSimplify(isNull(mul(cast(vSmallIntNotNull(), tInt(false)), literal(2))),
+        "false");
+    checkSimplify(isNotNull(plus(cast(vSmallIntNotNull(), tInt(false)), literal(2))),
+        "true");
+    checkSimplify(isNotNull(mul(cast(vSmallIntNotNull(), tInt(false)), literal(2))),
+        "true");
+
+    // A nullability-narrowing CAST on a nullable input must not fold IS [NOT] NULL
+    // to constant false/true; instead peel the strong outer op and strip the lossless CAST
     checkSimplify(isNull(plus(cast(vSmallInt(), tInt(false)), literal(2))),
-        "false");
+        "IS NULL(?0.smallint0)");
     checkSimplify(isNull(mul(cast(vSmallInt(), tInt(false)), literal(2))),
-        "false");
+        "IS NULL(?0.smallint0)");
     checkSimplify(isNotNull(plus(cast(vSmallInt(), tInt(false)), literal(2))),
-        "true");
+        "IS NOT NULL(?0.smallint0)");
     checkSimplify(isNotNull(mul(cast(vSmallInt(), tInt(false)), literal(2))),
-        "true");
+        "IS NOT NULL(?0.smallint0)");
 
     // IS NOT NULL(x/0) itself is not peeled, because DIVIDE with a literal-zero divisor is not safe
     checkSimplifyUnchanged(isNotNull(div(vIntNotNull(), literal(0))));
@@ -5083,9 +5094,9 @@ class RexProgramTest extends RexProgramTestBase {
     // CAST(x) > 1 AND x IS NOT NULL
     RelDataType longType =
         typeFactory.createTypeWithNullability(
-            typeFactory.createSqlType(SqlTypeName.BIGINT), false);
+            typeFactory.createSqlType(SqlTypeName.BIGINT), true);
     checkSimplifyFilter(and(isNotNull(iRef), gt(cast(iRef, longType), literal(BigDecimal.ONE))),
-        ">(CAST($0):BIGINT NOT NULL, 1)");
+        ">(CAST($0):BIGINT, 1)");
 
     // LIKE
     checkSimplifyFilter(and(isNotNull(vRef), like(vRef, literal("%hello%"))),
@@ -5269,5 +5280,55 @@ class RexProgramTest extends RexProgramTestBase {
     RexNode search = in(operand, literal(1), literal(2), literal(3));
 
     checkSimplify(search, "SEARCH(/($0, 5), Sarg[1, 2, 3])");
+  }
+
+  /** Tests that a nullability-narrowing {@code CAST(nullable AS T NOT NULL)}
+   * is not treated as strong or safe to hoist out of its {@code CASE} guard. */
+  @Test void testStrongAndSimplifyNullabilityNarrowingCast() {
+    final RelDataType nullableInt = tInt(true);
+    final RelDataType notNullInt = tInt(false);
+    final RelDataType nullableBigInt =
+        typeFactory.createTypeWithNullability(
+            typeFactory.createSqlType(SqlTypeName.BIGINT), true);
+    final RexInputRef i0 = rexBuilder.makeInputRef(nullableInt, 0);
+    final ImmutableBitSet c0 = ImmutableBitSet.of(0);
+
+    final RexNode castNotNull = rexBuilder.makeCast(notNullInt, i0);
+    final RexNode castNullableBigInt = rexBuilder.makeCast(nullableBigInt, i0);
+    final RexNode eqZero = eq(castNotNull, literal(0));
+
+    // Narrowing-nullability CAST must use Policy.AS_IS, not Policy.ANY
+    assertThat(Strong.policy(castNotNull), is(Strong.Policy.AS_IS));
+    assertThat(Strong.policy(castNullableBigInt), is(Strong.Policy.ANY));
+    assertThat(Strong.isNull(castNotNull, c0), is(false));
+    assertThat(Strong.isNull(eqZero, c0), is(false));
+    assertThat(Strong.isNotTrue(eqZero, c0), is(false));
+    assertThat(Strong.isNull(castNullableBigInt, c0), is(true));
+
+    // CASE WHEN $0 IS NOT NULL THEN CAST($0 AS INT NOT NULL) = 0 ELSE false END
+    // must keep the CASE guard rather than flattening to bare CAST($0) = 0
+    final RexNode guardedCase = case_(isNotNull(i0), eqZero, falseLiteral);
+    checkSimplifyUnchanged(guardedCase);
+
+    // Explicit IS NOT NULL($0) must not be dropped when paired with narrowing CAST
+    final RexNode andWithGuard = and(isNotNull(i0), eqZero);
+    checkSimplify2(andWithGuard,
+        "AND(IS NOT NULL($0), =(CAST($0):INTEGER NOT NULL, 0))",
+        "AND(=(CAST($0):INTEGER NOT NULL, 0), IS NOT NULL($0))");
+    final RelDataType notNullBigInt =
+        typeFactory.createTypeWithNullability(
+            typeFactory.createSqlType(SqlTypeName.BIGINT), false);
+    checkSimplifyFilter(
+        and(isNotNull(i0), gt(rexBuilder.makeCast(notNullBigInt, i0), literal(BigDecimal.ONE))),
+        "AND(>(CAST($0):BIGINT NOT NULL, 1), IS NOT NULL($0))");
+
+    // Unguarded OR over narrowing CAST without IS NULL($0) must not fold to true
+    checkSimplifyFilter(
+        or(lt(literal(1), castNotNull), ge(literal(1), castNotNull)),
+        "IS NOT NULL(CAST($0):INTEGER NOT NULL)");
+
+    // IS [NOT] NULL on narrowing CAST must not fold to constant false/true
+    checkSimplify(isNull(castNotNull), "IS NULL($0)");
+    checkSimplify(isNotNull(castNotNull), "IS NOT NULL($0)");
   }
 }

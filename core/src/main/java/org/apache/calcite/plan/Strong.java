@@ -120,7 +120,16 @@ public class Strong {
    */
   public static Policy policy(RexNode rexNode) {
     if (rexNode instanceof RexCall) {
-      return policy(((RexCall) rexNode).getOperator());
+      final RexCall call = (RexCall) rexNode;
+      if (call.isA(SqlKind.CAST)
+          && !call.getType().isNullable()
+          && call.getOperands().get(0).getType().isNullable()) {
+        // A cast from a nullable operand to a NOT NULL type (e.g. from COALESCE
+        // rewriting) cannot satisfy Policy.ANY: its declared return type is NOT NULL,
+        // so it must not be treated as null-rejecting when its operand is null.
+        return Policy.AS_IS;
+      }
+      return policy(call.getOperator());
     }
     return MAP.getOrDefault(rexNode.getKind(), Policy.AS_IS);
   }
