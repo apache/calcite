@@ -25,6 +25,7 @@ import org.apache.calcite.rex.RexExecutor;
 import org.apache.calcite.rex.RexExecutorImpl;
 import org.apache.calcite.rex.RexInputRef;
 import org.apache.calcite.rex.RexNode;
+import org.apache.calcite.rex.RexSimplify;
 import org.apache.calcite.rex.RexUtil;
 import org.apache.calcite.rex.RexVisitorImpl;
 import org.apache.calcite.runtime.PairList;
@@ -311,7 +312,7 @@ public class RexImplicationChecker {
    *
    * @return whether input usage pattern is supported
    */
-  private static boolean checkSupport(InputUsageFinder firstUsageFinder,
+  private boolean checkSupport(InputUsageFinder firstUsageFinder,
       InputUsageFinder secondUsageFinder) {
     final Map<RexInputRef, InputRefUsage<SqlOperator, @Nullable RexNode>> firstUsageMap =
         firstUsageFinder.usageMap;
@@ -374,10 +375,29 @@ public class RexImplicationChecker {
             && !(isEquivalentOp(fKind, fKind2) && isEquivalentOp(fKind, sKind))) {
           return false;
         }
+        // Both endpoints of [10, 30] satisfy x <> 20, but 20 does not.
+        // Require the excluded value to violate at least one bound.
+        if (sKind == SqlKind.NOT_EQUALS
+            && !certainlyExcludes(firstUsageList, secondUsageList.right(0))) {
+          return false;
+        }
       }
     }
 
     return true;
+  }
+
+  /** Returns whether {@code value} is proved to violate one of {@code bounds}.
+   * False means the value may still lie inside. */
+  private boolean certainlyExcludes(PairList<SqlOperator, @Nullable RexNode> bounds,
+      @Nullable RexNode value) {
+    if (value == null) {
+      return false;
+    }
+    final RexSimplify simplify =
+        new RexSimplify(builder, RelOptPredicateList.EMPTY, executor);
+    return bounds.anyMatch((op, bound) -> bound != null
+        && simplify.simplify(builder.makeCall(op, value, bound)).isAlwaysFalse());
   }
 
   private static boolean isSupportedUnaryOperators(SqlKind kind) {
