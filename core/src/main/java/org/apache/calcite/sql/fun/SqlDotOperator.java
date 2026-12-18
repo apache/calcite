@@ -132,7 +132,7 @@ public class SqlDotOperator extends SqlSpecialOperator {
     }
     RelDataType type = field.getType();
     if (nodeType.isNullable()) {
-      type = validator.getTypeFactory().createTypeWithNullability(type, true);
+      type = validator.getTypeFactory().enforceTypeWithNullability(type, true);
     }
 
     // Validate and determine coercibility and resulting collation
@@ -201,7 +201,7 @@ public class SqlDotOperator extends SqlSpecialOperator {
               () -> "field " + fieldName + " is not found in " + recordType);
       final RelDataType type = field.getType();
       if (recordType.isNullable()) {
-        return typeFactory.createTypeWithNullability(type, true);
+        return typeFactory.enforceTypeWithNullability(type, true);
       } else {
         return type;
       }

@@ -178,7 +178,7 @@ public class SqlCastFunction extends SqlFunction {
             createTypeWithNullabilityFromExpr(typeFactory, expressionElementType,
                 targetElementType, safe));
       }
-      return typeFactory.createTypeWithNullability(
+      return typeFactory.enforceTypeWithNullability(
           typeFactory.createStructType(
               typeList,
               targetType.getFieldNames()), isNullable);
