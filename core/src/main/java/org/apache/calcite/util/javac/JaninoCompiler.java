@@ -178,9 +178,9 @@ public class JaninoCompiler implements JavaCompiler {
         try {
           for (Map.Entry<String, byte[]> entry : map.entrySet()) {
             File file = new File(destDir, entry.getKey() + ".class");
-            FileOutputStream fos = new FileOutputStream(file);
-            fos.write(entry.getValue());
-            fos.close();
+            try (FileOutputStream fos = new FileOutputStream(file)) {
+              fos.write(entry.getValue());
+            }
           }
         } catch (IOException e) {
           throw new RuntimeException(e);
@@ -199,3 +199,4 @@ public class JaninoCompiler implements JavaCompiler {
     }
   }
 }
+
