@@ -31,7 +31,7 @@ import java.lang.reflect.Type;
  *
  * @param <T> Element type
  */
-public interface RawQueryable<T> extends Enumerable<T> {
+public interface RawQueryable<T extends @Nullable Object> extends Enumerable<T> {
   /**
    * Gets the type of the element(s) that are returned when the expression
    * tree associated with this Queryable is executed.

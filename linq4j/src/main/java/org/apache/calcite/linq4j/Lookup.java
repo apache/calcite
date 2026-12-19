@@ -28,7 +28,7 @@ import java.util.Map;
  * @param <K> Key type
  * @param <V> Value type
  */
-public interface Lookup<K, V>
+public interface Lookup<K, V extends @Nullable Object>
     extends Map<K, Enumerable<V>>, Enumerable<Grouping<K, V>> {
   /**
    * Applies a transform function to each key and its associated values and

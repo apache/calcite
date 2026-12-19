@@ -43,7 +43,8 @@ import java.util.Comparator;
  *
  * @param <TSource> Element type
  */
-interface ExtendedQueryable<TSource> extends ExtendedEnumerable<TSource> {
+interface ExtendedQueryable<TSource extends @Nullable Object>
+    extends ExtendedEnumerable<TSource> {
 
   /**
    * Applies an accumulator function over a sequence.

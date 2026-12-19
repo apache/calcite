@@ -19,6 +19,8 @@ package org.apache.calcite.linq4j;
 import org.apache.calcite.linq4j.function.Function1;
 import org.apache.calcite.linq4j.tree.FunctionExpression;
 
+import org.jspecify.annotations.Nullable;
+
 import java.util.Comparator;
 
 /**
@@ -26,7 +28,8 @@ import java.util.Comparator;
  *
  * @param <T> Element type
  */
-public interface ExtendedOrderedQueryable<T> extends Queryable<T> {
+public interface ExtendedOrderedQueryable<T extends @Nullable Object>
+    extends Queryable<T> {
   /**
    * Performs a subsequent ordering of the elements in a sequence in
    * ascending order according to a key.

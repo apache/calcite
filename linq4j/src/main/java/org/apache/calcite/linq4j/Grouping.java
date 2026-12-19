@@ -16,13 +16,15 @@
  */
 package org.apache.calcite.linq4j;
 
+import org.jspecify.annotations.Nullable;
+
 /**
  * Represents a collection of objects that have a common key.
  *
  * @param <K> Key type
  * @param <V> Element type
  */
-public interface Grouping<K, V> extends Enumerable<V> {
+public interface Grouping<K, V extends @Nullable Object> extends Enumerable<V> {
   /**
    * Gets the key of this Grouping.
    */

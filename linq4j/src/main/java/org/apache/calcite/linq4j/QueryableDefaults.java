@@ -1151,7 +1151,7 @@ public abstract class QueryableDefaults {
   /** Replayable.
    *
    * @param <T> element type */
-  public interface Replayable<T> extends Queryable<T> {
+  public interface Replayable<T extends @Nullable Object> extends Queryable<T> {
     void replay(QueryableFactory<T> factory);
   }
 
