@@ -18,6 +18,7 @@ package org.apache.calcite.rel.rules.materialize;
 
 import org.apache.calcite.avatica.util.TimeUnitRange;
 import org.apache.calcite.linq4j.Ord;
+import org.apache.calcite.plan.RelOptPredicateList;
 import org.apache.calcite.plan.RelOptRule;
 import org.apache.calcite.plan.RelOptUtil;
 import org.apache.calcite.plan.hep.HepPlanner;
@@ -72,6 +73,7 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -394,6 +396,12 @@ public abstract class MaterializedViewAggregateRule<C extends MaterializedViewAg
       EquivalenceClasses queryEC) {
     final Aggregate queryAggregate = (Aggregate) node;
     final Aggregate viewAggregate = (Aggregate) viewNode;
+    // On empty input a global aggregate produces one row, but a grouped
+    // query produces none, even if all its grouping keys are constant.
+    if (viewAggregate.hasEmptyGroup() && !queryAggregate.hasEmptyGroup()) {
+      return null;
+    }
+
     // Get group by references and aggregate call input references needed
     final ImmutableBitSet.Builder indexes = ImmutableBitSet.builder();
     final ImmutableBitSet references;
@@ -444,6 +452,33 @@ public abstract class MaterializedViewAggregateRule<C extends MaterializedViewAg
       return null;
     }
 
+    // A grouping column of the query may be missing from the group set of the
+    // view's aggregate: if the compensating predicate makes it constant,
+    // pushFilterToOriginalViewPlan pulls it up out of the group set. Grouping
+    // by the constant instead does not change the groups, so it is added as a
+    // rollup expression.
+    final Map<Integer, Integer> constantGroups = new HashMap<>();
+    final RelOptPredicateList viewInputPredicates =
+        mq.getPulledUpPredicates(viewAggregate.getInput());
+    for (int i = 0; i < queryAggregate.getGroupCount(); i++) {
+      final Collection<Integer> c = m.get(queryAggregate.getGroupSet().nth(i));
+      if (c.stream().anyMatch(j ->
+          j >= viewAggregate.getInput().getRowType().getFieldCount()
+              || viewAggregate.getGroupSet().get(j))) {
+        continue;
+      }
+      for (int j : c) {
+        final RexNode constant =
+            viewInputPredicates.constantMap.get(
+                rexBuilder.makeInputRef(viewAggregate.getInput(), j));
+        if (constant != null) {
+          constantGroups.put(i, rollupNodes.size());
+          rollupNodes.add(constant);
+          break;
+        }
+      }
+    }
+
     // We could map all expressions. Create aggregate mapping.
     @SuppressWarnings("unused")
     int viewAggregateAdditionalFieldCount = rollupNodes.size();
@@ -472,6 +507,12 @@ public abstract class MaterializedViewAggregateRule<C extends MaterializedViewAg
           aggregateMapping.set(i, targetIdx);
         }
         break;
+      }
+      final Integer constantGroup = constantGroups.get(i);
+      if (aggregateMapping.getTargetOpt(i) == -1 && constantGroup != null) {
+        aggregateMapping.set(i,
+            viewAggregate.getRowType().getFieldCount() + constantGroup);
+        forceRollup = true;
       }
       if (aggregateMapping.getTargetOpt(i) == -1) {
         // It is not part of group by, we bail out
