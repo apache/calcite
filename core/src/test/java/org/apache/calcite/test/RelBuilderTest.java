@@ -2162,6 +2162,47 @@ public class RelBuilderTest {
     }
   }
 
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8044">[CALCITE-8044]
+   * RelBuilder can incorrectly remove a global aggregate when its input
+   * may be empty</a>. */
+  @Test void testLiteralAggOnEmptyInput() {
+    CalciteAssert.that()
+        .withRel(b -> b.values(new String[]{"K"}, 1).empty()
+            .aggregate(b.groupKey(), b.literalAgg(7).as("X"))
+            .build())
+        .returnsUnordered("X=7");
+  }
+
+  /** As {@link #testLiteralAggOnEmptyInput()}, but with exactly one input row,
+   * so the aggregate can be removed. */
+  @Test void testLiteralAggOnSingleRow() {
+    final RelBuilder b = createBuilder();
+    final RelNode root = b.values(new String[]{"K"}, 1)
+        .aggregate(b.groupKey(), b.literalAgg(7).as("X"))
+        .build();
+    assertThat(root, hasTree("LogicalValues(tuples=[[{ 7 }]])\n"));
+  }
+
+  /** As {@link #testLiteralAggOnEmptyInput()}, but without aggregate calls.
+   * The filter removes the only row, yet metadata cannot prove the input is empty. */
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void testGlobalAggregateOnPossiblyEmptyInput(boolean unionAll) {
+    CalciteAssert.that()
+        .withRel(builder -> {
+          final RelBuilder b = builder.transform(c -> c.withPruneInputOfAggregate(false));
+          b.values(new String[]{"K"}, 1)
+              .filter(b.equals(b.field(0), b.literal(2)));
+          if (unionAll) {
+            // UNION ALL preserves the upper bound of one but does not supply a key.
+            b.values(new String[]{"K"}, 2).empty().union(true);
+          }
+          return b.aggregate(b.groupKey()).build();
+        })
+        .returnsCount(1);
+  }
+
   /**
    * Test reproducing issue CALCITE-6261.
    */
