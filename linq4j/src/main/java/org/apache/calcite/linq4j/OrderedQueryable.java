@@ -16,11 +16,13 @@
  */
 package org.apache.calcite.linq4j;
 
+import org.jspecify.annotations.Nullable;
+
 /**
  * Represents the result of applying a sorting operation to a {@link Queryable}.
  *
  * @param <T> Element type
  */
-public interface OrderedQueryable<T>
+public interface OrderedQueryable<T extends @Nullable Object>
     extends Queryable<T>, ExtendedOrderedQueryable<T> {
 }
