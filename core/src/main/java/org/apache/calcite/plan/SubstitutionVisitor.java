@@ -1509,6 +1509,11 @@ public class SubstitutionVisitor {
       final MutableRel unifiedAggregate =
           unifyAggregates(aggregate2, targetCond, target);
       if (unifiedAggregate == null) {
+        // permute wrapped the query's input in a throw-away aggregate, which
+        // re-parented it; undo that re-parenting, or the stale parent pointer
+        // makes later replacements land in a detached subtree and go() loop
+        // forever. See CALCITE-8033.
+        qInput.setInput(0, qInput.getInput());
         return null;
       }
       // Add Project if the mapping breaks order of fields in GroupSet
