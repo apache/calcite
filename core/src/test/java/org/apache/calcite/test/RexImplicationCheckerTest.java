@@ -83,9 +83,37 @@ public class RexImplicationCheckerTest {
         f.rexBuilder.makeCall(SqlStdOperatorTable.CASE,
             f.gt(f.i, f.literal(20)), f.literal(0), f.literal(1));
     final RexNode predicate = f.eq(caseExpr, f.literal(1));
+    // i > 10 does not imply (CASE WHEN i > 20 THEN 0 ELSE 1 END) = 1;
+    // i = 30 is a counterexample
     f.checkNotImplies(iGt10, predicate);
+    // (CASE WHEN i > 20 THEN 0 ELSE 1 END) = 1 does not imply i > 10;
+    // i = 5 is a counterexample
     f.checkNotImplies(predicate, iGt10);
+    // (CASE WHEN i > 20 THEN 0 ELSE 1 END) = 1 AND i > 10 implies i > 5
     f.checkImplies(f.and(predicate, iGt10), f.gt(f.i, f.literal(5)));
+  }
+
+  /** A comparison that is an operand of another comparison is not a bound on
+   * the input. */
+  @Test void testComparisonAsOperandOfComparison() {
+    final Fixture f = new Fixture();
+    final RexNode iGt10 = f.gt(f.i, f.literal(10));
+    final RexNode lgGt5 = f.gt(f.lg, f.longLiteral(5));
+    // (i > 10) = (lg > 5) does not imply i > 5;
+    // i = 0, lg = 0 is a counterexample
+    f.checkNotImplies(f.eq(iGt10, lgGt5), f.gt(f.i, f.literal(5)));
+    // (i > 10) > FALSE is i > 10; it does not imply i < 15
+    f.checkNotImplies(f.gt(iGt10, f.rexBuilder.makeLiteral(false)),
+        f.lt(f.i, f.literal(15)));
+    // (i > 10) >= FALSE holds for any non-null i; it does not imply i < 15
+    f.checkNotImplies(f.ge(iGt10, f.rexBuilder.makeLiteral(false)),
+        f.lt(f.i, f.literal(15)));
+    // (i > 10) < TRUE is i <= 10; it does not imply i > 5
+    f.checkNotImplies(f.lt(iGt10, f.rexBuilder.makeLiteral(true)),
+        f.gt(f.i, f.literal(5)));
+    // TRUE > (i > 10) is i <= 10; it does not imply i > 5
+    f.checkNotImplies(f.gt(f.rexBuilder.makeLiteral(true), iGt10),
+        f.gt(f.i, f.literal(5)));
   }
 
   @Test void testSimpleLesserCond() {
@@ -253,16 +281,92 @@ public class RexImplicationCheckerTest {
     final RexNode isFalseOp =
         f.rexBuilder.makeCall(SqlStdOperatorTable.IS_FALSE, iGt10);
     final RexNode not = f.not(iGt10);
+    final RexNode iGt5 = f.gt(f.i, f.literal(5));
+    final RexNode iLt15 = f.lt(f.i, f.literal(15));
 
-    f.checkImplies(isTrue, f.gt(f.i, f.literal(5)));
-    f.checkImplies(isTrueOp, f.gt(f.i, f.literal(5)));
-    f.checkImplies(isFalse, f.lt(f.i, f.literal(15)));
+    // (i > 10) = TRUE implies i > 5
+    f.checkImplies(isTrue, iGt5);
+    // (i > 10) IS TRUE implies i > 5
+    f.checkImplies(isTrueOp, iGt5);
+    // FALSE = (i > 10) implies i < 15
+    f.checkImplies(isFalse, iLt15);
+    // (i > 10) = TRUE does not imply i < 5
     f.checkNotImplies(isTrue, f.lt(f.i, f.literal(5)));
 
-    f.checkImplies(isFalseOp, f.lt(f.i, f.literal(15)));
-    f.checkImplies(not, f.lt(f.i, f.literal(15)));
-    f.checkNotImplies(isFalseOp, f.gt(f.i, f.literal(5)));
-    f.checkNotImplies(not, f.gt(f.i, f.literal(5)));
+    // (i > 10) IS FALSE implies i < 15
+    f.checkImplies(isFalseOp, iLt15);
+    // NOT (i > 10) implies i < 15
+    f.checkImplies(not, iLt15);
+    // (i > 10) IS FALSE does not imply i > 5
+    f.checkNotImplies(isFalseOp, iGt5);
+    // NOT (i > 10) does not imply i > 5
+    f.checkNotImplies(not, iGt5);
+  }
+
+  /** A conjunction tested by {@code = TRUE} or {@code IS TRUE} bounds each
+   * of its inputs. */
+  @Test void testConjunctionUnderBooleanTest() {
+    final Fixture f = new Fixture();
+    final RexNode and =
+        f.and(f.gt(f.i, f.literal(10)), f.lt(f.lg, f.longLiteral(5)));
+    final RexNode andIsTrue =
+        f.rexBuilder.makeCall(SqlStdOperatorTable.IS_TRUE, and);
+    final RexNode andEqTrue = f.eq(and, f.rexBuilder.makeLiteral(true));
+    final RexNode andEqFalse = f.eq(and, f.rexBuilder.makeLiteral(false));
+
+    // (i > 10 AND lg < 5) = TRUE implies i > 5
+    f.checkImplies(andEqTrue, f.gt(f.i, f.literal(5)));
+    // (i > 10 AND lg < 5) = TRUE implies lg < 10
+    f.checkImplies(andEqTrue, f.lt(f.lg, f.longLiteral(10)));
+    // (i > 10 AND lg < 5) IS TRUE implies i > 5
+    f.checkImplies(andIsTrue, f.gt(f.i, f.literal(5)));
+    // (i > 10 AND lg < 5) = FALSE does not imply i > 5;
+    // i = 0, lg = 0 is a counterexample
+    f.checkNotImplies(andEqFalse, f.gt(f.i, f.literal(5)));
+  }
+
+  /** A comparison, or a boolean literal, wrapped in a CAST is still
+   * recognized. */
+  @Test void testCastUnderBooleanTest() {
+    final Fixture f = new Fixture();
+    final RexNode iGt10 = f.gt(f.i, f.literal(10));
+    final RelDataType nullableBoolean =
+        f.typeFactory.createTypeWithNullability(
+            f.typeFactory.createSqlType(SqlTypeName.BOOLEAN), true);
+    final RexNode castTrue = f.cast(nullableBoolean, f.rexBuilder.makeLiteral(true));
+    final RexNode castIGt10 = f.cast(nullableBoolean, iGt10);
+
+    // (i > 10) = CAST(TRUE AS BOOLEAN) implies i > 5
+    f.checkImplies(f.eq(iGt10, castTrue), f.gt(f.i, f.literal(5)));
+    // CAST(i > 10 AS BOOLEAN) IS TRUE implies i > 5
+    f.checkImplies(
+        f.rexBuilder.makeCall(SqlStdOperatorTable.IS_TRUE, castIGt10),
+        f.gt(f.i, f.literal(5)));
+  }
+
+  /** {@code NOT(p = TRUE)} is {@code p = FALSE}, and {@code NOT(p = FALSE)}
+   * is {@code p = TRUE}, because neither holds if {@code p} is null. */
+  @Test void testNotOfBooleanTest() {
+    final Fixture f = new Fixture();
+    final RexNode iGt10 = f.gt(f.i, f.literal(10));
+    final RexNode notEqTrue =
+        f.not(f.eq(iGt10, f.rexBuilder.makeLiteral(true)));
+    final RexNode notEqFalse =
+        f.not(f.eq(iGt10, f.rexBuilder.makeLiteral(false)));
+    final RexNode neTrue = f.ne(iGt10, f.rexBuilder.makeLiteral(true));
+
+    // NOT ((i > 10) = TRUE) implies i <= 10
+    f.checkImplies(notEqTrue, f.le(f.i, f.literal(10)));
+    // NOT ((i > 10) = TRUE) does not imply i > 5; i = 0 is a counterexample
+    f.checkNotImplies(notEqTrue, f.gt(f.i, f.literal(5)));
+    // NOT ((i > 10) = FALSE) implies i > 5
+    f.checkImplies(notEqFalse, f.gt(f.i, f.literal(5)));
+    // NOT ((i > 10) = FALSE) does not imply i < 15; i = 20 is a counterexample
+    f.checkNotImplies(notEqFalse, f.lt(f.i, f.literal(15)));
+    // (i > 10) <> TRUE implies i < 15
+    f.checkImplies(neTrue, f.lt(f.i, f.literal(15)));
+    // (i > 10) <> TRUE does not imply i > 5
+    f.checkNotImplies(neTrue, f.gt(f.i, f.literal(5)));
   }
 
   @Test void testSimpleString() {
