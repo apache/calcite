@@ -2865,17 +2865,15 @@ public class RelBuilder {
       GroupKeyImpl groupKey, ImmutableBitSet groupSet,
       List<RexNode> extraNodes) {
     final RelMetadataQuery mq = peek().getCluster().getMetadataQuery();
-    if (aggCallList.isEmpty() && groupSet.isEmpty()) {
-      // We can't remove "GROUP BY ()" if there's a chance the rel could be
-      // empty.
-      if (RelMdUtil.isRelDefinitelyEmpty(mq, peek())) {
-        return false;
-      }
-    }
-
     // If there are aggregate functions, we must be able to flatten them
     if (!aggCallList.stream()
         .allMatch(c -> canFlattenStatic(c.aggregateCall()))) {
+      return false;
+    }
+
+    // If emptiness is unknown, a Project could return no rows
+    // where GROUP BY () would return one.
+    if (groupSet.isEmpty() && !RelMdUtil.isRelDefinitelyNotEmpty(mq, peek())) {
       return false;
     }
 

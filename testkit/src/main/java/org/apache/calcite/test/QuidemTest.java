@@ -287,6 +287,15 @@ public abstract class QuidemTest {
               int thresholdValue = ((BigDecimal) value).intValue();
               closer.add(Prepare.THREAD_INSUBQUERY_THRESHOLD.push(thresholdValue));
             }
+            if (propertyName.equals("pruneinputofaggregate")) {
+              final boolean prune = Boolean.TRUE.equals(value);
+              closer.add(
+                  Hook.SQL2REL_CONVERTER_CONFIG_BUILDER.addThread(
+                      (Consumer<Holder<SqlToRelConverter.Config>>) h ->
+                          h.set(
+                              h.get().addRelBuilderConfigTransform(
+                                  c -> c.withPruneInputOfAggregate(prune)))));
+            }
             if (propertyName.equals("trimfields")) {
               final boolean b = value instanceof Boolean
                   && (Boolean) value;

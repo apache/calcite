@@ -2162,6 +2162,28 @@ public class RelBuilderTest {
     }
   }
 
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8044">[CALCITE-8044]
+   * RelBuilder can incorrectly remove a global aggregate when its input
+   * may be empty</a>. */
+  @Test void testLiteralAggOnEmptyInput() {
+    CalciteAssert.that()
+        .withRel(b -> b.values(new String[]{"K"}, 1).empty()
+            .aggregate(b.groupKey(), b.literalAgg(7).as("X"))
+            .build())
+        .returnsUnordered("X=7");
+  }
+
+  /** As {@link #testLiteralAggOnEmptyInput()}, but with exactly one input row,
+   * so the aggregate can be removed. */
+  @Test void testLiteralAggOnSingleRow() {
+    final RelBuilder b = createBuilder();
+    final RelNode root = b.values(new String[]{"K"}, 1)
+        .aggregate(b.groupKey(), b.literalAgg(7).as("X"))
+        .build();
+    assertThat(root, hasTree("LogicalValues(tuples=[[{ 7 }]])\n"));
+  }
+
   /**
    * Test reproducing issue CALCITE-6261.
    */

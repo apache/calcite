@@ -5298,3 +5298,39 @@ group by distinct grouping sets ((k), ());
 (1 row)
 
 !ok
+
+# [CALCITE-8044] RelBuilder can incorrectly remove a global aggregate
+# when its input may be empty
+!set pruneinputofaggregate false
+
+# GROUP BY () returns one row even if its input is empty.
+# Result validated with PostgreSQL 17.
+select 7 as x
+from (values (1)) as t(k)
+where k = 2
+group by ();
++---+
+| X |
++---+
+| 7 |
++---+
+(1 row)
+
+!ok
+
+# UNION ALL preserves the upper bound of one but does not supply a key.
+# Result validated with PostgreSQL 17.
+select 7 as x
+from (values (1) union all select * from (values (2)) where false) as t(k)
+where k = 2
+group by ();
++---+
+| X |
++---+
+| 7 |
++---+
+(1 row)
+
+!ok
+
+!set pruneinputofaggregate true
