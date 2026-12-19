@@ -2120,14 +2120,14 @@ public class MaterializedViewSubstitutionVisitorTest {
    * <a href="https://issues.apache.org/jira/browse/CALCITE-8033">[CALCITE-8033]
    * SubstitutionVisitor.go() loops forever when
    * AggregateOnCalcToAggregateUnifyRule fails after calling permute</a>. */
-  @Test
-  @Timeout(value = 10, unit = TimeUnit.SECONDS,
+  @Test @Timeout(value = 10, unit = TimeUnit.SECONDS,
       threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
   void testAggregateOnCalcFailedMatchTerminates() {
     final SchemaPlus root = Frameworks.createRootSchema(true);
-    final SchemaPlus hr = root.add("hr",
-        new ReflectiveSchemaWithoutRowCount(
-            new MaterializationTest.HrFKUKSchema()));
+    final SchemaPlus hr =
+        root.add(
+            "hr", new ReflectiveSchemaWithoutRowCount(
+                new MaterializationTest.HrFKUKSchema()));
     final RelBuilder b =
         RelBuilder.create(Frameworks.newConfigBuilder().defaultSchema(hr).build());
 
