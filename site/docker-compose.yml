@@ -28,7 +28,7 @@ services:
     volumes:
       - .:/srv/jekyll
   generate-javadoc:
-    image: eclipse-temurin:19
+    image: eclipse-temurin:25
     working_dir: /usr/src/calcite
     command: sh -c "./gradlew javadocAggregate; rm -rf site/target/javadocAggregate; mkdir -p site/target; mv build/docs/javadocAggregate site/target"
     volumes:
