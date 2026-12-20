@@ -1012,7 +1012,9 @@ public class RexSimplify {
               ImmutableList.of(ref,
                   rexBuilder.makeLiteral(requireNonNull(sarg, "sarg").negate(), literal.getType(),
                       literal.getTypeName()))),
-          unknownAs.negate());
+          // The negated Sarg includes the NOT, so the new SEARCH has the same value
+          // as the NOT call; thus it is simplified with the same unknownAs.
+          unknownAs);
 
     case LITERAL:
       if (a.getType().getSqlTypeName() == SqlTypeName.BOOLEAN
@@ -2616,7 +2618,9 @@ public class RexSimplify {
   private RexNode simplifySearch(RexCall call, RexUnknownAs unknownAs) {
     assert call.getKind() == SqlKind.SEARCH;
     final RexNode operand = call.getOperands().get(0);
-    final RexNode simplifiedOperand = simplify(operand, unknownAs);
+    // unknownAs applies to the result of SEARCH, not to its operand. SEARCH can give
+    // different results for a NULL and a FALSE operand, so keep the value of the operand.
+    final RexNode simplifiedOperand = simplify(operand, UNKNOWN);
     final boolean operandUnchanged = operand.equals(simplifiedOperand);
     final RexNode searchOperand = operandUnchanged ? operand : simplifiedOperand;
     if (call.getOperands().get(1) instanceof RexLiteral) {
