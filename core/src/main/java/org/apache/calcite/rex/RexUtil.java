@@ -35,6 +35,7 @@ import org.apache.calcite.rel.type.RelDataType;
 import org.apache.calcite.rel.type.RelDataTypeFactory;
 import org.apache.calcite.rel.type.RelDataTypeFamily;
 import org.apache.calcite.rel.type.RelDataTypeField;
+import org.apache.calcite.rel.type.RelDataTypeSystem;
 import org.apache.calcite.rex.RexTableInputRef.RelTableRef;
 import org.apache.calcite.sql.SqlAggFunction;
 import org.apache.calcite.sql.SqlKind;
@@ -66,6 +67,7 @@ import org.apiguardian.api.API;
 import org.jspecify.annotations.Nullable;
 
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.math.RoundingMode;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -2076,6 +2078,101 @@ public class RexUtil {
     }
 
     return false;
+  }
+
+  /** Removes casts that preserve the value and ordering of every non-null
+   * input. Unlike {@link #isLosslessCast(RelDataType, RelDataType)}, this
+   * excludes reversible conversions such as INTEGER to VARCHAR: 10 is
+   * greater than 2, but '10' sorts before '2'. */
+  public static RexNode removeValueAndOrderPreservingCast(RexNode node) {
+    while (node.getKind() == SqlKind.CAST) {
+      final RexCall cast = (RexCall) node;
+      if (cast.operands.size() != 1) {
+        break;
+      }
+      final RexNode arg = cast.operands.get(0);
+      if (!isValueAndOrderPreservingCast(arg.getType(), cast.getType())) {
+        break;
+      }
+      node = arg;
+    }
+    return node;
+  }
+
+  /** Returns whether a cast preserves the value and ordering of every
+   * non-null input. A false result includes casts for which preservation
+   * is unknown.
+   *
+   * <p>For approximate numeric types, {@code FLOAT} is treated as having the
+   * same precision as {@code DOUBLE}, matching
+   * {@link RelDataTypeSystem#getDefaultPrecision(SqlTypeName)} in the default
+   * type system. */
+  public static boolean isValueAndOrderPreservingCast(RelDataType source, RelDataType target) {
+    if (!Objects.equals(source.getCharset(), target.getCharset())
+        || !Objects.equals(source.getCollation(), target.getCollation())) {
+      return false;
+    }
+    if (SqlTypeUtil.equalSansNullability(source, target)) {
+      return true;
+    }
+    final SqlTypeName s = source.getSqlTypeName();
+    final SqlTypeName t = target.getSqlTypeName();
+    if (SqlTypeUtil.isIntType(source) && SqlTypeUtil.isIntType(target)) {
+      return isLosslessCast(source, target);
+    }
+    if (SqlTypeUtil.isIntType(source) && t == SqlTypeName.DECIMAL) {
+      // Java integer types have no declared precision. Use the actual
+      // range, which also accounts for the 20 digits of UBIGINT.
+      final BigInteger max = SqlTypeUtil.integerBound(source, true);
+      return max != null && target.getScale() >= 0
+          && SqlTypeUtil.canBeRepresentedExactly(new BigDecimal(max), target);
+    }
+    if (SqlTypeUtil.isApproximateNumeric(target)) {
+      if (SqlTypeUtil.isIntType(source)) {
+        // Every integer in [-2^p, 2^p] is exact in a p-bit significand:
+        // REAL has 24 bits; FLOAT and DOUBLE have 53.
+        final BigInteger min = SqlTypeUtil.integerBound(source, false);
+        final BigInteger max = SqlTypeUtil.integerBound(source, true);
+        final BigInteger limit =
+            BigInteger.ONE.shiftLeft(t == SqlTypeName.REAL ? 24 : 53);
+        if (min == null || max == null
+            || min.abs().compareTo(limit) > 0
+            || max.compareTo(limit) > 0) {
+          return false;
+        }
+      } else if (!SqlTypeUtil.isApproximateNumeric(source)
+          || s != SqlTypeName.REAL && t == SqlTypeName.REAL) {
+        return false;
+      }
+      // Also respect declared numeric precision when both types specify it.
+      return source.getPrecision() == PRECISION_NOT_SPECIFIED
+          || target.getPrecision() == PRECISION_NOT_SPECIFIED
+          || isLosslessCast(source, target);
+    }
+    if (s != t) {
+      return false;
+    }
+    switch (s) {
+    case BOOLEAN:
+    case DATE:
+      return true;
+    case CHAR:
+    case BINARY:
+      // A wider fixed-length type changes the padding.
+      return source.getPrecision() == target.getPrecision();
+    case VARCHAR:
+    case VARBINARY:
+    case TIME:
+    case TIME_WITH_LOCAL_TIME_ZONE:
+    case TIMESTAMP:
+    case TIMESTAMP_WITH_LOCAL_TIME_ZONE:
+      return SqlTypeUtil.comparePrecision(target.getPrecision(), source.getPrecision()) >= 0;
+    case DECIMAL:
+      return source.getScale() >= 0 && target.getScale() >= 0
+          && isLosslessCast(source, target);
+    default:
+      return false;
+    }
   }
 
   /** Converts an expression to conjunctive normal form (CNF).

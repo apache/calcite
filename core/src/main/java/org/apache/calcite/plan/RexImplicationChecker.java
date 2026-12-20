@@ -33,6 +33,7 @@ import org.apache.calcite.runtime.PairList;
 import org.apache.calcite.sql.SqlKind;
 import org.apache.calcite.sql.SqlOperator;
 import org.apache.calcite.sql.type.SqlTypeName;
+import org.apache.calcite.sql.type.SqlTypeUtil;
 import org.apache.calcite.util.Pair;
 import org.apache.calcite.util.trace.CalciteLogger;
 
@@ -43,6 +44,7 @@ import com.google.common.collect.Sets;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.LoggerFactory;
 
+import java.math.BigDecimal;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -249,6 +251,9 @@ public class RexImplicationChecker {
       //   30 > 10
       //
       // If it's true then we infer implication.
+      // Only the premise supplies input values. A literal in the conclusion
+      // (e.g. 1111.9 compared with a REAL widened to DOUBLE) need not be
+      // representable in the input type.
       final DataContext dataValues =
           VisitorDataContext.of(rowType, usageList);
 
@@ -461,6 +466,30 @@ public class RexImplicationChecker {
     return first instanceof RexCall && second instanceof RexCall;
   }
 
+  /** Returns a literal bound, or null if the operand is unsupported.
+   * Unlike a cast on an input, a cast on a literal can round: the rounded
+   * value is the bound. */
+  private static @Nullable RexLiteral boundLiteral(RexBuilder builder, RexNode node) {
+    if (node instanceof RexLiteral) {
+      final RexLiteral literal = (RexLiteral) node;
+      return literal.isNull() ? null : literal;
+    }
+    if (node.getKind() != SqlKind.CAST || !SqlTypeUtil.isApproximateNumeric(node.getType())
+        || ((RexCall) node).operands.size() != 1) {
+      return null;
+    }
+    final RexNode arg = ((RexCall) node).operands.get(0);
+    if (!(arg instanceof RexLiteral) || !SqlTypeUtil.isExactNumeric(arg.getType())
+        || ((RexLiteral) arg).isNull()) {
+      return null;
+    }
+    final BigDecimal value = requireNonNull(((RexLiteral) arg).getValueAs(BigDecimal.class));
+    // Convert directly to REAL, since rounding via DOUBLE can change the result.
+    final double rounded = node.getType().getSqlTypeName() == SqlTypeName.REAL
+        ? value.floatValue() : value.doubleValue();
+    return Double.isFinite(rounded) ? builder.makeApproxLiteral(rounded, node.getType()) : null;
+  }
+
   /**
    * Visitor that builds a usage map of inputs used by an expression.
    *
@@ -480,43 +509,10 @@ public class RexImplicationChecker {
       this.builder = builder;
     }
 
-    @Override public Void visitInputRef(RexInputRef inputRef) {
+    @Override public @Nullable Void visitInputRef(RexInputRef inputRef) {
       InputRefUsage<SqlOperator, @Nullable RexNode> inputRefUse = getUsageMap(inputRef);
       inputRefUse.usageCount++;
       return null;
-    }
-
-    private void updateUnaryOpUsage(RexCall call) {
-      final List<RexNode> operands = call.getOperands();
-      RexNode first = RexUtil.removeCast(operands.get(0));
-
-      if (first.isA(SqlKind.INPUT_REF)) {
-        updateUsage(call.getOperator(), (RexInputRef) first, null);
-      }
-    }
-
-    private void updateBinaryOpUsage(RexCall call) {
-      final List<RexNode> operands = call.getOperands();
-      RexNode first = RexUtil.removeCast(operands.get(0));
-      RexNode second = RexUtil.removeCast(operands.get(1));
-
-      if (first.isA(SqlKind.INPUT_REF)
-          && second.isA(SqlKind.LITERAL)) {
-        updateUsage(call.getOperator(), (RexInputRef) first, second);
-      }
-
-      if (first.isA(SqlKind.LITERAL)
-          && second.isA(SqlKind.INPUT_REF)) {
-        updateUsage(requireNonNull(call.getOperator().reverse()),
-            (RexInputRef) second, first);
-      }
-    }
-
-    private void updateUsage(SqlOperator op, RexInputRef inputRef,
-        @Nullable RexNode literal) {
-      final InputRefUsage<SqlOperator, @Nullable RexNode> inputRefUse =
-          getUsageMap(inputRef);
-      inputRefUse.usageList.add(op, literal);
     }
 
     private InputRefUsage<SqlOperator, @Nullable RexNode> getUsageMap(RexInputRef rex) {
@@ -529,10 +525,40 @@ public class RexImplicationChecker {
       return inputRefUse;
     }
 
-    /** Returns the value of a BOOLEAN literal, possibly wrapped in casts;
-     * returns null for any other node, including the null BOOLEAN literal. */
-    private static @Nullable Boolean booleanValue(RexNode node) {
-      node = RexUtil.removeCast(node);
+    private void updateUsage(SqlOperator op, RexInputRef inputRef,
+        @Nullable RexNode literal) {
+      final InputRefUsage<SqlOperator, @Nullable RexNode> inputRefUse =
+          getUsageMap(inputRef);
+      inputRefUse.usageList.add(op, literal);
+    }
+
+    private void updateUnaryOpUsage(RexCall call) {
+      final RexNode first = RexUtil.removeValueAndOrderPreservingCast(call.operands.get(0));
+
+      if (first.isA(SqlKind.INPUT_REF)) {
+        updateUsage(call.getOperator(), (RexInputRef) first, null);
+      }
+    }
+
+    private void updateBinaryOpUsage(RexCall call) {
+      final RexNode left = RexUtil.removeValueAndOrderPreservingCast(call.operands.get(0));
+      final RexNode right = RexUtil.removeValueAndOrderPreservingCast(call.operands.get(1));
+      final boolean reverse = right instanceof RexInputRef;
+      final RexNode input = reverse ? right : left;
+      if (input instanceof RexInputRef) {
+        final RexLiteral bound = boundLiteral(builder, reverse ? left : right);
+        if (bound != null) {
+          updateUsage(reverse ? requireNonNull(call.getOperator().reverse()) : call.getOperator(),
+              (RexInputRef) input, bound);
+        }
+      }
+    }
+
+    /** Returns the value of a BOOLEAN literal, possibly wrapped in
+     * nullability casts; returns null for any other node, including the null
+     * BOOLEAN literal. */
+    private @Nullable Boolean booleanValue(RexNode node) {
+      node = RexUtil.removeNullabilityCast(builder.getTypeFactory(), node);
       if (node instanceof RexLiteral
           && node.getType().getSqlTypeName() == SqlTypeName.BOOLEAN) {
         return (Boolean) ((RexLiteral) node).getValue();
@@ -596,12 +622,13 @@ public class RexImplicationChecker {
      * a comparison, because, for example, {@code p IS TRUE} being false does
      * not imply that {@code p} is false. */
     private void analyzeBoolean(RexNode condition, boolean value) {
-      condition = RexUtil.removeCast(condition);
+      condition = RexUtil.removeNullabilityCast(builder.getTypeFactory(), condition);
       if (!(condition instanceof RexCall)) {
         return;
       }
       if (value) {
         for (RexNode conjunct : RelOptUtil.conjunctions(condition)) {
+          conjunct = RexUtil.removeNullabilityCast(builder.getTypeFactory(), conjunct);
           if (conjunct instanceof RexCall) {
             analyzeConjunct((RexCall) conjunct);
           }
@@ -621,7 +648,10 @@ public class RexImplicationChecker {
      * {@link InputRefUsage#usageList} holds the bounds on the input, such as
      * {@code (>, 10)}, that hold whenever {@code condition} is true.
      *
-     * <p>An occurrence that yields no such bound, for example inside a CASE or
+     * <p>Each occurrence may contribute at most one bound. For every input
+     * used in the conclusion, {@code checkSupport} requires exactly one
+     * bound per occurrence in both predicates.
+     * An occurrence that yields no such bound, for example inside a CASE or
      * in an operand of another comparison, makes the count exceed the number of
      * bounds, and {@code checkSupport} then declines to prove the implication.
      * So the bounds that {@code implies2} substitutes are always ones that

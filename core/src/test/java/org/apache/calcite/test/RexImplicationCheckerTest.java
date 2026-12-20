@@ -17,6 +17,7 @@
 package org.apache.calcite.test;
 import org.apache.calcite.avatica.util.TimeUnitRange;
 import org.apache.calcite.plan.RexImplicationChecker;
+import org.apache.calcite.plan.VisitorDataContext;
 import org.apache.calcite.rel.type.RelDataType;
 import org.apache.calcite.rex.RexCall;
 import org.apache.calcite.rex.RexInputRef;
@@ -24,11 +25,13 @@ import org.apache.calcite.rex.RexLiteral;
 import org.apache.calcite.rex.RexNode;
 import org.apache.calcite.rex.RexSimplify;
 import org.apache.calcite.rex.RexUnknownAs;
+import org.apache.calcite.sql.SqlCollation;
 import org.apache.calcite.sql.SqlKind;
 import org.apache.calcite.sql.SqlOperator;
 import org.apache.calcite.sql.fun.SqlStdOperatorTable;
 import org.apache.calcite.sql.type.SqlTypeName;
 import org.apache.calcite.util.DateString;
+import org.apache.calcite.util.Pair;
 import org.apache.calcite.util.TimeString;
 import org.apache.calcite.util.TimestampString;
 import org.apache.calcite.util.Util;
@@ -37,9 +40,14 @@ import com.google.common.collect.ImmutableList;
 
 import org.junit.jupiter.api.Test;
 
+import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.util.Locale;
+
 import static org.apache.calcite.test.RexImplicationCheckerFixtures.Fixture;
 
 import static org.hamcrest.CoreMatchers.is;
+import static org.hamcrest.CoreMatchers.nullValue;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.hasToString;
 
@@ -325,8 +333,8 @@ public class RexImplicationCheckerTest {
     f.checkNotImplies(andEqFalse, f.gt(f.i, f.literal(5)));
   }
 
-  /** A comparison, or a boolean literal, wrapped in a CAST is still
-   * recognized. */
+  /** A comparison, or a boolean literal, wrapped in a nullability CAST is
+   * still recognized, whereas a cast that changes the type is not. */
   @Test void testCastUnderBooleanTest() {
     final Fixture f = new Fixture();
     final RexNode iGt10 = f.gt(f.i, f.literal(10));
@@ -342,6 +350,246 @@ public class RexImplicationCheckerTest {
     f.checkImplies(
         f.rexBuilder.makeCall(SqlStdOperatorTable.IS_TRUE, castIGt10),
         f.gt(f.i, f.literal(5)));
+
+    final RelDataType varchar1 = f.typeFactory.createSqlType(SqlTypeName.VARCHAR, 1);
+    final RelDataType varchar4 = f.typeFactory.createSqlType(SqlTypeName.VARCHAR, 4);
+    final RelDataType varchar5 = f.typeFactory.createSqlType(SqlTypeName.VARCHAR, 5);
+    final RexNode castIGt10Varchar1 = f.cast(varchar1, iGt10);
+    final RexNode castTrueVarchar4 = f.cast(varchar4, f.rexBuilder.makeLiteral(true));
+    final RexNode castFalseVarchar5 = f.cast(varchar5, f.rexBuilder.makeLiteral(false));
+
+    // CAST(i > 10 AS VARCHAR(1)) <> CAST(TRUE AS VARCHAR(4)) holds for every
+    // non-null i, because 'T' and 'F' both differ from 'TRUE';
+    // it does not imply i < 15 (i = 20 is a counterexample)
+    f.checkNotImplies(f.ne(castIGt10Varchar1, castTrueVarchar4),
+        f.lt(f.i, f.literal(15)));
+    // NOT (CAST(i > 10 AS VARCHAR(1)) = CAST(TRUE AS VARCHAR(4))) holds for
+    // every non-null i; it does not imply i < 15 (i = 20 is a counterexample)
+    f.checkNotImplies(f.not(f.eq(castIGt10Varchar1, castTrueVarchar4)),
+        f.lt(f.i, f.literal(15)));
+    // CAST(i > 10 AS VARCHAR(1)) <> CAST(FALSE AS VARCHAR(5)) holds for every
+    // non-null i, because 'T' and 'F' both differ from 'FALSE';
+    // it does not imply i > 5 (i = 0 is a counterexample)
+    f.checkNotImplies(f.ne(castIGt10Varchar1, castFalseVarchar5),
+        f.gt(f.i, f.literal(5)));
+  }
+
+  /** String conversions may reorder, truncate or pad comparison operands. */
+  @Test void testCastInBinaryComparison() {
+    final Fixture f = new Fixture();
+    final RelDataType varchar1 = f.typeFactory.createSqlType(SqlTypeName.VARCHAR, 1);
+    final RelDataType varchar20 = f.typeFactory.createSqlType(SqlTypeName.VARCHAR, 20);
+    final RelDataType char5 = f.typeFactory.createSqlType(SqlTypeName.CHAR, 5);
+
+    // Even a lossless cast to VARCHAR changes ordering: 10 >= 2, but '10' < '2'
+    // i >= 2 does not imply CAST(i AS VARCHAR(20)) >= '2'
+    final RexNode iAsText = f.cast(varchar20, f.i);
+    f.checkNotImplies(f.ge(f.i, f.literal(2)), f.ge(iAsText, f.charLiteral("2")));
+    // '2' <= CAST(i AS VARCHAR(20)) does not imply i >= 10 (i = 3 is a counterexample)
+    f.checkNotImplies(f.le(f.charLiteral("2"), iAsText), f.ge(f.i, f.literal(10)));
+
+    // str = CAST('abc' AS VARCHAR(1)) does not imply str = 'abc' (str = 'a')
+    final RexNode truncated =
+        f.rexBuilder.makeAbstractCast(varchar1, f.charLiteral("abc"), false);
+    f.checkNotImplies(f.eq(f.str, truncated), f.eq(f.str, f.charLiteral("abc")));
+
+    // str = CAST('a' AS CHAR(5)) does not imply str = 'a' (CHAR pads with spaces)
+    final RexNode padded = f.rexBuilder.makeAbstractCast(char5, f.charLiteral("a"), false);
+    f.checkNotImplies(f.eq(f.str, padded), f.eq(f.str, f.charLiteral("a")));
+  }
+
+  @Test void testNarrowingNumericCast() {
+    final Fixture f = new Fixture();
+    final RelDataType smallint = f.typeFactory.createSqlType(SqlTypeName.SMALLINT);
+    final RelDataType real = f.typeFactory.createSqlType(SqlTypeName.REAL);
+    final RelDataType doubleType = f.typeFactory.createSqlType(SqlTypeName.DOUBLE);
+
+    // CAST(i AS SMALLINT) = 0 does not imply i = 0 (narrowing cast)
+    f.checkNotImplies(f.eq(f.cast(smallint, f.i), f.literal(0)),
+        f.eq(f.i, f.literal(0)));
+
+    // CAST(i AS REAL) = 16777216.0 does not imply i = 16777216 (i = 16777217 rounds)
+    final RexNode roundedReal = f.rexBuilder.makeApproxLiteral(16777216D, real);
+    f.checkNotImplies(f.eq(f.cast(real, f.i), roundedReal),
+        f.eq(f.i, f.literal(16777216)));
+    // Decline even valid implications when the cast can round other inputs.
+    f.checkNotImplies(f.ge(f.cast(real, f.i), f.literal(5)),
+        f.ge(f.i, f.literal(3)));
+    f.checkNotImplies(f.ge(f.cast(doubleType, f.lg), f.literal(5)),
+        f.ge(f.lg, f.literal(3)));
+  }
+
+  @Test void testRoundedLiteralCast() {
+    final Fixture f = new Fixture();
+    final RelDataType real = f.typeFactory.createSqlType(SqlTypeName.REAL);
+    // dec = CAST(16777217 AS REAL) implies dec = 16777216.0, not dec = 16777217.0
+    final RexNode castRounded = f.cast(real, f.literal(16777217));
+    f.checkImplies(f.eq(f.dec, castRounded), f.eq(f.dec, f.floatLiteral(16777216)));
+    f.checkNotImplies(f.eq(f.dec, castRounded), f.eq(f.dec, f.floatLiteral(16777217)));
+
+    // Just above the midpoint of two REALs. Converting via DOUBLE would
+    // round to the midpoint, and then down to 1 instead of up to the next REAL.
+    final RexNode justAbove =
+        f.rexBuilder.makeExactLiteral(new BigDecimal("1.0000000596046448"));
+    f.checkImplies(f.eq(f.dec, f.cast(real, justAbove)),
+        f.eq(f.dec, f.floatLiteral(Math.nextUp(1F))));
+
+    // FLOAT and DOUBLE both round 2^53 + 1 to 2^53.
+    for (SqlTypeName name : ImmutableList.of(SqlTypeName.FLOAT, SqlTypeName.DOUBLE)) {
+      final RexNode large = f.rexBuilder.makeBigintLiteral(BigDecimal.valueOf(9007199254740993L));
+      final RexNode cast =
+          f.rexBuilder.makeAbstractCast(f.typeFactory.createSqlType(name), large, false);
+      f.checkImplies(f.eq(cast, f.dec), f.eq(f.dec, f.floatLiteral(9007199254740992D)));
+      f.checkNotImplies(f.eq(cast, f.dec), f.gt(f.dec, f.floatLiteral(9007199254740992D)));
+    }
+  }
+
+  @Test void testWideningNumericCast() {
+    final Fixture f = new Fixture();
+    final RelDataType bigint = f.typeFactory.createSqlType(SqlTypeName.BIGINT);
+    final RelDataType real = f.typeFactory.createSqlType(SqlTypeName.REAL);
+    final RelDataType doubleType = f.typeFactory.createSqlType(SqlTypeName.DOUBLE);
+    final RelDataType dec9 = f.typeFactory.createSqlType(SqlTypeName.DECIMAL, 9, 0);
+    final RelDataType dec10 = f.typeFactory.createSqlType(SqlTypeName.DECIMAL, 10, 0);
+
+    // Nullability cast on a literal preserves the comparison:
+    // i >= CAST(10 AS INTEGER) implies i > 5
+    f.checkImplies(f.ge(f.i, f.rexBuilder.makeNullable(f.literal(10))),
+        f.gt(f.i, f.literal(5)));
+
+    // Widening REAL -> DOUBLE preserves value and ordering:
+    // CAST(fl AS REAL) > CAST(3000 AS REAL) implies CAST(fl AS DOUBLE) > 2000.5
+    f.checkImplies(f.gt(f.cast(real, f.fl), f.cast(real, f.literal(3000))),
+        f.gt(f.cast(doubleType, f.fl), f.floatLiteral(2000.5)));
+    f.checkImplies(f.ge(f.cast(doubleType, f.i), f.literal(5)), f.ge(f.i, f.literal(3)));
+    f.checkImplies(f.ge(f.cast(doubleType, f.i), f.floatLiteral(5)), f.ge(f.i, f.literal(3)));
+
+    // Widening INTEGER -> BIGINT or DECIMAL(10, 0) preserves value and ordering:
+    // CAST(i AS BIGINT) >= 5 implies i >= 3
+    f.checkImplies(f.ge(f.cast(bigint, f.i), f.literal(5)), f.ge(f.i, f.literal(3)));
+    // CAST(i AS DECIMAL(10, 0)) >= 5 implies i >= 3
+    f.checkImplies(f.ge(f.cast(dec10, f.i), f.literal(5)), f.ge(f.i, f.literal(3)));
+    // DECIMAL(9, 0) is too narrow for INTEGER.
+    f.checkNotImplies(f.ge(f.cast(dec9, f.i), f.literal(5)), f.ge(f.i, f.literal(3)));
+  }
+
+  @Test void testWidenedRealLiteralInConclusion() {
+    final Fixture f = new Fixture();
+    final RelDataType doubleType = f.typeFactory.createSqlType(SqlTypeName.DOUBLE);
+    final RexNode widened = f.cast(doubleType, f.fl);
+    // 1111.9 is not a REAL input value, but can be compared as a DOUBLE.
+    f.checkImplies(f.le(f.fl, f.literal(500)), f.lt(widened, f.floatLiteral(1111.9)));
+    // In the premise, do not substitute the nearest REAL for a DOUBLE bound.
+    f.checkNotImplies(f.lt(widened, f.floatLiteral(16777217)),
+        f.le(f.fl, f.literal(16777216)));
+  }
+
+  @Test void testIntegralLiteralBounds() {
+    final Fixture f = new Fixture();
+    final RelDataType bigint = f.typeFactory.createSqlType(SqlTypeName.BIGINT);
+    final RelDataType dec12Scale1 = f.typeFactory.createSqlType(SqlTypeName.DECIMAL, 12, 1);
+
+    // Out-of-range or fractional literal must not wrap/truncate when bound to INTEGER:
+    // CAST(i AS BIGINT) < 3000000000 does not imply i < 0 (i = 1 is a counterexample)
+    f.checkNotImplies(f.lt(f.cast(bigint, f.i), f.longLiteral(3000000000L)),
+        f.lt(f.i, f.literal(0)));
+    // CAST(i AS DECIMAL(12, 1)) < 10.5 does not imply i < 10 (i = 10 is a counterexample)
+    final RexNode tenPointFive = f.rexBuilder.makeExactLiteral(new BigDecimal("10.5"));
+    f.checkNotImplies(f.lt(f.cast(dec12Scale1, f.i), tenPointFive),
+        f.lt(f.i, f.literal(10)));
+
+    // A DECIMAL bound of 10.0 must not bind BIGINT to its unscaled value, 100.
+    final RexNode ten = f.rexBuilder.makeExactLiteral(new BigDecimal("10.0"));
+    f.checkNotImplies(f.eq(f.lg, ten), f.gt(f.lg, f.longLiteral(50)));
+    f.checkImplies(f.eq(f.lg, ten), f.eq(f.lg, f.longLiteral(10)));
+  }
+
+  @Test void testVisitorDataContextNumericBounds() {
+    final Fixture f = new Fixture();
+    final RexNode decimal = f.ref(0, f.typeFactory.createSqlType(SqlTypeName.DECIMAL, 4, 2));
+    final BigDecimal exact = new BigDecimal("12.30");
+    assertThat(VisitorDataContext.getValue(decimal, f.rexBuilder.makeExactLiteral(exact)),
+        is(Pair.of(0, exact)));
+    assertThat(VisitorDataContext.getValue(decimal, f.literal(100)), nullValue());
+    assertThat(
+        VisitorDataContext.getValue(decimal,
+        f.rexBuilder.makeExactLiteral(new BigDecimal("0.001"))), nullValue());
+    assertThat(VisitorDataContext.getValue(f.by, f.literal(128)), nullValue());
+    assertThat(VisitorDataContext.getValue(f.sh, f.literal(-32769)), nullValue());
+    assertThat(VisitorDataContext.getValue(f.i, f.longLiteral(3000000000L)), nullValue());
+    assertThat(VisitorDataContext.getValue(f.fl, f.floatLiteral(16777217D)), nullValue());
+    assertThat(
+        VisitorDataContext.getValue(f.dec,
+        f.rexBuilder.makeBigintLiteral(BigDecimal.valueOf(9007199254740993L))), nullValue());
+    assertThat(VisitorDataContext.getValue(f.lg, f.floatLiteral(5)), nullValue());
+    final RexNode narrowed = f.cast(f.typeFactory.createSqlType(SqlTypeName.SMALLINT), f.i);
+    assertThat(VisitorDataContext.of(f.rowType, f.eq(narrowed, f.literal(0))), nullValue());
+    // JavaType DECIMAL (BigDecimal) has no declared precision or scale.
+    final RexNode javaDecimal = f.ref(0, f.typeFactory.createJavaType(BigDecimal.class));
+    final BigDecimal large = new BigDecimal("12345.678");
+    assertThat(VisitorDataContext.getValue(javaDecimal, f.rexBuilder.makeExactLiteral(large)),
+        is(Pair.of(0, large)));
+    assertThat(
+        VisitorDataContext.getValue(f.i,
+        f.rexBuilder.makeExactLiteral(new BigDecimal("-2147483648"))),
+        is(Pair.of(1, Integer.MIN_VALUE)));
+    assertThat(
+        VisitorDataContext.getValue(f.i,
+        f.rexBuilder.makeExactLiteral(new BigDecimal("-2147483649"))),
+        nullValue());
+  }
+
+  @Test void testVisitorDataContextCharacterAndTemporalBounds() {
+    final Fixture f = new Fixture();
+    for (SqlTypeName name : ImmutableList.of(SqlTypeName.CHAR, SqlTypeName.VARCHAR)) {
+      final RelDataType type = f.typeFactory.createSqlType(name, 2);
+      final RexNode input = f.ref(0, type);
+      assertThat(VisitorDataContext.getValue(input, f.charLiteral("ab")), is(Pair.of(0, "ab")));
+      assertThat(VisitorDataContext.getValue(input, f.charLiteral("abc")), nullValue());
+      final RexNode truncated = f.rexBuilder.makeAbstractCast(type, f.charLiteral("abc"), false);
+      assertThat(VisitorDataContext.getValue(input, truncated), nullValue());
+    }
+    assertThat(VisitorDataContext.getValue(f.d, f.charLiteral("1970-01-01")), is(Pair.of(8, 0)));
+    assertThat(VisitorDataContext.getValue(f.t, f.charLiteral("00:00:01")), is(Pair.of(10, 1000)));
+    assertThat(VisitorDataContext.getValue(f.ts, f.charLiteral("1970-01-01 00:00:01")),
+        is(Pair.of(9, 1000L)));
+    for (RexNode input : ImmutableList.of(f.d, f.t, f.ts)) {
+      assertThat(VisitorDataContext.getValue(input, f.charLiteral("invalid")), nullValue());
+    }
+    final RexNode time = f.ref(0, f.typeFactory.createSqlType(SqlTypeName.TIME, 0));
+    assertThat(VisitorDataContext.getValue(time, f.charLiteral("00:00:01.5")), nullValue());
+  }
+
+  /** A VARCHAR cast preserves comparisons only when it neither narrows the
+   * length nor changes the collation. */
+  @Test void testVarcharCastLengthAndCollation() {
+    final Fixture f = new Fixture();
+    final RelDataType varchar2 = f.typeFactory.createSqlType(SqlTypeName.VARCHAR, 2);
+    final RelDataType varchar1 = f.typeFactory.createSqlType(SqlTypeName.VARCHAR, 1);
+    final RelDataType varchar10 = f.typeFactory.createSqlType(SqlTypeName.VARCHAR, 10);
+    final RelDataType rowType = f.typeFactory.builder()
+        .add("v", varchar2).nullable(true).build();
+    final RexImplicationChecker checker =
+        new RexImplicationChecker(f.rexBuilder, f.executor, rowType);
+    final RexNode v = RexInputRef.of(0, rowType);
+    final RexNode ab = f.charLiteral("ab");
+
+    // CAST(v AS VARCHAR(10)) = 'ab' implies v = 'ab' (widening preserves value)
+    assertThat(checker.implies(f.eq(f.cast(varchar10, v), ab), f.eq(v, ab)), is(true));
+    // CAST(v AS VARCHAR(1)) = 'a' does not imply v = 'a' (v = 'ab' is a counterexample)
+    assertThat(
+        checker.implies(f.eq(f.cast(varchar1, v), f.charLiteral("a")),
+            f.eq(v, f.charLiteral("a"))), is(false));
+
+    // Different collation changes ordering and equality
+    final RelDataType secondary =
+        f.typeFactory.createTypeWithCharsetAndCollation(varchar10, StandardCharsets.ISO_8859_1,
+            new SqlCollation(SqlCollation.Coercibility.IMPLICIT, Locale.US,
+                StandardCharsets.ISO_8859_1, "secondary"));
+    final RexNode reordered =
+        f.rexBuilder.makeCall(secondary, SqlStdOperatorTable.CAST, ImmutableList.of(v));
+    // CAST(v AS VARCHAR(10) COLLATE secondary) = 'ab' does not imply v = 'ab'
+    assertThat(checker.implies(f.eq(reordered, ab), f.eq(v, ab)), is(false));
   }
 
   /** {@code NOT(p = TRUE)} is {@code p = FALSE}, and {@code NOT(p = FALSE)}

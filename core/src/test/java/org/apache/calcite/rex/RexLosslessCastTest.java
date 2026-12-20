@@ -31,6 +31,71 @@ import static org.hamcrest.MatcherAssert.assertThat;
  * Tests for {@link org.apache.calcite.rex.RexUtil#isLosslessCast(RexNode)} and related cases.
  */
 class RexLosslessCastTest extends RexProgramTestBase {
+  @Test void testValueAndOrderPreservingCast() {
+    final RelDataType integer = typeFactory.createSqlType(SqlTypeName.INTEGER);
+    final RelDataType varchar = typeFactory.createSqlType(SqlTypeName.VARCHAR, 20);
+    final RelDataType unbounded = typeFactory.createSqlType(SqlTypeName.VARCHAR);
+    final RelDataType real = typeFactory.createSqlType(SqlTypeName.REAL);
+    final RelDataType doubleType = typeFactory.createSqlType(SqlTypeName.DOUBLE);
+    assertThat(RexUtil.isLosslessCast(integer, varchar), is(true));
+    assertThat(RexUtil.isValueAndOrderPreservingCast(integer, varchar), is(false));
+    assertThat(RexUtil.isValueAndOrderPreservingCast(varchar, unbounded), is(true));
+    assertThat(RexUtil.isValueAndOrderPreservingCast(unbounded, varchar), is(false));
+    assertThat(RexUtil.isValueAndOrderPreservingCast(integer, doubleType), is(true));
+    assertThat(RexUtil.isValueAndOrderPreservingCast(integer, real), is(false));
+    // SMALLINT includes -32768, whose absolute value needs 16 bits, still
+    // within REAL's 24-bit significand; INTEGER needs 32 bits including INT_MIN.
+    assertThat(
+        RexUtil.isValueAndOrderPreservingCast(
+            typeFactory.createSqlType(SqlTypeName.SMALLINT), real), is(true));
+    assertThat(
+        RexUtil.isValueAndOrderPreservingCast(
+            typeFactory.createSqlType(SqlTypeName.TINYINT), real), is(true));
+    final RelDataType floatType = typeFactory.createSqlType(SqlTypeName.FLOAT);
+    // The default type system gives FLOAT the same precision as DOUBLE.
+    assertThat(RexUtil.isValueAndOrderPreservingCast(doubleType, floatType), is(true));
+    assertThat(RexUtil.isValueAndOrderPreservingCast(floatType, doubleType), is(true));
+    assertThat(
+        RexUtil.isValueAndOrderPreservingCast(typeFactory.createJavaType(Double.class),
+        real), is(false));
+    assertThat(
+        RexUtil.isValueAndOrderPreservingCast(typeFactory.createJavaType(Float.class),
+        doubleType), is(true));
+    final RelDataType dec = typeFactory.createSqlType(SqlTypeName.DECIMAL, 5, 2);
+    assertThat(
+        RexUtil.isValueAndOrderPreservingCast(dec,
+        typeFactory.createSqlType(SqlTypeName.DECIMAL, 6, 3)), is(true));
+    assertThat(
+        RexUtil.isValueAndOrderPreservingCast(dec,
+        typeFactory.createSqlType(SqlTypeName.DECIMAL, 5, 3)), is(false));
+    assertThat(
+        RexUtil.isValueAndOrderPreservingCast(
+        typeFactory.createSqlType(SqlTypeName.UBIGINT),
+        typeFactory.createSqlType(SqlTypeName.DECIMAL, 19, 0)), is(false));
+  }
+
+  @Test void testRemoveValueAndOrderPreservingCast() {
+    final RelDataType integer = typeFactory.createSqlType(SqlTypeName.INTEGER);
+    final RelDataType bigint = typeFactory.createSqlType(SqlTypeName.BIGINT);
+    final RelDataType dec20 = typeFactory.createSqlType(SqlTypeName.DECIMAL, 20, 0);
+    final RelDataType varchar = typeFactory.createSqlType(SqlTypeName.VARCHAR, 20);
+    final RexNode input = rexBuilder.makeInputRef(integer, 0);
+
+    // Nested value- and order-preserving casts are all removed.
+    final RexNode widened = rexBuilder.makeCast(bigint, input);
+    final RexNode nested = rexBuilder.makeCast(dec20, widened);
+    assertThat(RexUtil.removeValueAndOrderPreservingCast(nested), is(input));
+
+    // A non-preserving outer cast is kept, while a preserving inner cast is removed.
+    final RexNode narrowed = rexBuilder.makeCast(integer, rexBuilder.makeInputRef(bigint, 0));
+    final RexNode aroundNarrow = rexBuilder.makeCast(bigint, narrowed);
+    assertThat(RexUtil.removeValueAndOrderPreservingCast(aroundNarrow), is(narrowed));
+
+    // INTEGER -> VARCHAR is reversible but does not preserve ordering.
+    final RexNode asText = rexBuilder.makeCast(varchar, input);
+    assertThat(RexUtil.removeValueAndOrderPreservingCast(asText), is(asText));
+  }
+
   /** Unit test for {@link org.apache.calcite.rex.RexUtil#isLosslessCast(RexNode)}. */
   @Test void testLosslessCast() {
     final RelDataType tinyIntType = typeFactory.createSqlType(SqlTypeName.TINYINT);

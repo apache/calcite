@@ -29,8 +29,9 @@ import org.apache.calcite.rex.RexLiteral;
 import org.apache.calcite.rex.RexNode;
 import org.apache.calcite.rex.RexUtil;
 import org.apache.calcite.schema.SchemaPlus;
+import org.apache.calcite.sql.type.SqlTypeName;
+import org.apache.calcite.sql.type.SqlTypeUtil;
 import org.apache.calcite.util.DateString;
-import org.apache.calcite.util.NlsString;
 import org.apache.calcite.util.Pair;
 import org.apache.calcite.util.TimeString;
 import org.apache.calcite.util.TimestampString;
@@ -119,10 +120,11 @@ public class VisitorDataContext implements DataContext {
    * <p>Returns a Pair of (column index, value) if extraction is successful,
    * or null if the value cannot be extracted or is invalid.
    *
-   * <p>Returns null when:
+   * <p>Only value- and order-preserving casts may be stripped; other casts are
+   * not evaluated or parsed. Returns null when:
    * <ul>
    *   <li>Arguments are not valid RexInputRef and RexLiteral</li>
-   *   <li>Type conversion fails (e.g., invalid date/time format)</li>
+   *   <li>Type conversion would overflow, truncate or fail to parse</li>
    *   <li>Type combination is unsupported</li>
    * </ul>
    *
@@ -135,124 +137,127 @@ public class VisitorDataContext implements DataContext {
    */
   public static @Nullable Pair<Integer, ? extends @Nullable Object> getValue(
       @Nullable RexNode inputRef, @Nullable RexNode literal) {
-    inputRef = inputRef == null ? null : RexUtil.removeCast(inputRef);
-    literal = literal == null ? null : RexUtil.removeCast(literal);
+    if (inputRef == null || literal == null) {
+      return null;
+    }
+    inputRef = RexUtil.removeValueAndOrderPreservingCast(inputRef);
+    literal = RexUtil.removeValueAndOrderPreservingCast(literal);
+    if (!(inputRef instanceof RexInputRef) || !(literal instanceof RexLiteral)
+        || ((RexLiteral) literal).isNull()) {
+      return null;
+    }
+    final Object value = convertLiteral(inputRef.getType(), (RexLiteral) literal);
+    return value == null ? null : Pair.of(((RexInputRef) inputRef).getIndex(), value);
+  }
 
-    if (inputRef instanceof RexInputRef
-        && literal instanceof RexLiteral)  {
-      final int index = ((RexInputRef) inputRef).getIndex();
-      final RexLiteral rexLiteral = (RexLiteral) literal;
-      final RelDataType type = inputRef.getType();
+  /** Converts a non-null comparison bound to the input's runtime type. */
+  private static @Nullable Object convertLiteral(RelDataType type, RexLiteral literal) {
+    final SqlTypeName kind = type.getSqlTypeName();
+    final RelDataType from = literal.getType();
+    if (kind == null) {
+      return null;
+    }
+    if (SqlTypeUtil.isNumeric(type)) {
+      return SqlTypeUtil.isNumeric(from) ? convertNumeric(type, literal) : null;
+    }
+    if (from.getSqlTypeName() != kind && !SqlTypeUtil.isCharacter(from)) {
+      return null;
+    }
+    try {
+      switch (kind) {
+      case DATE:
+        return SqlTypeUtil.isCharacter(from)
+            ? new DateString(requireNonNull(literal.getValueAs(String.class))).getDaysSinceEpoch()
+            : literal.getValueAs(Integer.class);
+      case TIME:
+        final TimeString time = SqlTypeUtil.isCharacter(from)
+            ? new TimeString(requireNonNull(literal.getValueAs(String.class)))
+            : requireNonNull(literal.getValueAs(TimeString.class));
+        return time.equals(time.round(timePrecision(type))) ? time.getMillisOfDay() : null;
+      case TIMESTAMP:
+        final TimestampString ts = SqlTypeUtil.isCharacter(from)
+            ? new TimestampString(requireNonNull(literal.getValueAs(String.class)))
+            : requireNonNull(literal.getValueAs(TimestampString.class));
+        return ts.equals(ts.round(timePrecision(type))) ? ts.getMillisSinceEpoch() : null;
+      case CHAR:
+      case VARCHAR:
+        final String s = requireNonNull(literal.getValueAs(String.class));
+        if (kind == SqlTypeName.CHAR && RelDataTypeFactoryImpl.isJavaType(type)) {
+          return s.length() == 1 ? s.charAt(0) : null;
+        }
+        return SqlTypeUtil.comparePrecision(type.getPrecision(), s.length()) >= 0 ? s : null;
+      default:
+        return from.getSqlTypeName() == kind ? literal.getValue() : null;
+      }
+    } catch (IllegalArgumentException e) {
+      LOGGER.debug("Cannot convert literal {} to {}", literal, type, e);
+      return null;
+    }
+  }
 
-      if (type.getSqlTypeName() == null) {
-        LOGGER.warn("{} returned null SqlTypeName", inputRef.toString());
+  /** Uses exact conversions: getValueAs(Long.class) returns the unscaled
+   * value of a DECIMAL, and the other integral conversions truncate or wrap. */
+  private static @Nullable Number convertNumeric(RelDataType type, RexLiteral literal) {
+    final RelDataType from = literal.getType();
+    if (SqlTypeUtil.isApproximateNumeric(type)) {
+      final double d = requireNonNull(literal.getValueAs(Double.class));
+      if (!Double.isFinite(d)) {
         return null;
       }
-
-      switch (type.getSqlTypeName()) {
-      case INTEGER:
-        return Pair.of(index, rexLiteral.getValueAs(Integer.class));
-      case FLOAT:
-      case DOUBLE:
-        return Pair.of(index, rexLiteral.getValueAs(Double.class));
-      case REAL:
-        return Pair.of(index, rexLiteral.getValueAs(Float.class));
-      case BIGINT:
-        return Pair.of(index, rexLiteral.getValueAs(Long.class));
-      case SMALLINT:
-        return Pair.of(index, rexLiteral.getValueAs(Short.class));
-      case TINYINT:
-        return Pair.of(index, rexLiteral.getValueAs(Byte.class));
-      case DECIMAL:
-        return Pair.of(index, rexLiteral.getValueAs(BigDecimal.class));
-      case DATE:
-        switch (rexLiteral.getType().getSqlTypeName()) {
-        case DATE:
-          return Pair.of(index, rexLiteral.getValueAs(Integer.class));
-        case CHAR:
-        case VARCHAR:
-          try {
-            return Pair.of(index,
-                new DateString(requireNonNull(rexLiteral.getValueAs(String.class)))
-                    .getDaysSinceEpoch());
-          } catch (IllegalArgumentException e) {
-            LOGGER.warn(
-                "Cannot convert string literal '{}' to DATE type; "
-                    + "materialized view optimization will be skipped",
-                rexLiteral.getValueAs(String.class), e);
-            return null;
-          }
-        default:
-          break;
-        }
-        break;
-      case TIME:
-        switch (rexLiteral.getType().getSqlTypeName()) {
-        case TIME:
-          return Pair.of(index, rexLiteral.getValueAs(Integer.class));
-        case CHAR:
-        case VARCHAR:
-          try {
-            return Pair.of(index,
-                new TimeString(requireNonNull(rexLiteral.getValueAs(String.class)))
-                    .getMillisOfDay());
-          } catch (IllegalArgumentException e) {
-            LOGGER.debug(
-                "Cannot convert string literal '{}' to TIME type; "
-                    + "materialized view optimization will be skipped",
-                rexLiteral.getValueAs(String.class), e);
-            return null;
-          }
-        default:
-          break;
-        }
-        break;
-      case TIMESTAMP:
-        switch (rexLiteral.getType().getSqlTypeName()) {
-        case TIMESTAMP:
-          return Pair.of(index, rexLiteral.getValueAs(Long.class));
-        case CHAR:
-        case VARCHAR:
-          try {
-            return Pair.of(index,
-                new TimestampString(requireNonNull(rexLiteral.getValueAs(String.class)))
-                    .getMillisSinceEpoch());
-          } catch (IllegalArgumentException e) {
-            LOGGER.debug(
-                "Cannot convert string literal '{}' to TIMESTAMP type; "
-                    + "materialized view optimization will be skipped",
-                rexLiteral.getValueAs(String.class), e);
-            return null;
-          }
-        default:
-          break;
-        }
-        break;
-      case CHAR:
-        // SQL CHAR(n) uses String. Only a Java char or Character input
-        // requires a single character; never truncate a longer bound.
-        final String s = rexLiteral.getValueAs(String.class);
-        if (RelDataTypeFactoryImpl.isJavaType(type)) {
-          return s != null && s.length() == 1 ? Pair.of(index, s.charAt(0)) : null;
-        }
-        return Pair.of(index, s);
-      case VARCHAR:
-        return Pair.of(index, rexLiteral.getValueAs(String.class));
-      default:
-        // TODO: Support few more supported cases
-        Comparable value = rexLiteral.getValue();
-        LOGGER.warn("{} for value of class {} is being handled in default way",
-            type.getSqlTypeName(), value == null ? null : value.getClass());
-        if (value instanceof NlsString) {
-          return Pair.of(index, ((NlsString) value).getValue());
-        } else {
-          return Pair.<Integer, @Nullable Comparable>of(index, value);
-        }
+      // An exact literal is bound only when its binary value equals the decimal
+      // value, for example 10.0 but not 0.1. This is deliberately stricter
+      // than SQL's numeric coercion.
+      final Object original = literal.getValue();
+      if (original instanceof BigDecimal
+          && new BigDecimal(d).compareTo((BigDecimal) original) != 0) {
+        return null;
       }
+      if (type.getSqlTypeName() == SqlTypeName.REAL) {
+        final float f = (float) d;
+        return f == d ? f : null;
+      }
+      return d;
     }
+    final BigDecimal value;
+    if (SqlTypeUtil.isApproximateNumeric(from)) {
+      // A widened INTEGER can be compared with 5.0, but not all BIGINT
+      // values are distinct as DOUBLEs.
+      final double d = requireNonNull(literal.getValueAs(Double.class));
+      if (!Double.isFinite(d) || !RexUtil.isValueAndOrderPreservingCast(type, from)) {
+        return null;
+      }
+      value = BigDecimal.valueOf(d);
+    } else {
+      value = requireNonNull(literal.getValueAs(BigDecimal.class));
+    }
+    try {
+      switch (type.getSqlTypeName()) {
+      case TINYINT:
+        return value.byteValueExact();
+      case SMALLINT:
+        return value.shortValueExact();
+      case INTEGER:
+        return value.intValueExact();
+      case BIGINT:
+        return value.longValueExact();
+      case DECIMAL:
+        // A JavaType DECIMAL (from BigDecimal) has no declared precision or
+        // scale, so any BigDecimal is representable. A SQL DECIMAL must be
+        // able to hold the value without rounding or overflow.
+        return (RelDataTypeFactoryImpl.isJavaType(type)
+            || SqlTypeUtil.canBeRepresentedExactly(value, type)) ? value : null;
+      default:
+        return null;
+      }
+    } catch (ArithmeticException e) {
+      return null;
+    }
+  }
 
-    // Unsupported Arguments
-    return null;
+  /** The runtime represents TIME and TIMESTAMP in milliseconds. */
+  private static int timePrecision(RelDataType type) {
+    final int p = type.getPrecision();
+    return p == RelDataType.PRECISION_NOT_SPECIFIED ? 3 : Math.min(p, 3);
   }
 
 }
