@@ -506,10 +506,35 @@ class ToLogicalConverterTest {
   }
 
   @Test void testWindowExclude() {
-    testWindowExcludeImp("exclude current row", "EXCLUDE CURRENT ROW ");
-    testWindowExcludeImp("exclude group", "EXCLUDE GROUP ");
     testWindowExcludeImp("exclude ties", "EXCLUDE TIES ");
     testWindowExcludeImp("exclude no others", "");
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8052">[CALCITE-8052]
+   * Window aggregates can return incorrect results when EXCLUDE leaves an
+   * empty frame</a>. */
+  @Test void testWindowExcludeEmptyFrame() {
+    final String project =
+        "Project(EXPR$0=[CASE(>($2, 0), CAST($3):DECIMAL(19, 4), null:DECIMAL(19, 4))])\n";
+    for (String exclude : ImmutableList.of("EXCLUDE CURRENT ROW", "EXCLUDE GROUP")) {
+      final String sql = "SELECT sum(\"salary\") over (order by \"hire_date\" "
+          + "rows between unbounded preceding and current row " + exclude
+          + ") FROM \"employee\"";
+      final String window = "Window(window#0=[window(order by [0] rows between"
+          + " UNBOUNDED PRECEDING and CURRENT ROW " + exclude
+          + " aggs [COUNT($1), SUM($1)])])\n";
+      verify(rel(sql),
+          "Enumerable" + project
+              + "  Enumerable" + window
+              + "    JdbcToEnumerableConverter\n"
+              + "      JdbcProject(hire_date=[$9], salary=[$11])\n"
+              + "        JdbcTableScan(table=[[foodmart, employee]])\n",
+          "Logical" + project
+              + "  Logical" + window
+              + "    LogicalProject(hire_date=[$9], salary=[$11])\n"
+              + "      LogicalTableScan(table=[[foodmart, employee]])\n");
+    }
   }
 
   @Test void testTableModify() {

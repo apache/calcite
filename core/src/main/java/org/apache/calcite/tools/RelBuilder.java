@@ -5274,7 +5274,7 @@ public class RelBuilder {
           new RexCallBinding(getTypeFactory(), op, operands,
               ImmutableList.of()) {
             @Override public boolean hasEmptyGroup() {
-              return !SqlWindow.isAlwaysNonEmpty(lowerBound, upperBound);
+              return !SqlWindow.isAlwaysNonEmpty(lowerBound, upperBound, exclude);
             }
 
             @Override public RelDataType getCollationType() {

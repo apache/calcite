@@ -44,6 +44,7 @@ import org.apache.calcite.rex.RexSlot;
 import org.apache.calcite.rex.RexWindowBound;
 import org.apache.calcite.rex.RexWindowExclusion;
 import org.apache.calcite.sql.SqlAggFunction;
+import org.apache.calcite.sql.SqlWindow;
 import org.apache.calcite.sql.parser.SqlParserPos;
 import org.apache.calcite.util.ImmutableBitSet;
 import org.apache.calcite.util.ImmutableIntList;
@@ -450,16 +451,12 @@ public abstract class Window extends SingleRel implements Hintable {
      * For instance sum(non-nullable) over (empty window) is NULL.
      *
      * @return true when the window is non-empty
-     * @see org.apache.calcite.sql.SqlWindow#isAlwaysNonEmpty()
+     * @see SqlWindow#isAlwaysNonEmpty()
      * @see org.apache.calcite.sql.SqlOperatorBinding#hasEmptyGroup()
      * @see org.apache.calcite.sql.validate.SqlValidatorImpl#resolveWindow(org.apache.calcite.sql.SqlNode, org.apache.calcite.sql.validate.SqlValidatorScope)
      */
     public boolean isAlwaysNonEmpty() {
-      int lowerKey = lowerBound.getOrderKey();
-      int upperKey = upperBound.getOrderKey();
-      return lowerKey > -1 && lowerKey <= upperKey
-            && (exclude == RexWindowExclusion.EXCLUDE_NO_OTHER
-               || exclude == RexWindowExclusion.EXCLUDE_TIES);
+      return SqlWindow.isAlwaysNonEmpty(lowerBound, upperBound, exclude);
     }
 
     /**

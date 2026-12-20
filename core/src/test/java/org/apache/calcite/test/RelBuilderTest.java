@@ -64,6 +64,7 @@ import org.apache.calcite.rex.RexNode;
 import org.apache.calcite.rex.RexNodeAndFieldIndex;
 import org.apache.calcite.rex.RexSubQuery;
 import org.apache.calcite.rex.RexWindowBounds;
+import org.apache.calcite.rex.RexWindowExclusion;
 import org.apache.calcite.runtime.CalciteException;
 import org.apache.calcite.schema.SchemaPlus;
 import org.apache.calcite.schema.TableFunction;
@@ -1398,6 +1399,20 @@ public class RelBuilderTest {
         + "x=[SUM($5) OVER (PARTITION BY $7 ORDER BY $7 RANGE 5 PRECEDING)])\n"
         + "  LogicalTableScan(table=[[scott, EMP]])\n";
     assertThat(f.apply(createBuilder()), hasTree(expected));
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8052">[CALCITE-8052]
+   * Window aggregates can return incorrect results when EXCLUDE leaves an
+   * empty frame</a>. */
+  @Test void testProjectOverExcludeNullability() {
+    final RelBuilder b = createBuilder().scan("EMP");
+    final RelBuilder.OverCall over =
+        b.aggregateCall(SqlStdOperatorTable.MAX, b.literal(1)).over().rowsUnbounded();
+    assertThat(over.exclude(RexWindowExclusion.EXCLUDE_CURRENT_ROW)
+        .toRex().getType().isNullable(), is(true));
+    assertThat(over.exclude(RexWindowExclusion.EXCLUDE_TIES)
+        .toRex().getType().isNullable(), is(false));
   }
 
   /** Tests that {@link RelBuilder.AggCall#over()} rejects an aggregate call

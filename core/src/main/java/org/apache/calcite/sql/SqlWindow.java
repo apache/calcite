@@ -21,6 +21,7 @@ import org.apache.calcite.linq4j.Ord;
 import org.apache.calcite.rel.type.RelDataType;
 import org.apache.calcite.rex.RexWindowBound;
 import org.apache.calcite.rex.RexWindowBounds;
+import org.apache.calcite.rex.RexWindowExclusion;
 import org.apache.calcite.sql.parser.SqlParserPos;
 import org.apache.calcite.sql.type.ReturnTypes;
 import org.apache.calcite.sql.type.SqlTypeFamily;
@@ -290,7 +291,15 @@ public class SqlWindow extends SqlCall {
     } else {
       return false;
     }
-    return isAlwaysNonEmpty(lower, upper);
+    return isAlwaysNonEmpty(lower, upper, RexWindowExclusion.create(exclude));
+  }
+
+  /** Returns whether the frame is guaranteed to contain a row after exclusion. */
+  public static boolean isAlwaysNonEmpty(RexWindowBound lower,
+      RexWindowBound upper, RexWindowExclusion exclude) {
+    return isAlwaysNonEmpty(lower, upper)
+        && (exclude == RexWindowExclusion.EXCLUDE_NO_OTHER
+            || exclude == RexWindowExclusion.EXCLUDE_TIES);
   }
 
   public static boolean isAlwaysNonEmpty(RexWindowBound lower,

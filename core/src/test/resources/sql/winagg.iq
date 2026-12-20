@@ -1217,6 +1217,36 @@ order by id;
 
 !ok
 
+# [CALCITE-8052] Window aggregates can return incorrect results when EXCLUDE
+# leaves an empty frame
+# Verified on Postgres and DuckDB.
+select id, max(id) over w as mx, min(id) over w as mn, sum(id) over w as s,
+  count(*) over w as n,
+  max(id) over (order by id range current row exclude group) as g,
+  max(id) over (order by id range current row exclude ties) as t,
+  max(id) over (order by id range current row) as a
+from (values (1), (2)) as t(id)
+window w as (order by id rows unbounded preceding exclude current row)
+order by id;
++----+----+----+---+---+---+---+---+
+| ID | MX | MN | S | N | G | T | A |
++----+----+----+---+---+---+---+---+
+|  1 |    |    |   | 0 |   | 1 | 1 |
+|  2 |  1 |  1 | 1 | 1 |   | 2 | 2 |
++----+----+----+---+---+---+---+---+
+(2 rows)
+
+!ok
+ID INTEGER(10) NOT NULL
+MX INTEGER(10)
+MN INTEGER(10)
+S INTEGER(10)
+N BIGINT(19) NOT NULL
+G INTEGER(10)
+T INTEGER(10) NOT NULL
+A INTEGER(10) NOT NULL
+!type
+
 # [CALCITE-6442] Support FILTER clause with window functions
 # The following 4 tests are related to this issue.
 # Results were validated on Postgres.
