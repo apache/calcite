@@ -2507,6 +2507,19 @@ class RexProgramTest extends RexProgramTestBase {
   }
 
   /** Unit test for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8050">[CALCITE-8050]
+   * RexSimplify.simplifyComparison leaves a comparison with a NULL literal
+   * when an operand simplifies to NULL</a>. */
+  @Test void testSimplifyComparisonWithOperandSimplifiedToNull() {
+    final RexNode k = vInt();
+    final RexNode y = vIntNotNull();
+    // (CASE WHEN -1 >= 1 AND -1 <= k THEN 0 END) < y; the CASE simplifies to NULL
+    final RexNode e =
+        lt(case_(and(ge(literal(-1), literal(1)), le(literal(-1), k)), literal(0), nullInt), y);
+    checkSimplify2(e, "null:BOOLEAN", "false");
+  }
+
+  /** Unit test for
    * <a href="https://issues.apache.org/jira/browse/CALCITE-4352">[CALCITE-4352]
    * OR simplification incorrectly loses term</a>. */
   @Test void testSimplifyAndIsNotNull() {

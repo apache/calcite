@@ -846,17 +846,16 @@ public class RexSimplify {
       }
     }
 
-    RexNode node = simplifyComparisonWithNull(e, unknownAs);
-    if (node instanceof RexLiteral) {
-      return node;
-    }
-
     // If none of the arguments were simplified, return the call unchanged.
     final RexNode e2;
     if (operands.equals(e.operands)) {
       e2 = e;
     } else {
       e2 = rexBuilder.makeCall(e.getParserPosition(), e.op, operands);
+    }
+    RexNode node = simplifyComparisonWithNull(e2, unknownAs);
+    if (node instanceof RexLiteral) {
+      return node;
     }
     return simplifyUsingPredicates(e2, clazz, unknownAs);
   }
