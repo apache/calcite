@@ -654,10 +654,17 @@ public abstract class ReduceExpressionsRule<C extends ReduceExpressionsRule.Conf
         final ImmutableBitSet keys = keyBuilder.build();
         reduced |= keys.cardinality() != group.keys.cardinality();
 
+        // A RANGE frame with an offset bound (e.g. RANGE BETWEEN 1 FOLLOWING
+        // AND 2 FOLLOWING) computes its bounds from the value of the ORDER BY
+        // key. Keep the key, even if it is constant: if all rows have key 10,
+        // the frame of each row is the rows with key 11 or 12, so it is empty.
+        final boolean rangeWithOffset = !group.isRows
+            && (group.lowerBound.getOffset() != null
+                || group.upperBound.getOffset() != null);
         final List<RelFieldCollation> collationsList = group.orderKeys
             .getFieldCollations().stream()
-            .filter(fc ->
-                !predicates.constantMap.containsKey(
+            .filter(fc -> rangeWithOffset
+                || !predicates.constantMap.containsKey(
                     rexBuilder.makeInputRef(window.getInput(),
                         fc.getFieldIndex())))
             .collect(Collectors.toList());

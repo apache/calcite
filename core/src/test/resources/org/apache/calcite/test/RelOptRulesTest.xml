@@ -19110,6 +19110,32 @@ LogicalProject(COL1=[SUM(100) OVER (PARTITION BY $7, $5)], COL2=[SUM(100) OVER (
 ]]>
     </Resource>
   </TestCase>
+  <TestCase name="testReduceConstantsWindowRangeOffset">
+    <Resource name="sql">
+      <![CDATA[select empno,
+  count(*) over (partition by deptno order by deptno
+    range between 1 following and 2 following) as c
+from emp where deptno = 10]]>
+    </Resource>
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalProject(EMPNO=[$0], C=[$2])
+  LogicalWindow(window#0=[window(partition {1} order by [1] range between 1 FOLLOWING and 2 FOLLOWING aggs [COUNT()])], constants=[[1, 2]])
+    LogicalProject(EMPNO=[$0], DEPTNO=[$7])
+      LogicalFilter(condition=[=($7, 10)])
+        LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+    <Resource name="planAfter">
+      <![CDATA[
+LogicalProject(EMPNO=[$0], C=[$2])
+  LogicalWindow(window#0=[window(order by [1] range between 1 FOLLOWING and 2 FOLLOWING aggs [COUNT()])], constants=[[1, 2]])
+    LogicalProject(EMPNO=[$0], DEPTNO=[$7])
+      LogicalFilter(condition=[=($7, 10)])
+        LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+  </TestCase>
   <TestCase name="testReduceConstantsWithMultipleOrderByWindow">
     <Resource name="sql">
       <![CDATA[select col1, col2
