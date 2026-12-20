@@ -209,6 +209,12 @@ public class RexImplicationChecker {
       return false;
     }
 
+    // The executor cannot evaluate a sub-query or a correlation variable
+    if (RexUtil.SubQueryFinder.find(second) != null
+        || RexUtil.containsCorrelation(second)) {
+      return false;
+    }
+
     final InputUsageFinder firstUsageFinder = new InputUsageFinder(builder);
     final InputUsageFinder secondUsageFinder = new InputUsageFinder(builder);
 

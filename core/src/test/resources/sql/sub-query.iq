@@ -11809,3 +11809,35 @@ EnumerableSort(sort0=[$2], dir0=[ASC])
           EnumerableTableScan(table=[[scott, EMP]])
 !plan
 !}
+
+# [CALCITE-8049] RexImplicationChecker fails on a predicate that contains a sub-query
+# Result validated with DuckDB, Spark and PostgreSQL
+select count(*) as c from (
+  select distinct ename from (
+    select empno, ename from emp where exists (select 1 from dept) and empno > 1
+    intersect
+    select empno, ename from emp) as n) as m;
++----+
+| C  |
++----+
+| 14 |
++----+
+(1 row)
+
+!ok
+
+# As above, but the predicate uses a column of the outer query instead of a sub-query.
+# Result validated with DuckDB and PostgreSQL
+select dname from dept as d where exists (
+  select distinct ename from (
+    select empno, ename from emp where d.dname = 'SALES' and empno > 1
+    intersect
+    select empno, ename from emp) as n);
++-------+
+| DNAME |
++-------+
+| SALES |
++-------+
+(1 row)
+
+!ok
