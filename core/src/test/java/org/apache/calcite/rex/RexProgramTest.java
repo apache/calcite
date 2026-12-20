@@ -4341,6 +4341,48 @@ class RexProgramTest extends RexProgramTestBase {
     assertThat(s3.getType().isNullable(), is(true));
   }
 
+  /** Simplifies a BOOLEAN NOT NULL expression and checks that the result is
+   * not NULL for the given values, unless its type is nullable. */
+  private void checkSimplifyIsNotNull(RexNode e, RexUnknownAs unknownAs,
+      Map<RexNode, Comparable> values) {
+    assertThat(e.getType().isNullable(), is(false));
+    final RexNode simplified = simplify.simplifyUnknownAs(e, unknownAs);
+    final Comparable value = RexInterpreter.evaluate(simplified, values);
+    assertThat(simplified + " : " + simplified.getType().getFullTypeString()
+            + " evaluates to " + value,
+        simplified.getType().isNullable() || value != NullSentinel.INSTANCE,
+        is(true));
+  }
+
+  /** Test case for <a href="https://issues.apache.org/jira/browse/CALCITE-8047">[CALCITE-8047]
+   * RexSimplify casts a nullable BOOLEAN to BOOLEAN NOT NULL when it simplifies
+   * a boolean CASE with UNKNOWN as FALSE</a>. */
+  @Test void testSimplifyBooleanCaseCastsToNotNull() {
+    final RexNode b = vBool();
+    final RexNode v = vIntNotNull();
+    final RexNode negative = lt(v, literal(0));
+    // b = NULL, v = -1
+    final Map<RexNode, Comparable> values =
+        ImmutableMap.of(b, NullSentinel.INSTANCE, v, BigDecimal.valueOf(-1));
+    // CASE WHEN b THEN v < 0 ELSE FALSE END
+    final RexNode elseFalse = case_(b, negative, falseLiteral);
+    // CASE WHEN b THEN v < 0 ELSE TRUE END
+    final RexNode elseTrue = case_(b, negative, trueLiteral);
+
+    // CASE WHEN v < 0 THEN elseFalse ELSE FALSE END
+    checkSimplifyIsNotNull(case_(negative, elseFalse, falseLiteral),
+        RexUnknownAs.FALSE, values);
+    // CASE WHEN v < 0 THEN elseTrue ELSE TRUE END
+    checkSimplifyIsNotNull(case_(negative, elseTrue, trueLiteral),
+        RexUnknownAs.TRUE, values);
+    // CASE WHEN TRUE THEN elseFalse ELSE FALSE END; only one branch is left
+    checkSimplifyIsNotNull(case_(trueLiteral, elseFalse, falseLiteral),
+        RexUnknownAs.FALSE, values);
+    // CASE WHEN TRUE THEN elseTrue ELSE TRUE END; only one branch is left
+    checkSimplifyIsNotNull(case_(trueLiteral, elseTrue, trueLiteral),
+        RexUnknownAs.TRUE, values);
+  }
+
   @Test void testSimplifyNot() {
     // "NOT(NOT(x))" => "x"
     checkSimplify(not(not(vBool())), "?0.bool0");

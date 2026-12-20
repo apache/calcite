@@ -1402,6 +1402,30 @@ public class RexSimplify {
     }
   }
 
+  /** Converts a CASE branch value that was simplified with {@code unknownAs}
+   * to the type of the CASE.
+   *
+   * <p>A BOOLEAN value simplified with UNKNOWN as FALSE may be NULL where the
+   * original value was FALSE, so a cast to BOOLEAN NOT NULL would keep the
+   * NULL. IS TRUE gives the original value. Likewise, IS NOT FALSE for UNKNOWN
+   * as TRUE. */
+  private RexNode convertCaseValue(SqlParserPos pos, RelDataType caseType,
+      RexNode value, RexUnknownAs unknownAs) {
+    if (caseType.getSqlTypeName() == SqlTypeName.BOOLEAN
+        && !caseType.isNullable()
+        && value.getType().isNullable()) {
+      switch (unknownAs) {
+      case FALSE:
+        return isTrue(value);
+      case TRUE:
+        return isNotFalse(value);
+      default:
+        break;
+      }
+    }
+    return rexBuilder.makeAbstractCast(pos, caseType, value, false);
+  }
+
   private RexNode simplifyCase(RexCall call, RexUnknownAs unknownAs) {
     List<CaseBranch> inputBranches =
         CaseBranch.fromCaseOperands(rexBuilder, new ArrayList<>(call.getOperands()));
@@ -1476,7 +1500,7 @@ public class RexSimplify {
       if (sameTypeOrNarrowsNullability(caseType, value.getType())) {
         return value;
       } else {
-        return rexBuilder.makeAbstractCast(call.getParserPosition(), caseType, value, false);
+        return convertCaseValue(call.getParserPosition(), caseType, value, unknownAs);
       }
     }
 
@@ -1765,7 +1789,7 @@ public class RexSimplify {
   }
 
   private @Nullable RexNode simplifyBooleanCase(RexBuilder rexBuilder,
-      List<CaseBranch> inputBranches, @SuppressWarnings("unused") RexUnknownAs unknownAs,
+      List<CaseBranch> inputBranches, RexUnknownAs unknownAs,
       RelDataType branchType) {
     RexNode result;
 
@@ -1781,7 +1805,9 @@ public class RexSimplify {
       final RexNode cond = isTrue(branch.cond);
       final RexNode value;
       if (!branchType.equals(branch.value.getType())) {
-        value = rexBuilder.makeAbstractCast(branchType, branch.value, false);
+        value =
+            convertCaseValue(SqlParserPos.ZERO, branchType, branch.value,
+                unknownAs);
       } else {
         value = branch.value;
       }
