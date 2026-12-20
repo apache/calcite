@@ -1196,6 +1196,27 @@ order by 1;
 
 !ok
 
+# [CALCITE-8051] EnumerableWindow can incorrectly reuse aggregate results with EXCLUDE
+# Verified on Postgres and DuckDB.
+select id, max(x) over w as m, count(x) over w as n,
+  max(x) over (order by k range current row exclude ties) as t,
+  max(x) over (order by k rows between unbounded preceding
+    and unbounded following exclude group) as g,
+  max(x) over (order by k range current row exclude no others) as a
+from (values (1, 7, cast(null as integer)), (2, 7, 4), (3, 8, 9)) as t(id, k, x)
+window w as (order by k range current row exclude current row)
+order by id;
++----+---+---+---+---+---+
+| ID | M | N | T | G | A |
++----+---+---+---+---+---+
+|  1 | 4 | 1 |   | 9 | 4 |
+|  2 |   | 0 | 4 | 9 | 4 |
+|  3 |   | 0 | 9 | 4 | 9 |
++----+---+---+---+---+---+
+(3 rows)
+
+!ok
+
 # [CALCITE-6442] Support FILTER clause with window functions
 # The following 4 tests are related to this issue.
 # Results were validated on Postgres.

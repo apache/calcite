@@ -414,14 +414,18 @@ public class EnumerableWindow extends Window implements EnumerableRel {
           ? Expressions.constant(false)
           : Expressions.notEqual(startX, prevStart);
 
-      Expression isExcluding =
-          Expressions.constant(group.exclude != RexWindowExclusion.EXCLUDE_NO_OTHER);
-
-      // If there's exclude clause we need to recompute the window every time, as rows can affect
-      // differently for the same frame.
+      // CURRENT ROW and TIES depend on the row, GROUP only on its peer group.
+      Expression previous = Expressions.subtract(i_, Expressions.constant(1));
+      Expression exclusionChanged =
+          group.exclude == RexWindowExclusion.EXCLUDE_GROUP
+              ? Expressions.orElse(Expressions.equal(i_, minX),
+                  areNotPeers(comparator_, rows_, i_, previous))
+              : Expressions.constant(group.exclude != RexWindowExclusion.EXCLUDE_NO_OTHER);
+      Expression startOrExclusionChanged =
+          builder4.append("startOrExclusionChanged",
+              Expressions.foldOr(Arrays.asList(lowerBoundCanChange, exclusionChanged)));
       Expression needRecomputeWindow =
-          Expressions.orElse(Expressions.orElse(isExcluding, lowerBoundCanChange),
-              Expressions.lessThan(endX, prevEnd));
+          Expressions.orElse(startOrExclusionChanged, Expressions.lessThan(endX, prevEnd));
 
       BlockStatement resetWindowState = builder6.toBlock();
       if (resetWindowState.statements.size() == 1) {
@@ -496,7 +500,7 @@ public class EnumerableWindow extends Window implements EnumerableRel {
               true)) {
         builder4.add(
             Expressions.ifThen(
-                Expressions.orElse(lowerBoundCanChange,
+                Expressions.orElse(startOrExclusionChanged,
                     Expressions.notEqual(endX, prevEnd)),
                 builder5.toBlock()));
       }
@@ -539,6 +543,13 @@ public class EnumerableWindow extends Window implements EnumerableRel {
     return implementor.result(inputPhysType, builder.toBlock());
   }
 
+  private static Expression areNotPeers(Expression comparator, Expression rows,
+      Expression left, Expression right) {
+    return Expressions.notEqual(Expressions.constant(0),
+        Expressions.call(comparator, BuiltInMethod.COMPARATOR_COMPARE.method,
+            Expressions.arrayIndex(rows, left), Expressions.arrayIndex(rows, right)));
+  }
+
   private static Statement buildExcludeGuard(Group group, Expression comparator,
       ParameterExpression currentRow,
       DeclarationStatement jDecl, Expression rows, BlockStatement forBlock) {
@@ -546,17 +557,11 @@ public class EnumerableWindow extends Window implements EnumerableRel {
       return Expressions.ifThen(Expressions.notEqual(currentRow, jDecl.parameter), forBlock);
     } else if (group.exclude == RexWindowExclusion.EXCLUDE_GROUP) {
       return Expressions.ifThen(
-          Expressions.notEqual(Expressions.constant(0),
-              Expressions.call(comparator, BuiltInMethod.COMPARATOR_COMPARE.method,
-                  Expressions.arrayIndex(rows, currentRow),
-                  Expressions.arrayIndex(rows, jDecl.parameter))), forBlock);
+          areNotPeers(comparator, rows, currentRow, jDecl.parameter), forBlock);
     } else if (group.exclude == RexWindowExclusion.EXCLUDE_TIES) {
       return Expressions.ifThen(
           Expressions.or(Expressions.equal(currentRow, jDecl.parameter),
-              Expressions.notEqual(Expressions.constant(0),
-                  Expressions.call(comparator, BuiltInMethod.COMPARATOR_COMPARE.method,
-                      Expressions.arrayIndex(rows, currentRow),
-                      Expressions.arrayIndex(rows, jDecl.parameter)))), forBlock);
+              areNotPeers(comparator, rows, currentRow, jDecl.parameter)), forBlock);
     } else {
       return forBlock;
     }
