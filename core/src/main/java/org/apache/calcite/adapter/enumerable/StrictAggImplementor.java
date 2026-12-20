@@ -22,7 +22,6 @@ import org.apache.calcite.linq4j.tree.Expression;
 import org.apache.calcite.linq4j.tree.Expressions;
 import org.apache.calcite.linq4j.tree.ParameterExpression;
 import org.apache.calcite.linq4j.tree.Primitive;
-import org.apache.calcite.rel.type.RelDataType;
 import org.apache.calcite.rex.RexNode;
 
 import java.lang.reflect.Type;
@@ -38,7 +37,6 @@ import java.util.List;
  */
 public abstract class StrictAggImplementor implements AggImplementor {
   private boolean needTrackEmptySet;
-  private boolean trackNullsPerRow;
   private int stateSize;
 
   protected boolean nonDefaultOnEmptySet(AggContext info) {
@@ -63,22 +61,10 @@ public abstract class StrictAggImplementor implements AggImplementor {
     if (!needTrackEmptySet) {
       return subState;
     }
-    final boolean hasNullableArgs = anyNullable(info.parameterRelTypes());
-    trackNullsPerRow = !(info instanceof WinAggContext) || hasNullableArgs;
-
     List<Type> res = new ArrayList<>(subState.size() + 1);
     res.addAll(subState);
-    res.add(boolean.class); // has not nulls
+    res.add(boolean.class); // Whether a row contributed to the aggregate.
     return res;
-  }
-
-  private static boolean anyNullable(List<? extends RelDataType> types) {
-    for (RelDataType type : types) {
-      if (type.isNullable()) {
-        return true;
-      }
-    }
-    return false;
   }
 
   public List<Type> getNotNullState(AggContext info) {
@@ -89,7 +75,7 @@ public abstract class StrictAggImplementor implements AggImplementor {
   }
 
   @Override public final void implementReset(AggContext info, AggResetContext reset) {
-    if (trackNullsPerRow) {
+    if (needTrackEmptySet) {
       List<Expression> acc = reset.accumulator();
       Expression flag = acc.get(acc.size() - 1);
       BlockBuilder block = reset.currentBlock();
@@ -136,7 +122,7 @@ public abstract class StrictAggImplementor implements AggImplementor {
         argsNotNull
         ? add.currentBlock()
         : new BlockBuilder(true, add.currentBlock());
-    if (trackNullsPerRow) {
+    if (needTrackEmptySet) {
       List<Expression> acc = add.accumulator();
       thenBlock.add(
           Expressions.statement(
@@ -175,10 +161,7 @@ public abstract class StrictAggImplementor implements AggImplementor {
     result.exitBlock();
     thenBlock.add(Expressions.statement(Expressions.assign(res, nonNull)));
     BlockStatement thenBranch = thenBlock.toBlock();
-    Expression seenNotNullRows =
-        trackNullsPerRow
-        ? acc.get(acc.size() - 1)
-        : ((WinAggResultContext) result).hasRows();
+    Expression seenNotNullRows = acc.get(acc.size() - 1);
 
     if (thenBranch.statements.size() == 1) {
       return Expressions.condition(seenNotNullRows,
