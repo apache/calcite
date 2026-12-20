@@ -536,4 +536,39 @@ select coalesce(t.r, ROW(9, 9)) as v from (select ROW(1, 2) as r) as t;
 
 !ok
 
+# [CALCITE-4498] CASE with a NULL branch and ROW branches derives a field type
+# that is too narrow.
+# The field of C must hold both 1.5 and 100.
+# Result validated with DuckDB 2.0.0 and Spark 3.5.9.
+select x, case when x = 10 then null
+               when x = 20 then row(1.5)
+               else row(100) end as c
+from (values 10, 20, 30) as t(x);
++----+---------+
+| X  | C       |
++----+---------+
+| 10 |         |
+| 20 | {1.5}   |
+| 30 | {100.0} |
++----+---------+
+(3 rows)
+
+!ok
+
+# As above, but the NULL comes from a CASE without ELSE.
+# Result validated with DuckDB 2.0.0 and Spark 3.5.9.
+select x, case when x = 20 then row(1.5)
+               when x = 30 then row(100) end as c
+from (values 10, 20, 30) as t(x);
++----+---------+
+| X  | C       |
++----+---------+
+| 10 |         |
+| 20 | {1.5}   |
+| 30 | {100.0} |
++----+---------+
+(3 rows)
+
+!ok
+
 # End struct.iq

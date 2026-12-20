@@ -216,24 +216,33 @@ public abstract class RelDataTypeFactoryImpl implements RelDataTypeFactory {
 
   protected @Nullable RelDataType leastRestrictiveStructuredType(
       final List<RelDataType> types) {
-    final RelDataType type0 = types.get(0);
-    // precheck that fieldCount is present
-    if (!type0.isStruct()) {
-      return null;
-    }
-    final int fieldCount = type0.getFieldCount();
-
-    // precheck that all types are structs with same number of fields
-    // and register desired nullability for the result
+    // Filter out NULL types; they only affect nullability, not the field types.
+    // E.g., leastRestrictive(NULL, ROW(CHAR(3)), ROW(CHAR(1))) should yield
+    // ROW(CHAR(3)) nullable.
+    final List<RelDataType> nonNullTypes = new ArrayList<>();
     boolean isNullable = false;
     for (RelDataType type : types) {
+      if (type.getSqlTypeName() == SqlTypeName.NULL) {
+        isNullable = true;
+        continue;
+      }
       if (!type.isStruct()) {
         return null;
       }
-      if (type.getFieldList().size() != fieldCount) {
+      nonNullTypes.add(type);
+      isNullable |= type.isNullable();
+    }
+    if (nonNullTypes.isEmpty()) {
+      return null;
+    }
+
+    // precheck that all types have the same number of fields
+    final RelDataType type0 = nonNullTypes.get(0);
+    final int fieldCount = type0.getFieldCount();
+    for (RelDataType type : nonNullTypes) {
+      if (type.getFieldCount() != fieldCount) {
         return null;
       }
-      isNullable |= type.isNullable();
     }
 
     // recursively compute column-wise least restrictive
@@ -246,7 +255,8 @@ public abstract class RelDataTypeFactoryImpl implements RelDataTypeFactory {
 
       RelDataType type =
           leastRestrictive(
-              Util.transform(types, t -> t.getFieldList().get(k).getType()));
+              Util.transform(nonNullTypes,
+                  t -> t.getFieldList().get(k).getType()));
       if (type == null) {
         return null;
       }
