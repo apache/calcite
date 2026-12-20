@@ -5650,6 +5650,23 @@ class RelOptRulesTest extends RelOptTestBase {
         .check();
   }
 
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8046">[CALCITE-8046]
+   * WindowReduceExpressionsRule removes a constant ORDER BY key that is needed
+   * by a RANGE frame</a>. The rule removes the constant PARTITION BY key, but
+   * keeps the constant ORDER BY key, because the RANGE bounds are offsets from
+   * its value. */
+  @Test void testReduceConstantsWindowRangeOffset() {
+    final String sql = "select empno,\n"
+        + "  count(*) over (partition by deptno order by deptno\n"
+        + "    range between 1 following and 2 following) as c\n"
+        + "from emp where deptno = 10";
+    sql(sql)
+        .withPreRule(CoreRules.PROJECT_TO_LOGICAL_PROJECT_AND_WINDOW)
+        .withRule(CoreRules.WINDOW_REDUCE_EXPRESSIONS)
+        .check();
+  }
+
   @Test void testProjectOverWithAvg() {
     final String sql = "select avg(sal) over (order by empno rows 3 preceding) from emp";
 

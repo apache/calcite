@@ -1746,4 +1746,27 @@ from (values (1, 3e0), (3, cast('NaN' as double)), (2, 4e0)) as t(k, v);
 
 !set hep-rules original
 
+# [CALCITE-8046] WindowReduceExpressionsRule removes a constant ORDER BY key
+# that is needed by a RANGE frame
+!set hep-rules "
++PROJECT_TO_LOGICAL_PROJECT_AND_WINDOW,
++WINDOW_REDUCE_EXPRESSIONS"
+
+# All rows have DEPTNO = 10, so no row has DEPTNO between 11 and 12.
+# Result validated with Postgres 14.13 and DuckDB 2.0.0.
+select empno, count(*) over (order by deptno range between 1 following and 2 following) as c
+from emp where deptno = 10;
++-------+---+
+| EMPNO | C |
++-------+---+
+|  7782 | 0 |
+|  7839 | 0 |
+|  7934 | 0 |
++-------+---+
+(3 rows)
+
+!ok
+
+!set hep-rules original
+
 # End winagg.iq
