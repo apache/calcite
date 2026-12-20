@@ -33,16 +33,21 @@ import org.apache.calcite.rex.RexLiteral;
 import org.apache.calcite.rex.RexNode;
 import org.apache.calcite.rex.RexSimplify;
 import org.apache.calcite.rex.RexUtil;
+import org.apache.calcite.schema.SchemaPlus;
 import org.apache.calcite.sql.fun.SqlStdOperatorTable;
+import org.apache.calcite.tools.Frameworks;
+import org.apache.calcite.tools.RelBuilder;
 import org.apache.calcite.util.Pair;
 
 import com.google.common.collect.ImmutableList;
 
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 import static org.hamcrest.CoreMatchers.equalTo;
 import static org.hamcrest.CoreMatchers.notNullValue;
@@ -2109,6 +2114,46 @@ public class MaterializedViewSubstitutionVisitorTest {
       final RexNode simple = simplify.simplifyUnknownAsFalse(e);
       assertThat(simple, hasToString(s));
     }
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8033">[CALCITE-8033]
+   * SubstitutionVisitor.go() loops forever when
+   * AggregateOnCalcToAggregateUnifyRule fails after calling permute</a>. */
+  @Test @Timeout(value = 10, unit = TimeUnit.SECONDS,
+      threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+  void testAggregateOnCalcFailedMatchTerminates() {
+    final SchemaPlus root = Frameworks.createRootSchema(true);
+    final SchemaPlus hr =
+        root.add(
+            "hr", new ReflectiveSchemaWithoutRowCount(
+                new MaterializationTest.HrFKUKSchema()));
+    final RelBuilder b =
+        RelBuilder.create(Frameworks.newConfigBuilder().defaultSchema(hr).build());
+
+    // View: SELECT deptno, name, SUM(salary) FROM emps GROUP BY deptno, name
+    final RelNode target = b.scan("emps")
+        .aggregate(b.groupKey("deptno", "name"), b.sum(b.field("salary")))
+        .build();
+    // Query: SELECT deptno, MAX(salary) FROM emps
+    //        WHERE name = 'Bill' GROUP BY deptno
+    final RelNode query = b.scan("emps")
+        .filter(b.equals(b.field("name"), b.literal("Bill")))
+        .aggregate(b.groupKey("deptno"), b.max(b.field("salary")))
+        .build();
+
+    final HepProgram program = new HepProgramBuilder()
+        .addRuleInstance(CoreRules.FILTER_TO_CALC)
+        .build();
+    final HepPlanner planner = new HepPlanner(program);
+    planner.setRoot(query);
+    final RelNode queryCalc = planner.findBestExp();
+
+    // MAX(salary) cannot be derived from the view, so no substitution is
+    // expected. Before the fix, go() never returned.
+    final List<RelNode> substitutes =
+        new SubstitutionVisitor(target, queryCalc).go(target);
+    assertTrue(substitutes.isEmpty());
   }
 
 }
