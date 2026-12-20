@@ -325,6 +325,34 @@ class SqlTypeFactoryTest {
     assertThat(leastRestrictive.isNullable(), is(true));
   }
 
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-4498">[CALCITE-4498]
+   * CASE with a NULL branch and ROW branches derives a field type that is too
+   * narrow</a>. */
+  @Test void testLeastRestrictiveForStructsWithNull() {
+    SqlTypeFixture f = new SqlTypeFixture();
+    // Simulates: CASE WHEN ... THEN ROW('abc') WHEN ... THEN ROW('d') END
+    final RelDataType withoutNull =
+        f.typeFactory.leastRestrictive(
+            Lists.newArrayList(f.structOfChar10, f.structOfChar1));
+    // The field gets the wider type, CHAR(10)
+    assertThat(withoutNull.getFieldList().get(0).getType(), is(f.sqlChar10));
+    // Adding a NULL branch, in any position, only makes the result nullable
+    final RelDataType expected =
+        f.typeFactory.createTypeWithNullability(withoutNull, true);
+    final List<List<RelDataType>> typeLists =
+        ImmutableList.of(
+            ImmutableList.of(f.sqlNull, f.structOfChar10, f.structOfChar1),
+            ImmutableList.of(f.structOfChar10, f.sqlNull, f.structOfChar1),
+            ImmutableList.of(f.structOfChar10, f.structOfChar1, f.sqlNull));
+    for (List<RelDataType> types : typeLists) {
+      final RelDataType leastRestrictive = f.typeFactory.leastRestrictive(types);
+      assertThat(leastRestrictive, notNullValue());
+      assertThat(leastRestrictive.getFullTypeString(),
+          is(expected.getFullTypeString()));
+    }
+  }
+
   @Test void testLeastRestrictiveForImpossibleWithArray() {
     SqlTypeFixture f = new SqlTypeFixture();
     RelDataType leastRestrictive =

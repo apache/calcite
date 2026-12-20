@@ -84,6 +84,14 @@ class SqlTypeFixture {
       nullable(typeFactory.createMapType(sqlChar10, sqlChar10));
   final RelDataType mapSqlChar1 =
       notNullable(typeFactory.createMapType(sqlChar1, sqlChar1));
+  final RelDataType structOfChar10 =
+      notNullable(
+          typeFactory.createStructType(
+              ImmutableList.of(sqlChar10), ImmutableList.of("c")));
+  final RelDataType structOfChar1 =
+      notNullable(
+          typeFactory.createStructType(
+              ImmutableList.of(sqlChar1), ImmutableList.of("c")));
 
   private RelDataType type(SqlTypeName typeName, int precision) {
     return notNullable(typeFactory.createSqlType(typeName, precision));
