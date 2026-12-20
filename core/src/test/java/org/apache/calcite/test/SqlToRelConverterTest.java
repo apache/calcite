@@ -40,6 +40,7 @@ import org.apache.calcite.rel.externalize.RelXmlWriter;
 import org.apache.calcite.rel.logical.LogicalAsofJoin;
 import org.apache.calcite.rel.logical.LogicalCalc;
 import org.apache.calcite.rel.logical.LogicalFilter;
+import org.apache.calcite.rel.logical.LogicalProject;
 import org.apache.calcite.rel.logical.LogicalRepeatUnion;
 import org.apache.calcite.rel.logical.LogicalSort;
 import org.apache.calcite.rel.logical.LogicalTableModify;
@@ -52,11 +53,15 @@ import org.apache.calcite.rex.RexNode;
 import org.apache.calcite.rex.RexShuttle;
 import org.apache.calcite.sql.SqlExplainLevel;
 import org.apache.calcite.sql.SqlKind;
+import org.apache.calcite.sql.SqlSelect;
 import org.apache.calcite.sql.fun.SqlLibrary;
+import org.apache.calcite.sql.parser.SqlParseException;
+import org.apache.calcite.sql.test.SqlTestFactory;
 import org.apache.calcite.sql.type.SqlTypeName;
 import org.apache.calcite.sql.validate.SqlConformance;
 import org.apache.calcite.sql.validate.SqlConformanceEnum;
 import org.apache.calcite.sql.validate.SqlDelegatingConformance;
+import org.apache.calcite.sql.validate.SqlValidator;
 import org.apache.calcite.sql.validate.SqlValidatorUtil;
 import org.apache.calcite.sql.validate.implicit.TypeCoercionImpl;
 import org.apache.calcite.test.catalog.MockCatalogReaderExtended;
@@ -88,6 +93,8 @@ import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.hasToString;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+
+import static java.util.Objects.requireNonNull;
 
 /**
  * Unit test for {@link org.apache.calcite.sql2rel.SqlToRelConverter}.
@@ -2719,6 +2726,96 @@ class SqlToRelConverterTest extends SqlToRelTestBase {
         + "where exists (select 1 from emp e\n"
         + "  where e.deptno = t.deptno and e.empno = d.ordinality)";
     sql(sql).withDecorrelate(false).withExpand(false).ok();
+  }
+
+  /** Converts a query with a {@link ShallowNullableTypeFactory}, without
+   * decorrelation and trimming, so that the plan keeps the ROW types. */
+  private RelNode toRelWithShallowNullable(String sql) {
+    return sql(sql)
+        .withFactory(f ->
+            f.withTypeFactoryFactory((conformance, typeSystem) ->
+                new ShallowNullableTypeFactory(typeSystem)))
+        .withDecorrelate(false)
+        .withTrim(false)
+        .toRel();
+  }
+
+  /** Validates a query with a {@link ShallowNullableTypeFactory}, and returns
+   * the validator's row type of its FROM clause. */
+  private static RelDataType validatedFromRowType(String sql)
+      throws SqlParseException {
+    final SqlTestFactory factory =
+        SqlTestFactory.INSTANCE.withTypeFactoryFactory(
+            (conformance, typeSystem) ->
+                new ShallowNullableTypeFactory(typeSystem));
+    final SqlValidator validator = factory.createValidator();
+    final SqlSelect select =
+        (SqlSelect) validator.validate(factory.createParser(sql).parseQuery());
+    return validator.getValidatedNodeType(requireNonNull(select.getFrom()));
+  }
+
+  /** Returns the types of the fields of a row type, with their
+   * nullability. */
+  private static List<String> fieldTypes(RelDataType rowType) {
+    return Util.transform(rowType.getFieldList(),
+        field -> field.getType().getFullTypeString());
+  }
+
+  /** Converts {@code a <joinType> JOIN b} with a
+   * {@link ShallowNullableTypeFactory}, and checks the row type of the Join
+   * and of the select list {@code b.r, a.r}. */
+  private void checkOuterJoinTypes(String joinType, String joinRowType,
+      String selectRowType) throws SqlParseException {
+    final String sql = "select b.r, a.r\n"
+        + "from (values (1, row(2, 3))) as a(x, r)\n"
+        + joinType + " join (values (1, row(4, 5))) as b(x, r)\n"
+        + "on a.x = b.x";
+    final RelNode rel = toRelWithShallowNullable(sql);
+    assertThat(rel, instanceOf(LogicalProject.class));
+    final RelDataType join = rel.getInput(0).getRowType();
+    assertThat(join.getFullTypeString(), is(joinRowType));
+    assertThat(rel.getRowType().getFullTypeString(), is(selectRowType));
+    // The validator types the join as a CrossType of its inputs; its fields
+    // have the same types as the fields of the Join
+    assertThat(fieldTypes(validatedFromRowType(sql)), is(fieldTypes(join)));
+  }
+
+  /**
+   * Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8018">[CALCITE-8018]
+   * Add a method to the RelDataTypeFactory to return the null-padded version
+   * of a type</a>.
+   *
+   * <p>An outer join makes the fields of its null-generating side nullable.
+   * {@link ShallowNullableTypeFactory} keeps the fields inside a ROW NOT NULL.
+   * The validator, the Join and the select list must all use this type. */
+  @Test void testOuterJoinUsesCreateTypeWithNullableFields() throws SqlParseException {
+    final String row =
+        "RecordType(INTEGER NOT NULL EXPR$0, INTEGER NOT NULL EXPR$1)";
+    // b is on the null-generating side: b.x and b.r become nullable,
+    // and the fields of b.r stay NOT NULL
+    checkOuterJoinTypes("left",
+        "RecordType(INTEGER NOT NULL X, " + row + " NOT NULL R, "
+            + "INTEGER X0, " + row + " R0) NOT NULL",
+        "RecordType(" + row + " R, " + row + " NOT NULL R0) NOT NULL");
+    // a is on the null-generating side
+    checkOuterJoinTypes("right",
+        "RecordType(INTEGER X, " + row + " R, "
+            + "INTEGER NOT NULL X0, " + row + " NOT NULL R0) NOT NULL",
+        "RecordType(" + row + " NOT NULL R, " + row + " R0) NOT NULL");
+    // a and b are on the null-generating side
+    checkOuterJoinTypes("full",
+        "RecordType(INTEGER X, " + row + " R, "
+            + "INTEGER X0, " + row + " R0) NOT NULL",
+        "RecordType(" + row + " R, " + row + " R0) NOT NULL");
+    // A correlated reference to b.r has the same type as b.r
+    final String lateral = "select t.r\n"
+        + "from (values (1, row(2, 3))) as a(x, r)\n"
+        + "left join (values (1, row(4, 5))) as b(x, r) on a.x = b.x,\n"
+        + "lateral (select b.r from (values 0)) as t(r)";
+    assertThat(
+        toRelWithShallowNullable(lateral).getRowType().getFullTypeString(),
+        is("RecordType(" + row + " R) NOT NULL"));
   }
 
   @Test void testUnnestSubQuery() {

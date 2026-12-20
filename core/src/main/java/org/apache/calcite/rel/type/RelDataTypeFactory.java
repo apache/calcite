@@ -211,6 +211,25 @@ public interface RelDataTypeFactory {
       boolean nullable);
 
   /**
+   * Returns a row type in which all the fields are nullable.
+   *
+   * <p>An outer join uses this method for the type of an input on its
+   * null-generating side. For example, in {@code a LEFT JOIN b} all the
+   * fields of {@code b} become nullable.
+   *
+   * <p>The default implementation calls
+   * {@link #createTypeWithNullability(RelDataType, boolean)}, which also makes
+   * the fields of nested records nullable. Override this method to keep the
+   * nullability of the fields inside a nested record.
+   *
+   * @param rowType a row type
+   * @return the row type with all its fields nullable
+   */
+  default RelDataType createTypeWithNullableFields(RelDataType rowType) {
+    return createTypeWithNullability(rowType, true);
+  }
+
+  /**
    * Creates a type that is the same as another type but with possibly
    * different charset or collation. For types without a concept of charset or
    * collation this function must throw an error.

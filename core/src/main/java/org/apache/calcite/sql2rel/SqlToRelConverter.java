@@ -6263,9 +6263,9 @@ public class SqlToRelConverter {
           int offset = 0;
           for (SqlValidatorNamespace c : ancestorScope1.getChildren()) {
             if (ancestorScope1.isChildNullable(i)) {
-              for (final RelDataTypeField f : c.getRowType().getFieldList()) {
-                builder.add(f.getName(), typeFactory.createTypeWithNullability(f.getType(), true));
-              }
+              builder.addAll(
+                  typeFactory.createTypeWithNullableFields(c.getRowType())
+                      .getFieldList());
             } else {
               builder.addAll(c.getRowType().getFieldList());
             }
@@ -6322,7 +6322,8 @@ public class SqlToRelConverter {
         offset += children.get(j).getRowType().getFieldCount();
       }
       return rexBuilder.makeRangeReference(
-          children.get(index).getRowType(), offset, false);
+          children.get(index).getRowType(), offset,
+          scope.isChildNullable(index));
     }
 
     @Nullable RelDataTypeField getRootField(RexInputRef inputRef) {
