@@ -131,6 +131,7 @@ import static org.apache.calcite.linq4j.tree.ExpressionType.Subtract;
 import static org.apache.calcite.linq4j.tree.ExpressionType.SubtractChecked;
 import static org.apache.calcite.linq4j.tree.ExpressionType.UnaryPlus;
 import static org.apache.calcite.sql.fun.SqlInternalOperators.CYCLE_PATH_CONTAINS;
+import static org.apache.calcite.sql.fun.SqlInternalOperators.JSON_TABLE_ROWS;
 import static org.apache.calcite.sql.fun.SqlInternalOperators.LITERAL_AGG;
 import static org.apache.calcite.sql.fun.SqlInternalOperators.RECURSIVE_PATH_APPEND;
 import static org.apache.calcite.sql.fun.SqlInternalOperators.THROW_UNLESS;
@@ -1224,6 +1225,7 @@ public class RexImpTable implements RexImplementorTable {
           BuiltInMethod.JSON_VALUE_EXPRESSION.method, NullPolicy.STRICT);
       defineReflective(JSON_EXISTS, BuiltInMethod.JSON_EXISTS2.method,
           BuiltInMethod.JSON_EXISTS3.method);
+      defineReflective(JSON_TABLE_ROWS, BuiltInMethod.JSON_TABLE_ROWS.method);
       define(JSON_VALUE,
           new JsonValueImplementor(BuiltInMethod.JSON_VALUE.method));
       define(JSON_QUERY, new JsonQueryImplementor(BuiltInMethod.JSON_QUERY.method));

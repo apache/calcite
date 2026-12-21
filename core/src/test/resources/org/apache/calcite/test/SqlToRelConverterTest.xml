@@ -5335,6 +5335,82 @@ LogicalProject(EXPR$0=[JSON_QUERY($1, 'lax $', FLAG(WITHOUT_ARRAY), FLAG(SqlJson
 ]]>
     </Resource>
   </TestCase>
+  <TestCase name="testJsonTable">
+    <Resource name="sql">
+      <![CDATA[select *
+from json_table('[{"a": 1}]', '$[*]' columns (
+  n for ordinality,
+  a integer path '$.a' default 5 on empty,
+  b varchar(5),
+  c boolean exists path '$.c',
+  d integer exists path 'strict $.d' false on error)) as t]]>
+    </Resource>
+    <Resource name="plan">
+      <![CDATA[
+LogicalProject(N=[$1], A=[JSON_VALUE($0, 'lax $.a', FLAG(DEFAULT), 5, FLAG(ON EMPTY))], B=[JSON_VALUE($0, 'lax $.B')], C=[JSON_EXISTS($0, 'lax $.c')], D=[CASE(JSON_EXISTS($0, 'strict $.d', FLAG(FALSE)), 1, NOT(JSON_EXISTS($0, 'strict $.d', FLAG(FALSE))), 0, null:INTEGER)])
+  Uncollect(withOrdinality=[true], expandStructFields=[false])
+    LogicalProject(ROWS0=[$JSON_TABLE_ROWS('[{"a": 1}]', 'lax $[*]')])
+      LogicalValues(tuples=[[{ 0 }]])
+]]>
+    </Resource>
+  </TestCase>
+  <TestCase name="testJsonTableExistsType">
+    <Resource name="sql">
+      <![CDATA[select *
+from json_table('{}', '$' columns (
+  a varchar(5) exists))]]>
+    </Resource>
+  </TestCase>
+  <TestCase name="testJsonTableLateral">
+    <Resource name="sql">
+      <![CDATA[select dept.deptno, t.a
+from dept, json_table(dept.name, '$' columns (a integer)) as t]]>
+    </Resource>
+    <Resource name="plan">
+      <![CDATA[
+LogicalProject(DEPTNO=[$0], A=[$2])
+  LogicalProject(DEPTNO=[$0], NAME=[$1], A=[$3])
+    LogicalCorrelate(correlation=[$cor0], joinType=[inner], requiredColumns=[{2}])
+      LogicalProject(DEPTNO=[$0], NAME=[$1], $f2=[$JSON_TABLE_ROWS($1, 'lax $')])
+        LogicalTableScan(table=[[CATALOG, SALES, DEPT]])
+      LogicalProject(A=[JSON_VALUE($0, 'lax $.A')])
+        Uncollect(withOrdinality=[true], expandStructFields=[false])
+          LogicalProject(ROWS0=[$cor0.$f2])
+            LogicalValues(tuples=[[{ 0 }]])
+]]>
+    </Resource>
+  </TestCase>
+  <TestCase name="testJsonTableNested">
+    <Resource name="sql">
+      <![CDATA[select *
+from json_table('[]', '$[*]' columns (
+  a integer path '$.a',
+  nested path '$.b[*]' columns (
+    b integer path '$.b',
+    nested path '$.c[*]' columns (
+      c integer path '$'))))]]>
+    </Resource>
+    <Resource name="plan">
+      <![CDATA[
+LogicalProject(A=[JSON_VALUE($0, 'lax $.a')], B=[JSON_VALUE($2, 'lax $.b')], C=[JSON_VALUE($4, 'lax $')])
+  Uncollect(passthrough=[{0, 1, 2, 3}], collectionFields=[{4}], withOrdinality=[true], expandStructFields=[false], isOuter=[true])
+    LogicalProject(ROW0=[$0], ORDINALITY=[$1], $f2=[$2], ORDINALITY0=[$3], $f4=[$JSON_TABLE_ROWS($2, 'lax $.c[*]')])
+      Uncollect(passthrough=[{0, 1}], collectionFields=[{2}], withOrdinality=[true], expandStructFields=[false], isOuter=[true])
+        LogicalProject(ROW0=[$0], ORDINALITY=[$1], $f2=[$JSON_TABLE_ROWS($0, 'lax $.b[*]')])
+          Uncollect(withOrdinality=[true], expandStructFields=[false])
+            LogicalProject(ROWS0=[$JSON_TABLE_ROWS('[]', 'lax $[*]')])
+              LogicalValues(tuples=[[{ 0 }]])
+]]>
+    </Resource>
+  </TestCase>
+  <TestCase name="testJsonTableSiblingNestedPaths">
+    <Resource name="sql">
+      <![CDATA[select *
+from json_table('{}', '$' columns (
+  nested path '$.a' columns (x integer),
+  nested path '$.b' columns (y integer)))]]>
+    </Resource>
+  </TestCase>
   <TestCase name="testJsonType">
     <Resource name="sql">
       <![CDATA[select json_type(ename)

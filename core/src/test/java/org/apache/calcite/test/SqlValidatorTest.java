@@ -11066,6 +11066,167 @@ public class SqlValidatorTest extends SqlValidatorTestCase {
         .fails("UNNEST is only supported with INNER, LEFT, CROSS, or COMMA join, not 'RIGHT'");
   }
 
+  /** Tests the row type of a {@code JSON_TABLE}; see
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-2871">[CALCITE-2871]
+   * Implement JSON_TABLE table function</a>. */
+  @Test void testJsonTable() {
+    // One field per column. All are nullable, except ordinality.
+    sql("select * from json_table('{}', '$' columns (\n"
+        + " n for ordinality,\n"
+        + " a integer path '$.a',\n"
+        + " b varchar(10),\n"
+        + " c boolean exists path '$.c'))")
+        .type("RecordType(INTEGER NOT NULL N, INTEGER A, VARCHAR(10) B, "
+            + "BOOLEAN C) NOT NULL");
+
+    // The alias is optional, and may be followed by a list of column aliases.
+    sql("select t.a from json_table('{}', '$' columns (a integer)) as t")
+        .columnType("INTEGER");
+    sql("select a from json_table('{}', '$' columns (a integer))")
+        .columnType("INTEGER");
+    sql("select t.x from json_table('{}', '$' columns (a integer)) as t (x)")
+        .columnType("INTEGER");
+    sql("select t.a from json_table('{}', '$' columns (a integer)) as t (^x, y^)")
+        .fails("List of column aliases must have same degree as table; "
+            + "table has 1 columns \\('A'\\), whereas alias list has 2 columns");
+    sql("select t.^b^ from json_table('{}', '$' columns (a integer)) as t")
+        .fails("Column 'B' not found in table 'T'");
+
+    // A dynamic parameter is an acceptable first argument.
+    sql("select * from json_table(?, '$' columns (a integer))").ok();
+  }
+
+  /** Tests that the columns of a NESTED PATH clause are included in the row
+   * type, in the order in which they are declared, and are nullable. */
+  @Test void testJsonTableNested() {
+    sql("select * from json_table('{}', '$' columns (\n"
+        + " a integer,\n"
+        + " nested path '$.b[*]' columns (\n"
+        + "  n for ordinality,\n"
+        + "  c integer path '$.c',\n"
+        + "  nested '$.d[*]' columns (e varchar(5))),\n"
+        + " f integer))")
+        .type("RecordType(INTEGER A, INTEGER N, INTEGER C, VARCHAR(5) E, "
+            + "INTEGER F) NOT NULL");
+    sql("select * from json_table('{}', '$' columns (\n"
+        + " n for ordinality,\n"
+        + " nested path '$.b[*]' columns (m for ordinality)))")
+        .type("RecordType(INTEGER NOT NULL N, INTEGER M) NOT NULL");
+  }
+
+  /** Tests that the first argument of {@code JSON_TABLE} can refer to the items
+   * to its left in the FROM clause, but not to those on its right. */
+  @Test void testJsonTableLateral() {
+    sql("select * from dept, json_table(dept.name, '$' "
+        + "columns (a integer path '$.a')) as t")
+        .type("RecordType(INTEGER NOT NULL DEPTNO, VARCHAR(10) NOT NULL NAME, "
+            + "INTEGER A) NOT NULL");
+    sql("select t.a from dept as d, json_table(d.name, '$' "
+        + "columns (a integer)) as t").ok();
+    sql("select d.deptno, t.a from dept as d cross join "
+        + "json_table(d.name, '$' columns (a integer)) as t").ok();
+    sql("select * from dept as d, emp as e, "
+        + "json_table(d.name || e.ename, '$' columns (a integer)) as t").ok();
+
+    // Not visible: an item to the right, or the JSON_TABLE's own alias.
+    sql("select * from json_table(^d^.name, '$' columns (a integer)) as t, "
+        + "dept as d")
+        .fails("Table 'D' not found");
+    sql("select * from dept as d, json_table(^t^.a, '$' "
+        + "columns (a integer)) as t")
+        .fails("Table 'T' not found");
+    sql("select * from dept, json_table(dept.^nosuch^, '$' "
+        + "columns (a integer)) as t")
+        .fails("Column 'NOSUCH' not found in table 'DEPT'");
+  }
+
+  /** Tests the join types with which {@code JSON_TABLE} can be used. It is
+   * implicitly lateral, so it can be the right side of an INNER, LEFT, CROSS
+   * or comma join, as {@code UNNEST} can. */
+  @Test void testJsonTableJoinType() {
+    final String jt = "json_table(dept.name, '$' columns (a integer)) as t";
+    sql("select * from dept inner join " + jt + " on true").ok();
+    sql("select * from dept left join " + jt + " on true").ok();
+    sql("select * from dept cross join " + jt).ok();
+    sql("select * from dept, " + jt).ok();
+    sql("select * from dept right ^join^ " + jt + " on true")
+        .fails("JSON_TABLE is only supported with INNER, LEFT, CROSS, or "
+            + "COMMA join, not 'RIGHT'");
+    sql("select * from dept full ^join^ " + jt + " on true")
+        .fails("JSON_TABLE is only supported with INNER, LEFT, CROSS, or "
+            + "COMMA join, not 'FULL'");
+
+    // On the right side of a LEFT join, all columns are nullable, even an
+    // ordinality column.
+    sql("select * from dept inner join json_table(dept.name, '$' "
+        + "columns (n for ordinality)) as t on true")
+        .type("RecordType(INTEGER NOT NULL DEPTNO, VARCHAR(10) NOT NULL NAME, "
+            + "INTEGER NOT NULL N) NOT NULL");
+    sql("select * from dept left join json_table(dept.name, '$' "
+        + "columns (n for ordinality)) as t on true")
+        .type("RecordType(INTEGER NOT NULL DEPTNO, VARCHAR(10) NOT NULL NAME, "
+            + "INTEGER N) NOT NULL");
+
+    // JSON_TABLE can be on the left of a join.
+    sql("select * from json_table('{}', '$' columns (a integer)) as t, dept")
+        .ok();
+  }
+
+  /** Tests the validation of the column definitions of
+   * {@code JSON_TABLE}. */
+  @Test void testJsonTableInvalid() {
+    // The first argument must be a character string.
+    sql("select * from json_table(^1^, '$' columns (a integer))")
+        .fails("The first argument of JSON_TABLE must be a character string, "
+            + "not 'INTEGER'");
+
+    // Column names must be unique, including those in NESTED clauses.
+    sql("select * from json_table('{}', '$' columns (a integer, ^a^ varchar(10)))")
+        .fails("Duplicate column name 'A' in output");
+    sql("select * from json_table('{}', '$' columns (\n"
+        + " a integer,\n"
+        + " nested path '$.b' columns (^a^ integer)))")
+        .fails("Duplicate column name 'A' in output");
+    sql("select * from json_table('{}', '$' columns (\n"
+        + " n for ordinality, ^n^ for ordinality))")
+        .fails("Duplicate column name 'N' in output");
+
+    // Each of ON EMPTY and ON ERROR may be specified at most once, but they
+    // may be in either order.
+    sql("select * from json_table('{}', '$' columns (\n"
+        + " ^a^ integer path '$.a' null on empty error on empty))")
+        .fails("JSON_TABLE column 'A' has more than one ON EMPTY clause");
+    sql("select * from json_table('{}', '$' columns (\n"
+        + " ^a^ integer path '$.a' null on error default 1 on error))")
+        .fails("JSON_TABLE column 'A' has more than one ON ERROR clause");
+    sql("select * from json_table('{}', '$' columns (\n"
+        + " a integer path '$.a' default 1 on empty error on error,\n"
+        + " b integer path '$.b' error on error null on empty))").ok();
+
+    // The expression of a DEFAULT behavior is validated.
+    sql("select * from json_table('{}', '$' columns (\n"
+        + " a integer path '$.a' default ^nosuch^ on empty))")
+        .fails("Column 'NOSUCH' not found in any table");
+    sql("select * from dept, json_table(dept.name, '$' columns (\n"
+        + " a integer path '$.a' default dept.deptno on empty)) as t").ok();
+  }
+
+  /** Tests that a validated {@code JSON_TABLE} is still a {@code JSON_TABLE}
+   * when it is converted back to SQL: the identifiers in its first argument
+   * are expanded, but it is not rewritten into other constructs. The result
+   * can be parsed and validated again. */
+  @Test void testJsonTableExpansion() {
+    final String sql = "select * from dept,\n"
+        + " json_table(name, '$' columns (a integer path '$.a')) as t";
+    final String rewritten = "SELECT `DEPT`.`DEPTNO`, `DEPT`.`NAME`, `T`.`A`\n"
+        + "FROM `CATALOG`.`SALES`.`DEPT` AS `DEPT`,\n"
+        + "JSON_TABLE(`DEPT`.`NAME`, '$' COLUMNS (`A` INTEGER PATH '$.a')) AS `T`";
+    sql(sql)
+        .withValidatorIdentifierExpansion(true)
+        .rewritesTo(rewritten);
+    sql(rewritten).withParserConfig(c -> c.withQuoting(Quoting.BACK_TICK)).ok();
+  }
+
   @Test void unnestMapMustNameColumnsKeyAndValueWhenNotAliased() {
     sql("select * from unnest(map[1, 12, 2, 22])")
         .type("RecordType(INTEGER NOT NULL KEY, INTEGER NOT NULL VALUE) NOT NULL");

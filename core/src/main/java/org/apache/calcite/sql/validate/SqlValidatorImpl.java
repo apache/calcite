@@ -66,6 +66,7 @@ import org.apache.calcite.sql.SqlInsert;
 import org.apache.calcite.sql.SqlIntervalLiteral;
 import org.apache.calcite.sql.SqlIntervalQualifier;
 import org.apache.calcite.sql.SqlJoin;
+import org.apache.calcite.sql.SqlJsonTable;
 import org.apache.calcite.sql.SqlKind;
 import org.apache.calcite.sql.SqlLambda;
 import org.apache.calcite.sql.SqlLiteral;
@@ -2879,6 +2880,26 @@ public class SqlValidatorImpl implements SqlValidatorWithHints {
     return new PivotNamespace(this, call, enclosingNode);
   }
 
+  /** Registers a JSON_TABLE.
+   *
+   * @param parentScope Scope in which the first argument is validated; it
+   *                    contains the items to the left of the JSON_TABLE
+   * @param usingScope Scope to which the namespace is added, or null
+   */
+  private void registerJsonTable(
+      SqlValidatorScope parentScope,
+      @Nullable SqlValidatorScope usingScope,
+      SqlJsonTable jsonTable,
+      SqlNode enclosingNode,
+      @Nullable String alias,
+      boolean forceNullable) {
+    final JsonTableNamespace namespace =
+        new JsonTableNamespace(this, jsonTable, parentScope, enclosingNode);
+    registerNamespace(usingScope, alias, namespace, forceNullable);
+    registerSubQueries(parentScope, jsonTable.jsonValue);
+    scopes.put(jsonTable, parentScope);
+  }
+
   private void registerUnpivot(
       SqlValidatorScope parentScope,
       SqlValidatorScope usingScope,
@@ -3046,6 +3067,7 @@ public class SqlValidatorImpl implements SqlValidatorWithHints {
       case PIVOT:
       case UNPIVOT:
       case MATCH_RECOGNIZE:
+      case JSON_TABLE:
       case WITH:
         // give this anonymous construct a name since later
         // query processing stages rely on it
@@ -3130,6 +3152,17 @@ public class SqlValidatorImpl implements SqlValidatorWithHints {
       registerUnpivot(parentScope, usingScope, (SqlUnpivot) node, enclosingNode,
           alias, forceNullable);
       return node;
+
+    case JSON_TABLE:
+      if (!lateral) {
+        // JSON_TABLE is implicitly lateral, like UNNEST: its first argument
+        // can refer to the items to its left in the FROM clause.
+        return registerFrom(parentScope, usingScope, register, node,
+            enclosingNode, alias, extendList, forceNullable, true);
+      }
+      registerJsonTable(parentScope, register ? usingScope : null,
+          (SqlJsonTable) node, enclosingNode, alias, forceNullable);
+      return newNode;
 
     case TABLESAMPLE:
       call = (SqlCall) node;
@@ -4531,6 +4564,21 @@ public class SqlValidatorImpl implements SqlValidatorWithHints {
       }
     }
 
+    // JSON_TABLE is implicitly lateral, like UNNEST, so the same restriction
+    // applies to it.
+    if (isJsonTableNode(right)) {
+      switch (joinType) {
+      case INNER:
+      case LEFT:
+      case CROSS:
+      case COMMA:
+        break;
+      default:
+        throw newValidationError(join.getJoinTypeNode(),
+            RESOURCE.jsonTableInvalidJoinType(joinType.name()));
+      }
+    }
+
     // Which join types require/allow a ON/USING condition, or allow
     // a NATURAL keyword?
     switch (joinType) {
@@ -4604,6 +4652,22 @@ public class SqlValidatorImpl implements SqlValidatorWithHints {
     }
     default:
       throw Util.unexpected(joinType);
+    }
+  }
+
+  /**
+   * Returns whether {@code node} is (or wraps, via AS or LATERAL) a
+   * {@code JSON_TABLE} call.
+   */
+  private static boolean isJsonTableNode(SqlNode node) {
+    switch (node.getKind()) {
+    case JSON_TABLE:
+      return true;
+    case AS:
+    case LATERAL:
+      return isJsonTableNode(((SqlCall) node).operand(0));
+    default:
+      return false;
     }
   }
 

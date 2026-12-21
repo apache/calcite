@@ -148,6 +148,7 @@ class SqlAdvisorJdbcTest {
         CalciteAssert.checkResultUnordered(
             "id=; names=null; type=MATCH",
             "id=(; names=[(]; type=KEYWORD",
+            "id=JSON_TABLE; names=[JSON_TABLE]; type=KEYWORD", // is this in the right place ?
             "id=LATERAL; names=[LATERAL]; type=KEYWORD",
             "id=TABLE; names=[TABLE]; type=KEYWORD",
             "id=UNNEST; names=[UNNEST]; type=KEYWORD",

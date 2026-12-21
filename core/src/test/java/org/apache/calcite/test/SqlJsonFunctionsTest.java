@@ -492,6 +492,52 @@ class SqlJsonFunctionsTest {
     assertJsonType(is("DOUBLE"), "11.22");
   }
 
+  /** Tests the function that implements the row pattern of
+   * {@code JSON_TABLE}; see
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-2871">[CALCITE-2871]
+   * Implement JSON_TABLE table function</a>. */
+  @Test void testJsonTableRows() {
+    final JsonFunctions.StatefulFunction f = new JsonFunctions.StatefulFunction();
+
+    // A definite path matches at most one item. If the item is an array, it
+    // is not unnested.
+    assertThat(f.jsonTableRows("{\"a\": {\"b\": 1}}", "lax $.a"),
+        is(Collections.singletonList("{\"b\":1}")));
+    assertThat(f.jsonTableRows("{\"a\": [1, 2]}", "lax $.a"),
+        is(Collections.singletonList("[1,2]")));
+    assertThat(f.jsonTableRows("{\"a\": 1}", "lax $"),
+        is(Collections.singletonList("{\"a\":1}")));
+    assertThat(f.jsonTableRows("{\"a\": \"x\"}", "lax $.a"),
+        is(Collections.singletonList("\"x\"")));
+
+    // An indefinite path matches each item.
+    assertThat(f.jsonTableRows("[{\"a\": 1}, {\"a\": 2}, 3, \"x\"]", "lax $[*]"),
+        is(Arrays.asList("{\"a\":1}", "{\"a\":2}", "3", "\"x\"")));
+    assertThat(f.jsonTableRows("{\"a\": [{\"b\": 1}, {\"b\": 2}]}", "lax $.a[*]"),
+        is(Arrays.asList("{\"b\":1}", "{\"b\":2}")));
+    assertThat(f.jsonTableRows("{\"a\": [{\"b\": 1}, {\"b\": 2}]}", "lax $.a[*].b"),
+        is(Arrays.asList("1", "2")));
+    // A JSON null that is an item of an array is an item.
+    assertThat(f.jsonTableRows("[1, null]", "lax $[*]"),
+        is(Arrays.asList("1", "null")));
+
+    // No items if the path matches nothing, in lax and in strict mode.
+    assertThat(f.jsonTableRows("{\"a\": 1}", "lax $.b"), is(Collections.emptyList()));
+    assertThat(f.jsonTableRows("{\"a\": 1}", "lax $.b[*]"), is(Collections.emptyList()));
+    assertThat(f.jsonTableRows("{\"a\": 1}", "strict $.b"), is(Collections.emptyList()));
+    assertThat(f.jsonTableRows("{\"a\": []}", "lax $.a[*]"), is(Collections.emptyList()));
+
+    // No items if the document or the path is not valid.
+    assertThat(f.jsonTableRows("not json", "lax $"), is(Collections.emptyList()));
+    assertThat(f.jsonTableRows("{\"a\": 1}", "lax $.[["), is(Collections.emptyList()));
+
+    // If a path has no mode, it is treated as strict, as in other JSON
+    // functions. (JSON_TABLE adds "lax" before calling this function.)
+    assertThat(f.jsonTableRows("{\"a\": 1}", "$.b"), is(Collections.emptyList()));
+    assertThat(f.jsonTableRows("{\"a\": 1}", "$.a"),
+        is(Collections.singletonList("1")));
+  }
+
   @Test void testJsonDepth() {
     assertJsonDepth(is(1), "{}");
     assertJsonDepth(is(1), "false");
