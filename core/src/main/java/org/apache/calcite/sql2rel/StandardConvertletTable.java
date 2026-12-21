@@ -18,6 +18,7 @@ package org.apache.calcite.sql2rel;
 
 import org.apache.calcite.avatica.util.DateTimeUtils;
 import org.apache.calcite.avatica.util.TimeUnit;
+import org.apache.calcite.jdbc.JavaTypeFactoryImpl;
 import org.apache.calcite.plan.RelOptUtil;
 import org.apache.calcite.rel.type.RelDataType;
 import org.apache.calcite.rel.type.RelDataTypeFactory;
@@ -81,6 +82,7 @@ import org.apache.calcite.sql.type.SqlTypeFamily;
 import org.apache.calcite.sql.type.SqlTypeName;
 import org.apache.calcite.sql.type.SqlTypeUtil;
 import org.apache.calcite.sql.validate.SqlValidator;
+import org.apache.calcite.sql.validate.implicit.TypeCoercion;
 import org.apache.calcite.util.Pair;
 import org.apache.calcite.util.Util;
 
@@ -1402,6 +1404,25 @@ public class StandardConvertletTable extends ReflectiveConvertletTable {
     return exprs;
   }
 
+  /** Returns the type in which to compare operands of the given types, as
+   * {@link TypeCoercion#commonTypeForBinaryComparison} chooses it for their
+   * SQL types, or null. For example, a Java {@code float} compares as REAL. */
+  private static @Nullable RelDataType commonComparisonType(
+      SqlRexContext cx, List<RelDataType> types) {
+    final TypeCoercion typeCoercion = cx.getValidator().getTypeCoercion();
+    final RelDataTypeFactory typeFactory = cx.getTypeFactory();
+    RelDataType commonType = JavaTypeFactoryImpl.toSql(typeFactory, types.get(0));
+    for (RelDataType type : Util.skip(types)) {
+      commonType =
+          typeCoercion.commonTypeForBinaryComparison(commonType,
+              JavaTypeFactoryImpl.toSql(typeFactory, type));
+      if (commonType == null) {
+        return null;
+      }
+    }
+    return commonType;
+  }
+
   private static @Nullable RelDataType consistentType(SqlRexContext cx,
       SqlOperandTypeChecker.Consistency consistency, List<RelDataType> types) {
     switch (consistency) {
@@ -1411,6 +1432,10 @@ public class StandardConvertletTable extends ReflectiveConvertletTable {
           || types.stream().noneMatch(RelDataTypeFactoryImpl::isJavaType))) {
         // All arguments are of same family. No need for explicit casts.
         return null;
+      }
+      final RelDataType commonType = commonComparisonType(cx, types);
+      if (commonType != null) {
+        return commonType;
       }
       final List<RelDataType> nonCharacterTypes = new ArrayList<>();
       for (RelDataType type : types) {

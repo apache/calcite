@@ -5919,6 +5919,22 @@ public class JdbcTest {
             "should fail with 'not a number' sql error while converting text to number");
   }
 
+  /** A comparison of a Java-typed column with a literal of another type must
+   * use the type that the validator chooses for the equivalent SQL type.
+   * "salary" is a Java {@code float}, that is, REAL; the validator compares
+   * REAL with DECIMAL as REAL. */
+  @Test void testCompareJavaFloatAsSqlReal() {
+    // CAST(11500.0000001 AS REAL) is 11500, so the employee whose salary is
+    // 11500 satisfies neither condition
+    final String sqlReal = "select count(*) as c\n"
+        + "from (select cast(\"salary\" as real) as s from \"hr\".\"emps\")\n"
+        + "where s < 11500.0000001";
+    final String javaFloat = "select count(*) as c from \"hr\".\"emps\"\n"
+        + "where \"salary\" < 11500.0000001";
+    CalciteAssert.hr().query(sqlReal).returns("C=3\n");
+    CalciteAssert.hr().query(javaFloat).returns("C=3\n");
+  }
+
   /** Test case for
    * <a href="https://issues.apache.org/jira/browse/CALCITE-1015">[CALCITE-1015]
    * OFFSET 0 causes AssertionError</a>. */
