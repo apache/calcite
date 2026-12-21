@@ -89,6 +89,9 @@ jobs:
     env:
       TZ: ${{ matrix.tz }}
       ORG_GRADLE_PROJECT_testExtraJvmArgs: ${{ matrix.testExtraJvmArgs }}
+      # Error Prone and NullAway run in the ErrorProne job only, so their findings do not fail this job.
+      # The variable reaches every Gradle run of the job, including the one sqlline starts
+      ORG_GRADLE_PROJECT_enableErrorprone: false
     steps:
       - uses: actions/checkout@v7
         with:
@@ -197,6 +200,9 @@ jobs:
   linux-druid:
     name: 'Druid Tests'
     runs-on: ubuntu-latest
+    env:
+      # Error Prone and NullAway run in the ErrorProne job only
+      ORG_GRADLE_PROJECT_enableErrorprone: false
     steps:
     - name: 'Set up JDK 25 for compilation and JDK 17 for tests'
       uses: actions/setup-java@v6
