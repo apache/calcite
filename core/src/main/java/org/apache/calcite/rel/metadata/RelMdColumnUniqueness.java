@@ -298,11 +298,6 @@ public class RelMdColumnUniqueness
     final RelNode left = rel.getLeft();
     final RelNode right = rel.getRight();
 
-    // Semi or anti join should ignore uniqueness of the right input.
-    if (!rel.getJoinType().projectsRight()) {
-      return mq.areColumnsUnique(left, columns, ignoreNulls);
-    }
-
     final int leftColumnCount = rel.getLeft().getRowType().getFieldCount();
     // Divide up the input column mask into column masks for the left and
     // right sides of the join
@@ -310,6 +305,11 @@ public class RelMdColumnUniqueness
         splitLeftAndRightColumns(leftColumnCount, columns);
     ImmutableBitSet leftColumns = leftAndRightColumns.left;
     ImmutableBitSet rightColumns = leftAndRightColumns.right;
+
+    // Semi, anti and left mark joins should ignore the uniqueness of the right input.
+    if (!rel.getJoinType().projectsRight()) {
+      return mq.areColumnsUnique(left, leftColumns, ignoreNulls);
+    }
 
     final boolean fullJoin = rel.getJoinType() == JoinRelType.FULL;
     if (fullJoin && !canCombineFullJoinKeys(rel, leftColumns, rightColumns, ignoreNulls)) {

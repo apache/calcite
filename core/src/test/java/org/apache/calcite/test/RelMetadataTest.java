@@ -2268,6 +2268,19 @@ public class RelMetadataTest {
         .assertThatUniqueKeysAre(bitSetOf());
   }
 
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8053">[CALCITE-8053]
+   * RelMdColumnUniqueness can throw IndexOutOfBoundsException for LEFT MARK JOIN</a>. */
+  @Test void testColumnUniquenessForLeftMarkJoin() {
+    fixture().withRelFn(b ->
+        b.values(new String[]{"x"}, 1, 2)
+            .values(new String[]{"y"}, 2)
+            .join(JoinRelType.LEFT_MARK, b.literal(true))
+            .build())
+        .assertThatAreColumnsUnique(bitSetOf(1), is(false))
+        .assertThatAreColumnsUnique(bitSetOf(0, 1), is(true));
+  }
+
   @Test void testColumnUniquenessForConstantKey() {
     final String sql = ""
         + "select *\n"
