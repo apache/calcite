@@ -928,6 +928,11 @@ public class RexSimplify {
     RexSimplify simplify = this;
     for (int i = 0; i < terms.size(); i++) {
       RexNode t = terms.get(i);
+      if (t.getKind() == SqlKind.IS_TRUE && unknownAs == FALSE) {
+        // "x IS TRUE" is "x" here, and "x" may be usable as a predicate
+        t = simplify.simplify(t, unknownAs);
+        terms.set(i, t);
+      }
       if (Predicate.of(t) == null) {
         continue;
       }

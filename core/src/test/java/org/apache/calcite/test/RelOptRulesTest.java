@@ -604,6 +604,30 @@ class RelOptRulesTest extends RelOptTestBase {
         .checkUnchanged();
   }
 
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8066">[CALCITE-8066]
+   * RexSimplify output grows quadratically when simplifying a boolean CASE
+   * with many equality branches on a nullable operand</a>.
+   * The comparison is pushed into the CASE;
+   * the result should be a single SEARCH, not nested "IS NOT TRUE"
+   * conditions on the earlier branches. */
+  @Test void testReduceCaseComparisonToSearch() {
+    final String sql = "select * from empnullables\n"
+        + "where case\n"
+        + "  when ename = 'A' then 1\n"
+        + "  when ename = 'B' then 0\n"
+        + "  when ename = 'C' then 0\n"
+        + "  when ename = 'D' then 0\n"
+        + "  when ename = 'E' then 0\n"
+        + "  when ename = 'F' then 0\n"
+        + "  when ename = 'G' then 0\n"
+        + "  when ename = 'H' then 0\n"
+        + "  when ename = 'I' then 1\n"
+        + "  when ename = 'J' then 0\n"
+        + "  else 0 end >= 1";
+    sql(sql).withRule(CoreRules.FILTER_REDUCE_EXPRESSIONS).check();
+  }
+
   @Test void testReduceNestedCaseWhen() {
     HepProgramBuilder builder = new HepProgramBuilder();
     builder.addRuleClass(ReduceExpressionsRule.class);

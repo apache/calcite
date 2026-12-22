@@ -83,10 +83,12 @@ import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.hasToString;
+import static org.hamcrest.Matchers.lessThan;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import static java.util.Objects.requireNonNull;
@@ -1921,6 +1923,93 @@ class RexProgramTest extends RexProgramTestBase {
             lt(literal(1), rexBuilder.makeCast(intNullType, aRef)),
             ge(literal(1), rexBuilder.makeCast(intNullType, aRef))),
         "true");
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8066">[CALCITE-8066]
+   * RexSimplify output grows quadratically when simplifying a boolean CASE
+   * with many equality branches on a nullable operand</a>. */
+  @Test void testSimplifyLargeBooleanCaseOnVarcharEquality() {
+    final int n = 400;
+    final List<RexNode> operands = new ArrayList<>();
+    for (int i = 0; i < n; i++) {
+      operands.add(eq(vVarchar(), rexBuilder.makeLiteral("K" + i)));
+      operands.add(i % 8 == 0 ? trueLiteral : falseLiteral);
+    }
+    operands.add(falseLiteral);
+    final RexNode simplified = simplify.simplifyUnknownAsFalse(case_(operands));
+    assertThat(simplified.toString().length(), lessThan(50 * n));
+  }
+
+  /** A small instance of the boolean CASE in
+   * {@link #testSimplifyLargeBooleanCaseOnVarcharEquality()}: the later branch
+   * is implied by its own condition, so the earlier conditions drop out. */
+  @Test void testSimplifySmallBooleanCaseOnIntEquality() {
+    final List<RexNode> operands = new ArrayList<>();
+    for (int i = 0; i < 10; i++) {
+      operands.add(eq(vInt(), literal(i)));
+      operands.add(i % 8 == 0 ? trueLiteral : falseLiteral);
+    }
+    operands.add(falseLiteral);
+    checkSimplifyFilter(case_(operands), "SEARCH(?0.int0, Sarg[0, 8])");
+  }
+
+  /** Small instance of the CASE in CALCITE-8066 on a nullable VARCHAR
+   * operand; the earlier false branches must not leave conjuncts behind. */
+  @Test void testSimplifySmallBooleanCaseOnVarcharEquality() {
+    final List<RexNode> operands = new ArrayList<>();
+    for (int i = 0; i < 10; i++) {
+      operands.add(eq(vVarchar(), rexBuilder.makeLiteral("K" + i)));
+      operands.add(i % 8 == 0 ? trueLiteral : falseLiteral);
+    }
+    operands.add(falseLiteral);
+    checkSimplifyFilter(case_(operands), "SEARCH(?0.varchar0, Sarg['K0', 'K8']:CHAR(2))");
+  }
+
+  /** Tests {@link RelOptPredicateList#isEffectivelyNotNull(RexNode)} for
+   * CALCITE-8066: a true comparison implies its operands are not null. */
+  @Test void testIsEffectivelyNotNullFromComparison() {
+    final RexNode x = vInt();
+    final RexNode y = vInt(1);
+    for (RexNode p : ImmutableList.of(eq(x, literal(1)), ne(x, literal(1)),
+        gt(x, literal(1)), ge(x, literal(1)), lt(x, literal(1)),
+        le(x, literal(1)))) {
+      final RelOptPredicateList predicates =
+          RelOptPredicateList.of(rexBuilder, ImmutableList.of(p));
+      assertTrue(predicates.isEffectivelyNotNull(x), p::toString);
+      assertFalse(predicates.isEffectivelyNotNull(y), p::toString);
+    }
+    // IS NOT DISTINCT FROM can be true when the operand is null
+    final RelOptPredicateList notDistinct =
+        RelOptPredicateList.of(rexBuilder,
+            ImmutableList.of(isNotDistinctFrom(x, literal(1))));
+    assertFalse(notDistinct.isEffectivelyNotNull(x));
+  }
+
+  /** Tests that a SEARCH is effectively not null only if its operand is. */
+  @Test void testIsEffectivelyNotNullOfSearch() {
+    final RexNode x = vInt();
+    final RexNode search =
+        rexBuilder.makeIn(x, ImmutableList.of(literal(1), literal(2)));
+    assertThat(search.getKind(), is(SqlKind.SEARCH));
+    assertFalse(RelOptPredicateList.EMPTY.isEffectivelyNotNull(search));
+    final RelOptPredicateList predicates =
+        RelOptPredicateList.of(rexBuilder, ImmutableList.of(isNotNull(x)));
+    assertTrue(predicates.isEffectivelyNotNull(search));
+  }
+
+  /** As {@link #testSimplifyLargeBooleanCaseOnVarcharEquality()} but each
+   * branch value is a non-literal condition. */
+  @Test void testSimplifyLargeBooleanCaseWithNonLiteralValues() {
+    final int n = 400;
+    final List<RexNode> operands = new ArrayList<>();
+    for (int i = 0; i < n; i++) {
+      operands.add(eq(vInt(), literal(i)));
+      operands.add(gt(vInt(1), literal(i)));
+    }
+    operands.add(falseLiteral);
+    final RexNode simplified = simplify.simplifyUnknownAsFalse(case_(operands));
+    assertThat(simplified.toString().length(), lessThan(200 * n));
   }
 
   /** Test case for
