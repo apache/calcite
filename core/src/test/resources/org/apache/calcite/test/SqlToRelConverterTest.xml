@@ -8242,12 +8242,12 @@ LogicalProject(START_MGR=[$0], UP_DAYS=[$1], TOTAL_DAYS=[$2])
   </TestCase>
   <TestCase name="testProjectAggregatesIgnoreNullsAndNot">
     <Resource name="sql">
-      <![CDATA[select lead(sal, 4) IGNORE NULLS, lead(sal, 4) over (w)
+      <![CDATA[select lead(sal, 4) IGNORE NULLS over (w), lead(sal, 4) over (w)
 from emp window w as (order by empno)]]>
     </Resource>
     <Resource name="plan">
       <![CDATA[
-LogicalProject(EXPR$0=[IGNORE NULLS(LEAD($5, 4))], EXPR$1=[LEAD($5, 4) OVER (ORDER BY $0)])
+LogicalProject(EXPR$0=[LEAD($5, 4) IGNORE NULLS OVER (ORDER BY $0)], EXPR$1=[LEAD($5, 4) OVER (ORDER BY $0)])
   LogicalTableScan(table=[[CATALOG, SALES, EMP]])
 ]]>
     </Resource>

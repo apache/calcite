@@ -69,6 +69,12 @@ public class SqlWithinDistinctOperator extends SqlBinaryOperator {
           RESOURCE.withinDistinctNotAllowed(
               flat.aggregateCall.getOperator().getName()));
     }
+    if (flat.aggregateCall.getOperator().requiresOver()
+        && !validator.isInWindow() && !validator.isWindowOperand()) {
+      throw validator.newValidationError(flat.aggregateCall,
+          RESOURCE.absentOverClause(
+              flat.aggregateCall.getOperator().getName()));
+    }
     for (SqlNode order : requireNonNull(flat.distinctList)) {
       requireNonNull(validator.deriveType(scope, order));
     }

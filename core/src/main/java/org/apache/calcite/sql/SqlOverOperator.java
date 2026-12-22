@@ -74,7 +74,7 @@ public class SqlOverOperator extends SqlBinaryOperator {
       if (aggCall.getKind() == SqlKind.FILTER) {
         hasFilter = true;
       }
-      validator.validateCall(aggCall, scope);
+      validator.validateCallInWindow(aggCall, scope);
       aggCall = aggCall.operand(0);
       break;
     default:
