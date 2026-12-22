@@ -1862,6 +1862,54 @@ group by deptno;
 
 !ok
 
+# [CALCITE-8058] Type mismatch for a DISTINCT aggregate with FILTER over a
+# NOT NULL column. Result validated on Postgres, with ARRAY_AGG in place of
+# COLLECT.
+select collect(distinct x) filter (where x > 5) as d
+from (values (2), (7), (7)) as t (x);
++-----+
+| D   |
++-----+
+| [7] |
++-----+
+(1 row)
+
+!ok
+
+# [CALCITE-8058] As above, with two DISTINCT aggregates that have different
+# FILTERs, expanded to a JOIN. In group 1, the value 1 of Y is in a row that
+# passes the FILTER of C and in a row that does not; C counts it one time.
+# No row of group 2 passes the FILTER of C, thus C is 0.
+# Result validated on Postgres, with ARRAY_AGG in place of COLLECT.
+!set planner-rules "
+-AGGREGATE_EXPAND_DISTINCT_AGGREGATES,
++AGGREGATE_EXPAND_DISTINCT_AGGREGATES_TO_JOIN"
+select k, collect(distinct x) filter (where x > 5) as d,
+  count(distinct y) filter (where x < 5) as c
+from (values (1, 2, 1), (1, 7, 1), (1, 7, 2), (2, 8, 3)) as t (k, x, y)
+group by k;
++---+-----+---+
+| K | D   | C |
++---+-----+---+
+| 1 | [7] | 1 |
+| 2 | [8] | 0 |
++---+-----+---+
+(2 rows)
+
+!ok
+EnumerableCalc(expr#0..3=[{inputs}], proj#0..1=[{exprs}], C=[$t3])
+  EnumerableHashJoin(condition=[IS NOT DISTINCT FROM($0, $2)], joinType=[inner])
+    EnumerableAggregate(group=[{0}], D=[COLLECT($1) FILTER $2])
+      EnumerableAggregate(group=[{0, 1, 2}])
+        EnumerableCalc(expr#0..2=[{inputs}], expr#3=[5], expr#4=[>($t1, $t3)], proj#0..1=[{exprs}], $f2=[$t4])
+          EnumerableValues(tuples=[[{ 1, 2, 1 }, { 1, 7, 1 }, { 1, 7, 2 }, { 2, 8, 3 }]])
+    EnumerableAggregate(group=[{0}], C=[COUNT($1) FILTER $2])
+      EnumerableAggregate(group=[{0, 1, 2}])
+        EnumerableCalc(expr#0..2=[{inputs}], expr#3=[5], expr#4=[<($t1, $t3)], K=[$t0], Y=[$t2], $f4=[$t4])
+          EnumerableValues(tuples=[[{ 1, 2, 1 }, { 1, 7, 1 }, { 1, 7, 2 }, { 2, 8, 3 }]])
+!plan
+!set planner-rules original
+
 # Convert CASE to FILTER
 select count(case x when 0 then null else -1 end) as c
 from (values 0, null, 0, 1) as t(x);
