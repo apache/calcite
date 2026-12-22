@@ -319,6 +319,16 @@ public interface SqlValidator {
     return false;
   }
 
+  /** Returns whether the validator is currently validating the operand of
+   * an {@code OVER} clause via {@link #validateCallInWindow}. Unlike
+   * {@link #isInWindow}, this does not allow nested aggregates; it only
+   * records that the {@code OVER} clause is present. Implementors that
+   * override {@code validateCallInWindow} should override this method
+   * too. */
+  default boolean isWindowOperand() {
+    return false;
+  }
+
   /**
    * Validates a MATCH_RECOGNIZE clause.
    *
@@ -345,6 +355,20 @@ public interface SqlValidator {
   void validateCall(
       SqlCall call,
       SqlValidatorScope scope);
+
+  /**
+   * Validates a call that is the operand of an {@code OVER} clause, such
+   * as a {@code FILTER} or {@code IGNORE NULLS} wrapper around a window
+   * function.
+   *
+   * @param call  Operator call
+   * @param scope Naming scope
+   */
+  default void validateCallInWindow(
+      SqlCall call,
+      SqlValidatorScope scope) {
+    validateCall(call, scope);
+  }
 
   /**
    * Validates parameters for aggregate function.

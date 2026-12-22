@@ -78,6 +78,11 @@ public class SqlFilterOperator extends SqlBinaryOperator {
       throw validator.newValidationError(aggCall,
           RESOURCE.filterNonAggregate());
     }
+    if (aggCall.getOperator().requiresOver() && !validator.isInWindow()
+        && !validator.isWindowOperand()) {
+      throw validator.newValidationError(aggCall,
+          RESOURCE.absentOverClause(aggCall.getOperator().getName()));
+    }
     validator.validateAggregateParams(aggCall, flat.filter,
         flat.distinctList, flat.orderList, scope);
 

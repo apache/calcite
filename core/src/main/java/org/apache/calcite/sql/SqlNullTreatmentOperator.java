@@ -72,5 +72,10 @@ public class SqlNullTreatmentOperator extends SqlSpecialOperator {
       throw validator.newValidationError(aggCall,
           RESOURCE.disallowsNullTreatment(aggCall.getOperator().getName()));
     }
+    if (aggCall.getOperator().requiresOver() && !validator.isInWindow()
+        && !validator.isWindowOperand()) {
+      throw validator.newValidationError(aggCall,
+          RESOURCE.absentOverClause(aggCall.getOperator().getName()));
+    }
   }
 }

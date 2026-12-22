@@ -6701,7 +6701,8 @@ class SqlToRelConverterTest extends SqlToRelTestBase {
   }
 
   @Test void testProjectAggregatesIgnoreNullsAndNot() {
-    final String sql = "select lead(sal, 4) IGNORE NULLS, lead(sal, 4) over (w)\n"
+    final String sql = "select lead(sal, 4) IGNORE NULLS over (w),"
+        + " lead(sal, 4) over (w)\n"
         + "from emp window w as (order by empno)";
     sql(sql).ok();
   }

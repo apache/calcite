@@ -303,6 +303,8 @@ public class SqlValidatorImpl implements SqlValidatorWithHints {
 
   private boolean inWindow;                        // Allow nested aggregates
 
+  private boolean validatingOverOperand;           // Validating OVER operand
+
   private final SqlValidatorImpl.ValidationErrorFunction validationErrorFunction =
       new SqlValidatorImpl.ValidationErrorFunction();
 
@@ -8383,6 +8385,22 @@ public class SqlValidatorImpl implements SqlValidatorWithHints {
     }
     // Delegate validation to the operator.
     operator.validateCall(call, this, scope, operandScope);
+  }
+
+  @Override public boolean isWindowOperand() {
+    return validatingOverOperand;
+  }
+
+  @Override public void validateCallInWindow(
+      SqlCall call,
+      SqlValidatorScope scope) {
+    final boolean wasValidatingOverOperand = validatingOverOperand;
+    validatingOverOperand = true;
+    try {
+      validateCall(call, scope);
+    } finally {
+      validatingOverOperand = wasValidatingOverOperand;
+    }
   }
 
   /**

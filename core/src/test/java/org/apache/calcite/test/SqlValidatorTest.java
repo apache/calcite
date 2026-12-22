@@ -4210,6 +4210,51 @@ public class SqlValidatorTest extends SqlValidatorTestCase {
     winSql("select last_value(sal) over (order by empno)\n"
         + "from emp")
         .ok();
+
+    // [CALCITE-8065] FILTER, IGNORE NULLS and RESPECT NULLS wrappers
+    // must not hide the missing OVER clause
+    winSql("select ^lag(sal)^ filter (where sal > 0) from emp")
+        .fails("window function LAG requires an OVER clause");
+
+    winSql("select ^lag(sal)^ ignore nulls from emp")
+        .fails("window function LAG requires an OVER clause");
+
+    winSql("select ^lag(sal)^ respect nulls from emp")
+        .fails("window function LAG requires an OVER clause");
+
+    // The same wrappers with OVER should succeed
+    winSql("select lag(sal) filter (where sal > 0) over (order by empno)\n"
+        + "from emp")
+        .ok();
+
+    winSql("select lag(sal) ignore nulls over (order by empno)\n"
+        + "from emp")
+        .ok();
+
+    winSql("select lag(sal) respect nulls over (order by empno)\n"
+        + "from emp")
+        .ok();
+
+    winSql("select lag(sal) ignore nulls over w\n"
+        + "from emp\n"
+        + "window w as (order by empno)")
+        .ok();
+
+    // Wrapper inside a larger expression is still rejected
+    winSql("select ^lag(sal)^ ignore nulls + 1 from emp")
+        .fails("window function LAG requires an OVER clause");
+
+    // WITHIN DISTINCT must not hide the missing OVER clause either
+    winSql("select ^lag(sal)^ within distinct (deptno) from emp")
+        .fails("window function LAG requires an OVER clause");
+
+    winSql("select sum(sal) within distinct (deptno) from emp")
+        .ok();
+
+    // Validating the FILTER operand of OVER must not allow aggregates
+    // inside the FILTER condition
+    winSql("select sum(sal) filter (where ^max(sal) > 0^) over () from emp")
+        .fails("FILTER must not contain aggregate expression");
   }
 
   @Test void testOverInPartitionBy() {
