@@ -2406,6 +2406,37 @@ class RexProgramTest extends RexProgramTestBase {
   }
 
   /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8064">[CALCITE-8064]
+   * RexSimplify throws ClassCastException when it combines comparisons with an
+   * exact and an approximate literal</a>. The value of 1 is a BigDecimal and
+   * the value of 0.01E0 is a Double, so RexSimplify cannot compare them, and
+   * it keeps the comparisons as they are. */
+  @Test void testSimplifyExactAndApproximateBounds() {
+    // Paranoid mode cannot enumerate the values of a DOUBLE
+    simplify = this.simplify.withParanoid(false);
+    final RexNode x = input(tDouble(true), 0);
+    final RexNode one = literal(1);
+    final RexNode cent = literal(0.01d);
+    checkSimplifyUnchanged(and(gt(x, one), gt(x, cent)));
+    checkSimplifyUnchanged(or(gt(x, one), le(x, cent)));
+    checkSimplifyUnchanged(and(ne(x, one), ne(x, cent)));
+    checkSimplifyUnchanged(or(ne(x, one), ne(x, cent)));
+    checkSimplifyUnchanged(and(eq(x, one), gt(x, cent)));
+    checkSimplifyUnchanged(and(in(x, one, literal(2)), gt(x, cent)));
+
+    // "x > 1" as a predicate does not decide "x > 0.01E0"
+    final RelOptPredicateList predicates =
+        RelOptPredicateList.of(rexBuilder, ImmutableList.of(gt(x, one)));
+    checkSimplifyFilter(gt(x, cent), predicates, ">($0, 0.01E0)");
+
+    // A DOUBLE literal can also hold a BigDecimal value
+    final RexNode exactOne =
+        rexBuilder.makeExactLiteral(BigDecimal.ONE, tDouble());
+    checkSimplifyUnchanged(eq(exactOne, cent));
+    checkSimplifyUnchanged(lt(exactOne, cent));
+  }
+
+  /** Test case for
    * <a href="https://issues.apache.org/jira/browse/CALCITE-7194">[CALCITE-7194]
    * Simplify comparisons between function calls and literals to SEARCH</a>. */
   @Test void testSimplifyComparisonsOfCallsWithLiteralsToSearch() {

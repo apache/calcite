@@ -709,6 +709,13 @@ public class RexSimplify {
         && right.getType().getSqlTypeName() == SqlTypeName.BOOLEAN;
   }
 
+  /** Returns whether {@code compareTo} can compare two literal values. The
+   * classes must be the same; for example, a DOUBLE literal can hold a
+   * BigDecimal or a Double value, and these cannot be compared. */
+  private static boolean canCompare(Comparable<?> v0, Comparable<?> v1) {
+    return v0.getClass() == v1.getClass();
+  }
+
   // e must be a comparison (=, >, >=, <, <=, !=)
   private RexNode simplifyComparison(RexCall e, RexUnknownAs unknownAs) {
     //noinspection unchecked
@@ -827,22 +834,24 @@ public class RexSimplify {
             ? rexBuilder.makeLiteral(false)
             : rexBuilder.makeNullLiteral(e.getType());
       }
-      final int comparisonResult = v0.compareTo(v1);
-      switch (e.getKind()) {
-      case EQUALS:
-        return rexBuilder.makeLiteral(comparisonResult == 0);
-      case GREATER_THAN:
-        return rexBuilder.makeLiteral(comparisonResult > 0);
-      case GREATER_THAN_OR_EQUAL:
-        return rexBuilder.makeLiteral(comparisonResult >= 0);
-      case LESS_THAN:
-        return rexBuilder.makeLiteral(comparisonResult < 0);
-      case LESS_THAN_OR_EQUAL:
-        return rexBuilder.makeLiteral(comparisonResult <= 0);
-      case NOT_EQUALS:
-        return rexBuilder.makeLiteral(comparisonResult != 0);
-      default:
-        throw new AssertionError();
+      if (canCompare(v0, v1)) {
+        final int comparisonResult = v0.compareTo(v1);
+        switch (e.getKind()) {
+        case EQUALS:
+          return rexBuilder.makeLiteral(comparisonResult == 0);
+        case GREATER_THAN:
+          return rexBuilder.makeLiteral(comparisonResult > 0);
+        case GREATER_THAN_OR_EQUAL:
+          return rexBuilder.makeLiteral(comparisonResult >= 0);
+        case LESS_THAN:
+          return rexBuilder.makeLiteral(comparisonResult < 0);
+        case LESS_THAN_OR_EQUAL:
+          return rexBuilder.makeLiteral(comparisonResult <= 0);
+        case NOT_EQUALS:
+          return rexBuilder.makeLiteral(comparisonResult != 0);
+        default:
+          throw new AssertionError();
+        }
       }
     }
 
@@ -2296,6 +2305,39 @@ public class RexSimplify {
     }
   }
 
+  /** Returns the class of the bounds of a range, or null if it has no
+   * bound. */
+  private static @Nullable Class<?> boundClass(Range<?> range) {
+    if (range.hasLowerBound()) {
+      return range.lowerEndpoint().getClass();
+    }
+    if (range.hasUpperBound()) {
+      return range.upperEndpoint().getClass();
+    }
+    return null;
+  }
+
+  /** Returns the class of the bounds of the ranges in a range set, or null if
+   * no range has a bound. */
+  private static @Nullable Class<?> boundClass(RangeSet<?> rangeSet) {
+    for (Range<?> range : rangeSet.asRanges()) {
+      final Class<?> boundClass = boundClass(range);
+      if (boundClass != null) {
+        return boundClass;
+      }
+    }
+    return null;
+  }
+
+  /** Returns whether {@code compareTo} can compare values of a class with the
+   * bounds of a range set. The classes must be the same; for example, the
+   * BigDecimal value of an exact literal cannot be compared with the Double
+   * value of an approximate literal. */
+  private static boolean canCompare(RangeSet<?> rangeSet, Class<?> valueClass) {
+    final Class<?> boundClass = boundClass(rangeSet);
+    return boundClass == null || boundClass == valueClass;
+  }
+
   /** Weakens a term so that it checks only what is not implied by predicates.
    *
    * <p>The term is broken into "ref comparison constant",
@@ -2331,6 +2373,9 @@ public class RexSimplify {
           if (c1 == null) {
             throw new AssertionError("value must not be null in "
                 + comparison.literal);
+          }
+          if (!canCompare(result, c1.getClass())) {
+            break;
           }
           switch (predicate.getKind()) {
           case NOT_EQUALS:
@@ -2458,6 +2503,12 @@ public class RexSimplify {
               final Comparable comparable1 = notEqualsComparison.literal.getValue();
               final Comparable comparable2 =
                   castNonNull(Comparison.of(prevNotEquals)).literal.getValue();
+              if (comparable1 != null
+                  && comparable2 != null
+                  && comparable1.getClass() != comparable2.getClass()) {
+                // The values cannot be compared; keep the term
+                break;
+              }
               //noinspection unchecked
               if (comparable1 != null
                   && comparable2 != null
@@ -3058,6 +3109,9 @@ public class RexSimplify {
       Map<RexNode, Pair<Range<C>, List<RexNode>>> rangeTerms, RexNode term,
       RexNode ref, C v0, SqlKind comparison) {
     Pair<Range<C>, List<RexNode>> p = rangeTerms.get(ref);
+    if (p != null && !canCompare(ImmutableRangeSet.of(p.left), v0.getClass())) {
+      return null;
+    }
     if (p == null) {
       rangeTerms.put(ref,
           Pair.of(range(comparison, v0),
@@ -3703,6 +3757,17 @@ public class RexSimplify {
         // is better handled by other simplifications.
         return false;
       }
+      final Comparable value =
+          requireNonNull(literal.getValueAs(Comparable.class), "value");
+      final Class<?> valueClass =
+          value instanceof Sarg ? boundClass(((Sarg<?>) value).rangeSet)
+              : value.getClass();
+      final RexSargBuilder b0 = map.get(e);
+      if (b0 != null
+          && valueClass != null
+          && !canCompare(b0.rangeSet, valueClass)) {
+        return false;
+      }
       final RexSargBuilder b =
           map.computeIfAbsent(e, e2 ->
               addFluent(newTerms, new RexSargBuilder(pos, e2, rexBuilder, negate)));
@@ -3710,8 +3775,6 @@ public class RexSimplify {
       if (negate) {
         kind = kind.negateNullSafe();
       }
-      final Comparable value =
-          requireNonNull(literal.getValueAs(Comparable.class), "value");
       switch (kind) {
       case LESS_THAN:
         b.addRange(Range.lessThan(value), literal.getType());
