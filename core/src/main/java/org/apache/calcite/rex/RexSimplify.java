@@ -57,6 +57,7 @@ import org.jspecify.annotations.Nullable;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.BitSet;
 import java.util.Collection;
 import java.util.Collections;
@@ -703,17 +704,70 @@ public class RexSimplify {
     return false;
   }
 
+  /** Returns whether a type is FLOAT, REAL or DOUBLE, or has a field, an
+   * element, a key or a value of such a type. The values of such a type do
+   * not have a total order; for example, the runtime decides whether a NaN
+   * value equals itself. */
+  private static boolean containsApproximate(RelDataType type) {
+    if (SqlTypeUtil.isApproximateNumeric(type)) {
+      return true;
+    }
+    if (type.isStruct()) {
+      return type.getFieldList().stream()
+          .anyMatch(field -> containsApproximate(field.getType()));
+    }
+    final RelDataType componentType = type.getComponentType();
+    final RelDataType keyType = type.getKeyType();
+    final RelDataType valueType = type.getValueType();
+    return componentType != null && containsApproximate(componentType)
+        || keyType != null && containsApproximate(keyType)
+        || valueType != null && containsApproximate(valueType);
+  }
+
+  /** Returns the bounds of the ranges in a range set. */
+  private static List<Comparable<?>> bounds(RangeSet<?> rangeSet) {
+    final List<Comparable<?>> bounds = new ArrayList<>();
+    for (Range<?> range : rangeSet.asRanges()) {
+      if (range.hasLowerBound()) {
+        bounds.add(range.lowerEndpoint());
+      }
+      if (range.hasUpperBound()) {
+        bounds.add(range.upperEndpoint());
+      }
+    }
+    return bounds;
+  }
+
+  /** Returns whether {@code compareTo} orders values as the runtime does; see
+   * {@link ComparableValues}. */
+  private static boolean canCompare(Iterable<? extends Comparable<?>> values) {
+    return new ComparableValues().addAll(values);
+  }
+
+  /** As {@link #canCompare(Iterable)}. */
+  private static boolean canCompare(Comparable<?>... values) {
+    return canCompare(Arrays.asList(values));
+  }
+
+  /** Returns whether two constants have different values. Returns false if
+   * the runtime decides whether they are equal, as for -0.0 and 0.0, because
+   * floating-point values do not have a total order. */
+  private static boolean constantsDiffer(RexNode node1, RexNode node2) {
+    if (constantsEquivalent(node1, node2)) {
+      return false;
+    }
+    if (node1 instanceof RexLiteral && node2 instanceof RexLiteral) {
+      final Comparable<?> value1 = ((RexLiteral) node1).getValue();
+      final Comparable<?> value2 = ((RexLiteral) node2).getValue();
+      return value1 == null || value2 == null || canCompare(value1, value2);
+    }
+    return true;
+  }
+
   /** Returns whether both operands of a comparison have type BOOLEAN. */
   private static boolean isBooleanComparison(RexNode left, RexNode right) {
     return left.getType().getSqlTypeName() == SqlTypeName.BOOLEAN
         && right.getType().getSqlTypeName() == SqlTypeName.BOOLEAN;
-  }
-
-  /** Returns whether {@code compareTo} can compare two literal values. The
-   * classes must be the same; for example, a DOUBLE literal can hold a
-   * BigDecimal or a Double value, and these cannot be compared. */
-  private static boolean canCompare(Comparable<?> v0, Comparable<?> v1) {
-    return v0.getClass() == v1.getClass();
   }
 
   // e must be a comparison (=, >, >=, <, <=, !=)
@@ -735,7 +789,8 @@ public class RexSimplify {
     // "x = x" does not hold for a ROW with a nullable field, which evaluates to UNKNOWN
     final boolean nullableStruct =
         o0.getType().isStruct() && SqlTypeUtil.containsNullable(o0.getType());
-    if (o0.equals(o1) && RexUtil.isDeterministic(o0) && !nullableStruct) {
+    if (o0.equals(o1) && RexUtil.isDeterministic(o0) && !nullableStruct
+        && !containsApproximate(o0.getType())) {
       RexNode newExpr;
       switch (e.getKind()) {
       case EQUALS:
@@ -2076,7 +2131,7 @@ public class RexSimplify {
 
             if (prevConstant != null
                 && constant.getType().equals(prevConstant.getType())
-                && !constantsEquivalent(constant, prevConstant)) {
+                && constantsDiffer(constant, prevConstant)) {
               return rexBuilder.makeLiteral(false);
             }
           } else if (RexUtil.isReferenceOrAccess(left, true)
@@ -2150,7 +2205,7 @@ public class RexSimplify {
           continue;
         }
         if (constant1.getType().equals(constant2.getType())
-            && !constantsEquivalent(constant1, constant2)) {
+            && constantsDiffer(constant1, constant2)) {
           // If an expression is equal to two different constants,
           // it is not satisfiable
           return rexBuilder.makeLiteral(false);
@@ -2305,39 +2360,6 @@ public class RexSimplify {
     }
   }
 
-  /** Returns the class of the bounds of a range, or null if it has no
-   * bound. */
-  private static @Nullable Class<?> boundClass(Range<?> range) {
-    if (range.hasLowerBound()) {
-      return range.lowerEndpoint().getClass();
-    }
-    if (range.hasUpperBound()) {
-      return range.upperEndpoint().getClass();
-    }
-    return null;
-  }
-
-  /** Returns the class of the bounds of the ranges in a range set, or null if
-   * no range has a bound. */
-  private static @Nullable Class<?> boundClass(RangeSet<?> rangeSet) {
-    for (Range<?> range : rangeSet.asRanges()) {
-      final Class<?> boundClass = boundClass(range);
-      if (boundClass != null) {
-        return boundClass;
-      }
-    }
-    return null;
-  }
-
-  /** Returns whether {@code compareTo} can compare values of a class with the
-   * bounds of a range set. The classes must be the same; for example, the
-   * BigDecimal value of an exact literal cannot be compared with the Double
-   * value of an approximate literal. */
-  private static boolean canCompare(RangeSet<?> rangeSet, Class<?> valueClass) {
-    final Class<?> boundClass = boundClass(rangeSet);
-    return boundClass == null || boundClass == valueClass;
-  }
-
   /** Weakens a term so that it checks only what is not implied by predicates.
    *
    * <p>The term is broken into "ref comparison constant",
@@ -2358,6 +2380,10 @@ public class RexSimplify {
     // because simplifyOrTerms and simplifyAndTerms pass one predicate per
     // preceding term.
     final TreeRangeSet<C> result = TreeRangeSet.create(r0);
+    final ComparableValues values = new ComparableValues();
+    if (!values.addAll(bounds(r0))) {
+      return r0;
+    }
     for (RexNode predicate : predicates) {
       switch (predicate.getKind()) {
       case EQUALS:
@@ -2374,7 +2400,7 @@ public class RexSimplify {
             throw new AssertionError("value must not be null in "
                 + comparison.literal);
           }
-          if (!canCompare(result, c1.getClass())) {
+          if (!values.add(c1)) {
             break;
           }
           switch (predicate.getKind()) {
@@ -2505,7 +2531,7 @@ public class RexSimplify {
                   castNonNull(Comparison.of(prevNotEquals)).literal.getValue();
               if (comparable1 != null
                   && comparable2 != null
-                  && comparable1.getClass() != comparable2.getClass()) {
+                  && !canCompare(comparable1, comparable2)) {
                 // The values cannot be compared; keep the term
                 break;
               }
@@ -3109,7 +3135,10 @@ public class RexSimplify {
       Map<RexNode, Pair<Range<C>, List<RexNode>>> rangeTerms, RexNode term,
       RexNode ref, C v0, SqlKind comparison) {
     Pair<Range<C>, List<RexNode>> p = rangeTerms.get(ref);
-    if (p != null && !canCompare(ImmutableRangeSet.of(p.left), v0.getClass())) {
+    final List<Comparable<?>> values =
+        p == null ? new ArrayList<>() : bounds(ImmutableRangeSet.of(p.left));
+    values.add(v0);
+    if (!canCompare(values)) {
       return null;
     }
     if (p == null) {
@@ -3623,6 +3652,76 @@ public class RexSimplify {
     return true;
   }
 
+  /** The values that RexSimplify orders with {@code compareTo} when it
+   * combines comparisons, such as the bounds of a Sarg.
+   *
+   * <p>{@code compareTo} must order the values as the runtime does. So the
+   * values must have the same class; for example, the BigDecimal value of an
+   * exact literal cannot be compared with the Double value of an approximate
+   * literal.
+   *
+   * <p>Also, RexSimplify assumes that the runtime compares the values with
+   * the total order of {@code compareTo}. Floating-point values do not have
+   * such an order: the runtime decides how NaN and the two zeros compare. For
+   * example, under IEEE comparison NaN is not ordered with any value, not even
+   * with itself, and -0.0 = 0.0 is TRUE, but {@code compareTo} orders -0.0
+   * below 0.0. So the values must not contain a NaN, or zeros of both
+   * signs. */
+  static class ComparableValues {
+    private @Nullable Class<?> valueClass;
+    private boolean positiveZero;
+    private boolean negativeZero;
+
+    /** Adds a value, if it can be ordered with the values added before.
+     * Returns whether it added the value. */
+    boolean add(Comparable<?> value) {
+      if (valueClass != null && value.getClass() != valueClass) {
+        return false;
+      }
+      boolean positiveZero = this.positiveZero;
+      boolean negativeZero = this.negativeZero;
+      if (value instanceof Double || value instanceof Float) {
+        final double d = ((Number) value).doubleValue();
+        if (Double.isNaN(d)) {
+          return false;
+        }
+        if (d == 0d) {
+          if (Double.doubleToRawLongBits(d) < 0) {
+            negativeZero = true;
+          } else {
+            positiveZero = true;
+          }
+          if (positiveZero && negativeZero) {
+            return false;
+          }
+        }
+      }
+      this.valueClass = value.getClass();
+      this.positiveZero = positiveZero;
+      this.negativeZero = negativeZero;
+      return true;
+    }
+
+    /** Adds values, if they can be ordered with each other and with the
+     * values added before. Returns whether it added them; if not, it adds
+     * none of them. */
+    boolean addAll(Iterable<? extends Comparable<?>> values) {
+      final ComparableValues copy = new ComparableValues();
+      copy.valueClass = valueClass;
+      copy.positiveZero = positiveZero;
+      copy.negativeZero = negativeZero;
+      for (Comparable<?> value : values) {
+        if (!copy.add(value)) {
+          return false;
+        }
+      }
+      this.valueClass = copy.valueClass;
+      this.positiveZero = copy.positiveZero;
+      this.negativeZero = copy.negativeZero;
+      return true;
+    }
+  }
+
   /** Gathers expressions that can be converted into
    * {@link Sarg search arguments}. */
   static class SargCollector {
@@ -3724,7 +3823,9 @@ public class RexSimplify {
     private boolean accept1(SqlParserPos pos, RexNode e, SqlKind kind, List<RexNode> newTerms) {
       final RexSargBuilder b =
           map.computeIfAbsent(e, e2 ->
-              addFluent(newTerms, new RexSargBuilder(pos, e2, rexBuilder, negate)));
+              addFluent(newTerms,
+                  new RexSargBuilder(pos, e2, rexBuilder, negate,
+                      new ComparableValues())));
       switch (negate ? kind.negate() : kind) {
       case IS_NULL:
         b.nullAs = b.nullAs.or(TRUE);
@@ -3759,18 +3860,19 @@ public class RexSimplify {
       }
       final Comparable value =
           requireNonNull(literal.getValueAs(Comparable.class), "value");
-      final Class<?> valueClass =
-          value instanceof Sarg ? boundClass(((Sarg<?>) value).rangeSet)
-              : value.getClass();
+      final List<Comparable<?>> bounds =
+          value instanceof Sarg ? bounds(((Sarg<?>) value).rangeSet)
+              : ImmutableList.<Comparable<?>>of(value);
       final RexSargBuilder b0 = map.get(e);
-      if (b0 != null
-          && valueClass != null
-          && !canCompare(b0.rangeSet, valueClass)) {
+      final ComparableValues values =
+          b0 != null ? b0.values : new ComparableValues();
+      if (!values.addAll(bounds)) {
         return false;
       }
       final RexSargBuilder b =
           map.computeIfAbsent(e, e2 ->
-              addFluent(newTerms, new RexSargBuilder(pos, e2, rexBuilder, negate)));
+              addFluent(newTerms,
+                  new RexSargBuilder(pos, e2, rexBuilder, negate, values)));
       b.addPosition(pos);
       if (negate) {
         kind = kind.negateNullSafe();
@@ -3891,15 +3993,19 @@ public class RexSimplify {
     final boolean negate;
     final List<RelDataType> types = new ArrayList<>();
     final RangeSet<Comparable> rangeSet = TreeRangeSet.create();
+    /** The bounds in {@link #rangeSet}. */
+    final ComparableValues values;
     boolean hasSarg;
     boolean mergedSarg;
     RexUnknownAs nullAs = FALSE;
 
-    RexSargBuilder(SqlParserPos pos, RexNode ref, RexBuilder rexBuilder, boolean negate) {
+    RexSargBuilder(SqlParserPos pos, RexNode ref, RexBuilder rexBuilder,
+        boolean negate, ComparableValues values) {
       this.pos = pos;
       this.ref = requireNonNull(ref, "ref");
       this.rexBuilder = requireNonNull(rexBuilder, "rexBuilder");
       this.negate = negate;
+      this.values = requireNonNull(values, "values");
     }
 
     @Override public String toString() {

@@ -2471,6 +2471,50 @@ class RexProgramTest extends RexProgramTestBase {
   }
 
   /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8063">[CALCITE-8063]
+   * RexSimplify should not assume how the runtime treats special FP
+   * values</a>. Floating-point values do not have a total order: the runtime
+   * decides how NaN compares with every value, and how -0.0 compares with
+   * 0.0. So RexSimplify keeps the comparisons whose result depends on the
+   * runtime. */
+  @Test void testSimplifyKeepsSpecialFloatingPointComparisons() {
+    // Paranoid mode cannot enumerate the values of a DOUBLE
+    simplify = this.simplify.withParanoid(false);
+    final RexNode x = input(tDouble(true), 0);
+    final RexNode nan = literal(Double.NaN);
+    final RexNode zero = literal(0d);
+    final RexNode negZero = literal(-0d);
+    final RexNode one = literal(1d);
+
+    // If x is NaN, "x = x" need not be TRUE, and "x <> x" need not be FALSE
+    checkSimplifyUnchanged(eq(x, x));
+    checkSimplifyUnchanged(ne(x, x));
+    checkSimplifyUnchanged(le(x, x));
+    checkSimplifyUnchanged(lt(x, x));
+
+    // Comparisons of two literals
+    checkSimplifyUnchanged(eq(nan, nan));
+    checkSimplifyUnchanged(gt(nan, one));
+    checkSimplifyUnchanged(eq(negZero, zero));
+    checkSimplifyUnchanged(lt(negZero, zero));
+
+    // Comparisons of x with NaN, or with both -0.0 and 0.0
+    checkSimplifyUnchanged(or(lt(x, nan), ge(x, nan)));
+    checkSimplifyUnchanged(and(eq(x, zero), ne(x, negZero)));
+    checkSimplifyUnchanged(and(eq(x, zero), eq(x, negZero)));
+    checkSimplifyUnchanged(and(eq(x, negZero), lt(x, zero)));
+    checkSimplifyUnchanged(or(ne(x, zero), ne(x, negZero)));
+    final RelOptPredicateList predicates =
+        RelOptPredicateList.of(rexBuilder, ImmutableList.of(eq(x, zero)));
+    checkSimplifyFilter(ne(x, negZero), predicates, "<>($0, -0.0E0)");
+
+    // Other floating-point values are still combined
+    checkSimplify(lt(zero, one), "true");
+    checkSimplify(and(gt(x, zero), lt(x, one)),
+        "SEARCH($0, Sarg[(0.0E0:DOUBLE..1.0E0:DOUBLE)]:DOUBLE)");
+  }
+
+  /** Test case for
    * <a href="https://issues.apache.org/jira/browse/CALCITE-7194">[CALCITE-7194]
    * Simplify comparisons between function calls and literals to SEARCH</a>. */
   @Test void testSimplifyComparisonsOfCallsWithLiteralsToSearch() {
