@@ -18416,6 +18416,37 @@ LogicalProject(NEWCOL=[1.0E0:FLOAT])
 ]]>
     </Resource>
   </TestCase>
+  <TestCase name="testReduceCaseComparisonToSearch">
+    <Resource name="sql">
+      <![CDATA[select * from empnullables
+where case
+  when ename = 'A' then 1
+  when ename = 'B' then 0
+  when ename = 'C' then 0
+  when ename = 'D' then 0
+  when ename = 'E' then 0
+  when ename = 'F' then 0
+  when ename = 'G' then 0
+  when ename = 'H' then 0
+  when ename = 'I' then 1
+  when ename = 'J' then 0
+  else 0 end >= 1]]>
+    </Resource>
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalProject(EMPNO=[$0], ENAME=[$1], JOB=[$2], MGR=[$3], HIREDATE=[$4], SAL=[$5], COMM=[$6], DEPTNO=[$7], SLACKER=[$8])
+  LogicalFilter(condition=[>=(CASE(=($1, 'A'), 1, =($1, 'B'), 0, =($1, 'C'), 0, =($1, 'D'), 0, =($1, 'E'), 0, =($1, 'F'), 0, =($1, 'G'), 0, =($1, 'H'), 0, =($1, 'I'), 1, =($1, 'J'), 0, 0), 1)])
+    LogicalTableScan(table=[[CATALOG, SALES, EMPNULLABLES]])
+]]>
+    </Resource>
+    <Resource name="planAfter">
+      <![CDATA[
+LogicalProject(EMPNO=[$0], ENAME=[$1], JOB=[$2], MGR=[$3], HIREDATE=[$4], SAL=[$5], COMM=[$6], DEPTNO=[$7], SLACKER=[$8])
+  LogicalFilter(condition=[SEARCH($1, Sarg['A':VARCHAR(20), 'I':VARCHAR(20)]:VARCHAR(20))])
+    LogicalTableScan(table=[[CATALOG, SALES, EMPNULLABLES]])
+]]>
+    </Resource>
+  </TestCase>
   <TestCase name="testReduceCaseNullabilityChange">
     <Resource name="sql">
       <![CDATA[select case when empno = 1 then 1

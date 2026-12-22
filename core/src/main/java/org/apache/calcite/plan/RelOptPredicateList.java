@@ -266,6 +266,15 @@ public class RelOptPredicateList {
       return true;
     }
     for (RexNode p : pulledUpPredicates) {
+      // A true null-propagating comparison, such as x = 1, implies that
+      // each operand is NOT NULL. IS NOT DISTINCT FROM is not included,
+      // because it can be true when its operands are null.
+      if ((p.getKind() == SqlKind.EQUALS
+          || p.getKind() == SqlKind.NOT_EQUALS
+          || SqlKind.ORDER_COMPARISON.contains(p.getKind()))
+          && ((RexCall) p).getOperands().contains(e)) {
+        return true;
+      }
       if (p.getKind() == SqlKind.IS_NOT_NULL) {
         // if e IS NOT NULL and e is TINYINT then cast(e as INTEGER) IS NOT NULL
         if (RexUtil.isLosslessCast(e)) {
@@ -277,6 +286,9 @@ public class RelOptPredicateList {
           return true;
         }
       }
+    }
+    if (e.getKind() == SqlKind.SEARCH) {
+      return isEffectivelyNotNull(((RexCall) e).getOperands().get(0));
     }
     if (SqlKind.COMPARISON.contains(e.getKind())) {
       List<RexNode> operands = ((RexCall) e).getOperands();
