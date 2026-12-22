@@ -15,7 +15,6 @@
  * limitations under the License.
  */
 package org.apache.calcite.test;
-import org.apache.calcite.adapter.java.ReflectiveSchema;
 import org.apache.calcite.jdbc.CalciteSchema;
 import org.apache.calcite.materialize.Lattice;
 import org.apache.calcite.materialize.Lattices;
@@ -507,7 +506,9 @@ class LatticeTest {
 
   /** Returns a model with a lattice on the table "emps" of
    * {@link MaterializationTest.HrFKUKSchema}, which has one tile with the
-   * measure COUNT(*). The lattice does not create other tiles.
+   * measure COUNT(*). The lattice does not create other tiles. The schema
+   * does not give row counts; with the row count of "emps" (4 rows), the
+   * planner prefers to scan "emps" instead of the tile.
    *
    * @param dimensions Dimensions of the tile, for example
    *                   {@code "'deptno'"} */
@@ -519,7 +520,8 @@ class LatticeTest {
         + "  schemas: [ {\n"
         + "    name: 'hr',\n"
         + "    type: 'custom',\n"
-        + "    factory: '" + ReflectiveSchema.Factory.class.getName() + "',\n"
+        + "    factory: '"
+        + ReflectiveSchemaWithoutRowCount.Factory.class.getName() + "',\n"
         + "    operand: {class: '"
         + MaterializationTest.HrFKUKSchema.class.getName() + "'}\n"
         + "  }, {\n"
