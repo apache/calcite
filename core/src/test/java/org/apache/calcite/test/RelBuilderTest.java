@@ -1679,13 +1679,13 @@ public class RelBuilderTest {
     // Equivalent SQL:
     //   SELECT COUNT(*) AS c, SUM(mgr + 1) AS s
     //   FROM emp
-    //   GROUP BY ename, hiredate + mgr
+    //   GROUP BY ename, sal + mgr
     final Function<RelBuilder, RelNode> f = builder ->
         builder.scan("EMP")
             .aggregate(
                 builder.groupKey(builder.field(1),
                     builder.call(SqlStdOperatorTable.PLUS,
-                        builder.field(4),
+                        builder.field(5),
                         builder.field(3)),
                     builder.field(1)),
                 builder.countStar("C"),
@@ -1695,7 +1695,7 @@ public class RelBuilderTest {
             .build();
     final String expected = ""
         + "LogicalAggregate(group=[{0, 1}], C=[COUNT()], S=[SUM($2)])\n"
-        + "  LogicalProject(ENAME=[$1], $f8=[+($4, $3)], $f9=[+($3, 1)])\n"
+        + "  LogicalProject(ENAME=[$1], $f8=[+($5, $3)], $f9=[+($3, 1)])\n"
         + "    LogicalTableScan(table=[[scott, EMP]])\n";
     assertThat(f.apply(createBuilder()), hasTree(expected));
 
@@ -1703,7 +1703,7 @@ public class RelBuilderTest {
     final String expected2 = ""
         + "LogicalAggregate(group=[{1, 8}], C=[COUNT()], S=[SUM($9)])\n"
         + "  LogicalProject(EMPNO=[$0], ENAME=[$1], JOB=[$2], MGR=[$3], "
-        + "HIREDATE=[$4], SAL=[$5], COMM=[$6], DEPTNO=[$7], $f8=[+($4, $3)], "
+        + "HIREDATE=[$4], SAL=[$5], COMM=[$6], DEPTNO=[$7], $f8=[+($5, $3)], "
         + "$f9=[+($3, 1)])\n"
         + "    LogicalTableScan(table=[[scott, EMP]])\n";
     assertThat(f.apply(createBuilder(c -> c.withPruneInputOfAggregate(false))),
@@ -4990,19 +4990,19 @@ public class RelBuilderTest {
     // Equivalent SQL:
     //   SELECT *
     //   FROM emp
-    //   ORDER BY ename ASC NULLS LAST, hiredate + mgr DESC NULLS FIRST
+    //   ORDER BY ename ASC NULLS LAST, sal + mgr DESC NULLS FIRST
     final RelBuilder builder = RelBuilder.create(config().build());
     final RelNode root =
         builder.scan("EMP")
             .sort(builder.nullsLast(builder.desc(builder.field(1))),
                 builder.nullsFirst(
-                    builder.call(SqlStdOperatorTable.PLUS, builder.field(4),
+                    builder.call(SqlStdOperatorTable.PLUS, builder.field(5),
                         builder.field(3))))
             .build();
     final String expected =
         "LogicalProject(EMPNO=[$0], ENAME=[$1], JOB=[$2], MGR=[$3], HIREDATE=[$4], SAL=[$5], COMM=[$6], DEPTNO=[$7])\n"
             + "  LogicalSort(sort0=[$1], sort1=[$8], dir0=[DESC-nulls-last], dir1=[ASC-nulls-first])\n"
-            + "    LogicalProject(EMPNO=[$0], ENAME=[$1], JOB=[$2], MGR=[$3], HIREDATE=[$4], SAL=[$5], COMM=[$6], DEPTNO=[$7], $f8=[+($4, $3)])\n"
+            + "    LogicalProject(EMPNO=[$0], ENAME=[$1], JOB=[$2], MGR=[$3], HIREDATE=[$4], SAL=[$5], COMM=[$6], DEPTNO=[$7], $f8=[+($5, $3)])\n"
             + "      LogicalTableScan(table=[[scott, EMP]])\n";
     assertThat(root, hasTree(expected));
   }
