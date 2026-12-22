@@ -1712,4 +1712,104 @@ from "hr"."depts" as d, unnest(d."employees") as e;
 
 !ok
 
+# [CALCITE-8056] Implicit type coercion is lost in the operands of a lateral
+# UNNEST. The validator casts the string S to a number in SIGN, ABS and +.
+# First, the expressions in the SELECT list.
+# Result validated with Spark 3.5.
+select sign(s) as a, abs(s) as b, s + 1 as c
+from (values ('1'), ('-2')) as t (s);
++----+-------------+----+
+| A  | B           | C  |
++----+-------------+----+
+| -1 | 2.000000000 | -1 |
+|  1 | 1.000000000 |  2 |
++----+-------------+----+
+(2 rows)
+
+!ok
+
+# The same expressions in the operands of a lateral UNNEST give the same
+# values.
+# Result validated with Spark 3.5, which writes the UNNEST as
+# LATERAL VIEW inline(arrays_zip(...)).
+select a, b, c
+from (values ('1'), ('-2')) as t (s),
+  unnest(array[sign(s)], array[abs(s)], array[s + 1]) as u (a, b, c);
++----+-------------+----+
+| A  | B           | C  |
++----+-------------+----+
+| -1 | 2.000000000 | -1 |
+|  1 | 1.000000000 |  2 |
++----+-------------+----+
+(2 rows)
+
+!ok
+
+# The operands use two columns of the left FROM item, and each operand
+# casts a string to a number (SIGN, + and *).
+# Result validated with Spark 3.5, which writes the UNNEST as
+# LATERAL VIEW inline(arrays_zip(...)).
+select a, b, c
+from (values ('1', '2'), ('-3', '4')) as t (s, n),
+  unnest(array[sign(s)], array[s + n], array[n * 2]) as u (a, b, c);
++----+-------------+---+
+| A  | B           | C |
++----+-------------+---+
+| -1 | 1.000000000 | 8 |
+|  1 | 3.000000000 | 4 |
++----+-------------+---+
+(2 rows)
+
+!ok
+
+# The cast is in an ARRAY inside the ARRAY.
+# Result validated with Spark 3.5, which writes the UNNEST as
+# LATERAL VIEW explode(...).
+select a
+from (values ('1'), ('-2')) as t (s),
+  unnest(array[array[s + 1]]) as u (a);
++------+
+| A    |
++------+
+| [-1] |
+| [2]  |
++------+
+(2 rows)
+
+!ok
+
+# The casts are in a ROW inside the ARRAY.
+# Result validated with Spark 3.5, which writes the UNNEST as
+# LATERAL VIEW inline(...).
+select a, b
+from (values ('1'), ('-2')) as t (s),
+  unnest(array[row(sign(s), s + 1)]) as u (a, b);
++----+----+
+| A  | B  |
++----+----+
+| -1 | -1 |
+|  1 |  2 |
++----+----+
+(2 rows)
+
+!ok
+
+# The second UNNEST uses A, the output of the first UNNEST. The first
+# UNNEST casts the string S to a number.
+# Result validated with Spark 3.5, which writes each UNNEST as
+# LATERAL VIEW explode(...).
+select b
+from (values ('1'), ('2')) as t (s),
+  unnest(array[s + 1]) as u (a),
+  unnest(array[a + 1]) as v (b);
++---+
+| B |
++---+
+| 3 |
+| 4 |
++---+
+(2 rows)
+
+!ok
+
 # End unnest.iq

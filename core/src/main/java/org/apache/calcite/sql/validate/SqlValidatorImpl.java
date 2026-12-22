@@ -4423,8 +4423,11 @@ public class SqlValidatorImpl implements SqlValidatorWithHints {
 
   protected void validateUnnest(SqlCall call, SqlValidatorScope scope,
       RelDataType targetRowType) {
+    // Expand the operands in the scope that the UnnestNamespace validates
+    // them in. It holds only the FROM items to the left of the UNNEST.
+    final SqlValidatorScope operandScope = getScopeOrThrow(call);
     for (int i = 0; i < call.operandCount(); i++) {
-      SqlNode expandedItem = expand(call.operand(i), scope);
+      SqlNode expandedItem = expand(call.operand(i), operandScope);
       call.setOperand(i, expandedItem);
     }
     validateQuery(call, scope, targetRowType);
