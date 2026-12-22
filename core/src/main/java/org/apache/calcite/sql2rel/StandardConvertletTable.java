@@ -1406,9 +1406,13 @@ public class StandardConvertletTable extends ReflectiveConvertletTable {
 
   /** Returns the type in which to compare operands of the given types, as
    * {@link TypeCoercion#commonTypeForBinaryComparison} chooses it for their
-   * SQL types, or null. For example, a Java {@code float} compares as REAL. */
+   * SQL types, or null. For example, a Java {@code float} compares as REAL.
+   * Returns null if type coercion is disabled. */
   private static @Nullable RelDataType commonComparisonType(
       SqlRexContext cx, List<RelDataType> types) {
+    if (!cx.getValidator().config().typeCoercionEnabled()) {
+      return null;
+    }
     final TypeCoercion typeCoercion = cx.getValidator().getTypeCoercion();
     final RelDataTypeFactory typeFactory = cx.getTypeFactory();
     RelDataType commonType = JavaTypeFactoryImpl.toSql(typeFactory, types.get(0));
