@@ -783,7 +783,6 @@ public class TypeCoercionImpl extends AbstractTypeCoercion {
             binding.getTypeFactory()
                 .enforceTypeWithNullability(collectionWidenType, type2.isNullable());
         if (coerceOperandType(scope, binding.getCall(), 1, collectionWidenType)) {
-          updateInferredType(node2, collectionWidenType);
           coerced = true;
         }
       }
