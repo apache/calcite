@@ -1034,4 +1034,19 @@ select
 
 !ok
 
+# [CALCITE-8057] Implicit type coercion of the array operand of a quantified
+# comparison is lost
+!use post-big-query
+# Result validated with DuckDB 2.0 and PostgreSQL 14, which need an explicit
+# cast of the array to INTEGER ARRAY.
+select 1 = any(split('1,2', ',')) as b, 3 = any(split('1,2', ',')) as c;
++------+-------+
+| B    | C     |
++------+-------+
+| true | false |
++------+-------+
+(1 row)
+
+!ok
+
 # End some.iq

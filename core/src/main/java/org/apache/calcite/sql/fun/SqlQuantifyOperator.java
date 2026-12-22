@@ -135,7 +135,7 @@ public class SqlQuantifyOperator extends SqlInOperator {
             call.setOperand(1,
                 new SqlNodeList(ImmutableList.of(callBinding.operand(1)), SqlParserPos.ZERO));
             leftType = validator.deriveType(scope, call.operand(0));
-            rightType = validator.deriveType(scope, ((SqlNodeList) right).get(0));
+            rightType = validator.deriveType(scope, callBinding.operand(1));
             componentRightType = rightType.getComponentType();
             requireNonNull(componentRightType, "componentRightType");
             isCompatibleType = isCompatibleType(componentRightType, leftType);
