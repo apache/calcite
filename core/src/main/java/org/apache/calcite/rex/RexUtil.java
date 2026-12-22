@@ -82,6 +82,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 import static com.google.common.collect.ImmutableList.toImmutableList;
 
@@ -3864,6 +3865,10 @@ public class RexUtil {
     private final RexBuilder rexBuilder;
     private final @Nullable RexProgram program;
     private final int maxComplexity;
+    /** How the enclosing expression uses an UNKNOWN result of the expression
+     * that is visited: as FALSE (for example, a WHERE condition), as TRUE, or
+     * as UNKNOWN (for example, a value in a SELECT list). {@link #sargRef}
+     * uses it to omit null checks that this use makes redundant. */
     private RexUnknownAs unknownAs;
 
     SearchExpandingShuttle(@Nullable RexProgram program, RexBuilder rexBuilder,
@@ -3872,6 +3877,22 @@ public class RexUtil {
       this.rexBuilder = rexBuilder;
       this.maxComplexity = maxComplexity;
       this.unknownAs = requireNonNull(unknownAs, "unknownAs");
+    }
+
+    /** Sets {@link #unknownAs} to {@code contextUnknownAs}, calls
+     * {@code visit}, then restores the old value of {@link #unknownAs}. */
+    private RexNode visitInContext(RexUnknownAs contextUnknownAs,
+        Supplier<RexNode> visit) {
+      if (contextUnknownAs == unknownAs) {
+        return visit.get();
+      }
+      final RexUnknownAs restoreUnknownAs = this.unknownAs;
+      this.unknownAs = contextUnknownAs;
+      try {
+        return visit.get();
+      } finally {
+        this.unknownAs = restoreUnknownAs;
+      }
     }
 
     @Override public RexNode visitCall(RexCall call) {
@@ -3908,8 +3929,12 @@ public class RexUtil {
             (RexLiteral) deref(program, call.operands.get(1));
         final Sarg sarg = requireNonNull(literal.getValueAs(Sarg.class), "Sarg");
         if (maxComplexity < 0 || sarg.complexity() < maxComplexity) {
-          return sargRef(call.pos, rexBuilder, ref, sarg, literal.getType(),
-              unknownAs);
+          // The operand is a value (the Sarg tests whether it is TRUE, FALSE
+          // or NULL), so expand SEARCH calls in it faithfully
+          final RexNode expandedRef =
+              visitInContext(RexUnknownAs.UNKNOWN, () -> ref.accept(this));
+          return sargRef(call.pos, rexBuilder, expandedRef, sarg,
+              literal.getType(), unknownAs);
         }
         // Sarg is complex (therefore useful); fall through
       default:
@@ -3925,16 +3950,7 @@ public class RexUtil {
     /** Visits a call, expanding SEARCH calls in its operands in a context
      * that treats UNKNOWN as {@code contextUnknownAs}. */
     private RexNode visitCall(RexCall call, RexUnknownAs contextUnknownAs) {
-      if (contextUnknownAs == unknownAs) {
-        return super.visitCall(call);
-      }
-      final RexUnknownAs restoreUnknownAs = this.unknownAs;
-      this.unknownAs = contextUnknownAs;
-      try {
-        return super.visitCall(call);
-      } finally {
-        this.unknownAs = restoreUnknownAs;
-      }
+      return visitInContext(contextUnknownAs, () -> super.visitCall(call));
     }
   }
 }
