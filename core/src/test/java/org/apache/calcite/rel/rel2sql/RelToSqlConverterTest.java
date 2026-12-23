@@ -14011,4 +14011,128 @@ class RelToSqlConverterTest {
         .optimize(RuleSets.ofList(CoreRules.MINUS_TO_ANTI_JOIN), null)
         .ok(expected);
   }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8070">[CALCITE-8070]
+   * RelToSqlConverter should not emit duplicate or undefined outer alias for
+   * SEMI and ANTI joins</a>. */
+  @Test void testSemiJoinOverProjectUnion() {
+    final Function<RelBuilder, RelNode> relFn = b -> b
+        .scan("EMP")
+        .scan("EMP")
+        .union(true)
+        .project(b.field("DEPTNO"))
+        .scan("DEPT")
+        .join(JoinRelType.SEMI,
+            b.equals(b.field(2, 0, "DEPTNO"), b.field(2, 1, "DEPTNO")))
+        .build();
+    final String expected = "SELECT \"DEPTNO\"\n"
+        + "FROM (SELECT *\n"
+        + "FROM \"scott\".\"EMP\"\n"
+        + "UNION ALL\n"
+        + "SELECT *\n"
+        + "FROM \"scott\".\"EMP\") AS \"t\"\n"
+        + "WHERE EXISTS (SELECT 1\n"
+        + "FROM \"scott\".\"DEPT\"\n"
+        + "WHERE \"t\".\"DEPTNO\" = \"DEPT\".\"DEPTNO\")";
+    relFn(relFn).ok(expected);
+  }
+
+  @Test void testSemiJoinOverValues() {
+    final Function<RelBuilder, RelNode> relFn = b -> b
+        .values(new String[]{"DEPTNO"}, 10, 20)
+        .scan("DEPT")
+        .join(JoinRelType.SEMI,
+            b.equals(b.field(2, 0, "DEPTNO"), b.field(2, 1, "DEPTNO")))
+        .build();
+    final String expected = "SELECT *\n"
+        + "FROM (VALUES (10),\n"
+        + "(20)) AS \"t\" (\"DEPTNO\")\n"
+        + "WHERE EXISTS (SELECT 1\n"
+        + "FROM \"scott\".\"DEPT\"\n"
+        + "WHERE \"t\".\"DEPTNO\" = \"DEPT\".\"DEPTNO\")";
+    relFn(relFn).ok(expected);
+  }
+
+  @Test void testAntiJoinOverFilterValues() {
+    final Function<RelBuilder, RelNode> relFn = b -> b
+        .values(new String[]{"DEPTNO"}, 10, 20)
+        .filter(b.greaterThan(b.field("DEPTNO"), b.literal(10)))
+        .scan("DEPT")
+        .join(JoinRelType.ANTI,
+            b.equals(b.field(2, 0, "DEPTNO"), b.field(2, 1, "DEPTNO")))
+        .build();
+    final String expected = "SELECT *\n"
+        + "FROM (VALUES (10),\n"
+        + "(20)) AS \"t\" (\"DEPTNO\")\n"
+        + "WHERE \"DEPTNO\" > 10 AND NOT EXISTS (SELECT 1\n"
+        + "FROM \"scott\".\"DEPT\"\n"
+        + "WHERE \"t\".\"DEPTNO\" = \"DEPT\".\"DEPTNO\")";
+    relFn(relFn).ok(expected);
+  }
+
+  @Test void testSemiJoinOverFilterJoinDisjointColumns() {
+    final Function<RelBuilder, RelNode> relFn = b -> b
+        .scan("BONUS")
+        .scan("DEPT")
+        .join(JoinRelType.INNER, b.literal(true))
+        .filter(b.greaterThan(b.field("SAL"), b.literal(100)))
+        .scan("EMP")
+        .join(JoinRelType.SEMI,
+            b.and(
+                b.equals(b.field(2, 0, "ENAME"), b.field(2, 1, "ENAME")),
+                b.equals(b.field(2, 0, "DEPTNO"), b.field(2, 1, "DEPTNO"))))
+        .build();
+    final String expected = "SELECT *\n"
+        + "FROM \"scott\".\"BONUS\",\n"
+        + "\"scott\".\"DEPT\"\n"
+        + "WHERE \"BONUS\".\"SAL\" > 100 AND EXISTS (SELECT 1\n"
+        + "FROM \"scott\".\"EMP\"\n"
+        + "WHERE \"BONUS\".\"ENAME\" = \"EMP\".\"ENAME\""
+        + " AND \"DEPT\".\"DEPTNO\" = \"EMP\".\"DEPTNO\")";
+    relFn(relFn).ok(expected);
+  }
+
+  @Test void testIntersectToSemiJoinOverUnion() {
+    final String query = "SELECT deptno FROM (\n"
+        + "  SELECT deptno FROM emp\n"
+        + "  UNION ALL\n"
+        + "  SELECT deptno FROM emp\n"
+        + ") AS u\n"
+        + "INTERSECT\n"
+        + "SELECT deptno FROM dept";
+    final String expected = "SELECT CAST(\"DEPTNO\" AS TINYINT) AS \"DEPTNO\"\n"
+        + "FROM (SELECT \"DEPTNO\"\n"
+        + "FROM \"scott\".\"EMP\"\n"
+        + "UNION ALL\n"
+        + "SELECT \"DEPTNO\"\n"
+        + "FROM \"scott\".\"EMP\") AS \"t1\"\n"
+        + "WHERE EXISTS (SELECT 1\n"
+        + "FROM (SELECT \"DEPTNO\"\n"
+        + "FROM \"scott\".\"DEPT\") AS \"t4\"\n"
+        + "WHERE CAST(\"t1\".\"DEPTNO\" AS TINYINT) IS NOT DISTINCT FROM \"t4\".\"DEPTNO\")\n"
+        + "GROUP BY CAST(\"DEPTNO\" AS TINYINT)";
+    sql(query)
+        .schema(CalciteAssert.SchemaSpec.SCOTT)
+        .optimize(RuleSets.ofList(CoreRules.INTERSECT_TO_SEMI_JOIN), null)
+        .ok(expected);
+  }
+
+  @Test void testSemiJoinFilterDb2() {
+    final Function<RelBuilder, RelNode> relFn = b -> b
+        .scan("EMP")
+        .filter(b.greaterThan(b.field("EMPNO"), b.literal(10)))
+        .scan("DEPT")
+        .join(JoinRelType.SEMI,
+            b.equals(b.field(2, 0, "DEPTNO"), b.field(2, 1, "DEPTNO")))
+        .build();
+    final String expected = "SELECT *\n"
+        + "FROM scott.EMP AS EMP\n"
+        + "WHERE EMP.EMPNO > 10 AND EXISTS (SELECT 1\n"
+        + "FROM scott.DEPT AS DEPT\n"
+        + "WHERE EMP.DEPTNO = DEPT.DEPTNO)";
+    relFn(relFn)
+        .withDb2()
+        .ok(expected);
+  }
 }
