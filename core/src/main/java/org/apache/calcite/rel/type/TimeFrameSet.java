@@ -189,6 +189,65 @@ public class TimeFrameSet {
     return ts;
   }
 
+  /** Computes "FLOOR(time TO frame)", where {@code time} is the number of
+   * milliseconds since midnight. A frame of DAY or larger floors to
+   * midnight, because a TIME value has no date component. */
+  public int floorTime(int time, TimeFrame frame) {
+    return floorCeilTime(time, frame, false);
+  }
+
+  /** Computes "CEIL(time TO frame)", where {@code time} is the number of
+   * milliseconds since midnight. A frame of DAY or larger ceils to
+   * midnight of the next day, represented as {@code MILLIS_PER_DAY},
+   * unless the time is already midnight. */
+  public int ceilTime(int time, TimeFrame frame) {
+    return floorCeilTime(time, frame, true);
+  }
+
+  private int floorCeilTime(int time, TimeFrame frame, boolean ceil) {
+    if (isDayOrLarger(frame)) {
+      return ceil && time != 0 ? (int) MILLIS_PER_DAY : 0;
+    }
+    final TimeFrame millisecondFrame = get(TimeUnit.MILLISECOND);
+    final BigFraction perMillisecond = frame.per(millisecondFrame);
+    if (perMillisecond != null
+        && perMillisecond.getNumerator().equals(BigInteger.ONE)) {
+      final long m = perMillisecond.getDenominator().longValue();
+      if (m >= MILLIS_PER_DAY) {
+        return ceil && time != 0 ? (int) MILLIS_PER_DAY : 0;
+      }
+      final long mod = floorMod(time - frame.timestampEpoch(), m);
+      return (int) (time - mod + (ceil && mod != 0 ? m : 0));
+    }
+    return time;
+  }
+
+  /** Whether a frame is DAY or larger, and therefore has no effect on the
+   * time-of-day component of a value. */
+  private boolean isDayOrLarger(TimeFrame frame) {
+    final BigFraction perDay = frame.per(get(TimeUnit.DAY));
+    if (perDay != null
+        && perDay.getNumerator().equals(BigInteger.ONE)) {
+      return true;
+    }
+    final BigFraction perMonth = frame.per(get(TimeUnit.MONTH));
+    if (perMonth != null
+        && perMonth.getNumerator().equals(BigInteger.ONE)) {
+      return true;
+    }
+    final BigFraction perIsoYear = frame.per(get(TimeUnit.ISOYEAR));
+    if (perIsoYear != null
+        && perIsoYear.getNumerator().equals(BigInteger.ONE)) {
+      return true;
+    }
+    final BigFraction perMillisecond =
+        frame.per(get(TimeUnit.MILLISECOND));
+    return perMillisecond != null
+        && perMillisecond.getDenominator().compareTo(
+            perMillisecond.getNumerator()
+                .multiply(BigInteger.valueOf(MILLIS_PER_DAY))) >= 0;
+  }
+
   /** Returns the time unit that this time frame is based upon, or null. */
   public @Nullable TimeUnit getUnit(TimeFrame timeFrame) {
     final TimeUnit timeUnit = Util.enumVal(TimeUnit.class, timeFrame.name());
@@ -285,6 +344,42 @@ public class TimeFrameSet {
 
     // Unknown time frame. Return the original value unchanged.
     return timestamp;
+  }
+
+  /** Computes "TIMESTAMPADD(frame, interval, time)", where {@code time} is
+   * the number of milliseconds since midnight. Adding a frame of DAY or
+   * larger leaves the time unchanged; smaller frames wrap around
+   * midnight, as TIME arithmetic does. */
+  public int addTime(int time, int interval, TimeFrame frame) {
+    if (isDayOrLarger(frame)) {
+      return time;
+    }
+    final TimeFrame msFrame = get(TimeUnit.MILLISECOND);
+    final BigFraction perMilli = frame.per(msFrame);
+    if (perMilli != null
+        && perMilli.getNumerator().equals(BigInteger.ONE)) {
+      final long m = perMilli.getDenominator().longValueExact();
+      return (int) floorMod(time + interval * m, (long) MILLIS_PER_DAY);
+    }
+    return time;
+  }
+
+  /** Computes "TIMESTAMPDIFF(frame, time, time2)", where {@code time} and
+   * {@code time2} are numbers of milliseconds since midnight. The
+   * difference in a frame of DAY or larger is zero, because both values
+   * fall on the same (unknown) date. */
+  public long diffTime(int time, int time2, TimeFrame frame) {
+    if (isDayOrLarger(frame)) {
+      return 0L;
+    }
+    final TimeFrame msFrame = get(TimeUnit.MILLISECOND);
+    final BigFraction perMilli = frame.per(msFrame);
+    if (perMilli != null) {
+      final long delta = (long) time2 - time;
+      return delta * perMilli.getNumerator().longValueExact()
+          / perMilli.getDenominator().longValueExact();
+    }
+    return 0L;
   }
 
   /** Builds a collection of time frames. */

@@ -973,22 +973,26 @@ public class RexImpTable implements RexImplementorTable {
               BuiltInMethod.UNIX_TIMESTAMP_FLOOR.method,
               BuiltInMethod.UNIX_DATE_FLOOR.method,
               BuiltInMethod.CUSTOM_TIMESTAMP_FLOOR.method,
-              BuiltInMethod.CUSTOM_DATE_FLOOR.method));
+              BuiltInMethod.CUSTOM_DATE_FLOOR.method,
+              BuiltInMethod.CUSTOM_TIME_FLOOR.method));
       define(CEIL,
           new FloorImplementor(BuiltInMethod.CEIL.method,
               BuiltInMethod.UNIX_TIMESTAMP_CEIL.method,
               BuiltInMethod.UNIX_DATE_CEIL.method,
               BuiltInMethod.CUSTOM_TIMESTAMP_CEIL.method,
-              BuiltInMethod.CUSTOM_DATE_CEIL.method));
+              BuiltInMethod.CUSTOM_DATE_CEIL.method,
+              BuiltInMethod.CUSTOM_TIME_CEIL.method));
       define(TIMESTAMP_ADD,
           new TimestampAddImplementor(
               BuiltInMethod.CUSTOM_TIMESTAMP_ADD.method,
-              BuiltInMethod.CUSTOM_DATE_ADD.method));
+              BuiltInMethod.CUSTOM_DATE_ADD.method,
+              BuiltInMethod.CUSTOM_TIME_ADD.method));
       defineEquiv(DATEADD, TIMESTAMP_ADD);
       define(TIMESTAMP_DIFF,
           new TimestampDiffImplementor(
               BuiltInMethod.CUSTOM_TIMESTAMP_DIFF.method,
-              BuiltInMethod.CUSTOM_DATE_DIFF.method));
+              BuiltInMethod.CUSTOM_DATE_DIFF.method,
+              BuiltInMethod.CUSTOM_TIME_DIFF.method));
 
       // TIMESTAMP_TRUNC and TIME_TRUNC methods are syntactic sugar for standard
       // datetime FLOOR.
@@ -3129,15 +3133,18 @@ public class RexImpTable implements RexImplementorTable {
     final Method dateMethod;
     final Method customTimestampMethod;
     final Method customDateMethod;
+    final Method customTimeMethod;
 
     FloorImplementor(Method method,
         Method timestampMethod, Method dateMethod,
-        Method customTimestampMethod, Method customDateMethod) {
+        Method customTimestampMethod, Method customDateMethod,
+        Method customTimeMethod) {
       super(method, NullPolicy.STRICT, false);
       this.timestampMethod = timestampMethod;
       this.dateMethod = dateMethod;
       this.customTimestampMethod = customTimestampMethod;
       this.customDateMethod = customDateMethod;
+      this.customTimeMethod = customTimeMethod;
     }
 
     @Override Expression implementSafe(final RexToLixTranslator translator,
@@ -3175,6 +3182,11 @@ public class RexImpTable implements RexImplementorTable {
           floorMethod = custom ? customTimestampMethod : timestampMethod;
           preFloor = true;
           break;
+        case TIME:
+          type = int.class;
+          floorMethod = custom ? customTimeMethod : dateMethod;
+          preFloor = false;
+          break;
         default:
           type = int.class;
           floorMethod = custom ? customDateMethod : dateMethod;
@@ -3197,6 +3209,10 @@ public class RexImpTable implements RexImplementorTable {
         case DECADE:
         case CENTURY:
         case MILLENNIUM:
+          if (call.getType().getSqlTypeName() == SqlTypeName.TIME) {
+            return Expressions.call(customTimeMethod, translator.getRoot(),
+                Expressions.constant(timeUnitRange.name()), operand0);
+          }
           final Expression dayOperand0 =
               preFloor ? call(operand0, type, TimeUnit.DAY) : operand0;
           return Expressions.call(floorMethod,
@@ -3236,12 +3252,14 @@ public class RexImpTable implements RexImplementorTable {
       extends AbstractRexCallImplementor {
     final Method customTimestampMethod;
     final Method customDateMethod;
+    final Method customTimeMethod;
 
     TimestampAddImplementor(Method customTimestampMethod,
-        Method customDateMethod) {
+        Method customDateMethod, Method customTimeMethod) {
       super("timestampAdd", NullPolicy.STRICT, false);
       this.customTimestampMethod = customTimestampMethod;
       this.customDateMethod = customDateMethod;
+      this.customTimeMethod = customTimeMethod;
     }
 
     @Override Expression implementSafe(final RexToLixTranslator translator,
@@ -3255,6 +3273,9 @@ public class RexImpTable implements RexImplementorTable {
       case TIMESTAMP:
         return Expressions.call(customTimestampMethod, translator.getRoot(),
             operand0, operand1, operand2);
+      case TIME:
+        return Expressions.call(customTimeMethod, translator.getRoot(),
+            operand0, operand1, operand2);
       default:
         return Expressions.call(customDateMethod, translator.getRoot(),
             operand0, operand1, operand2);
@@ -3267,12 +3288,14 @@ public class RexImpTable implements RexImplementorTable {
       extends AbstractRexCallImplementor {
     final Method customTimestampMethod;
     final Method customDateMethod;
+    final Method customTimeMethod;
 
     TimestampDiffImplementor(Method customTimestampMethod,
-        Method customDateMethod) {
+        Method customDateMethod, Method customTimeMethod) {
       super("timestampDiff", NullPolicy.STRICT, false);
       this.customTimestampMethod = customTimestampMethod;
       this.customDateMethod = customDateMethod;
+      this.customTimeMethod = customTimeMethod;
     }
 
     @Override Expression implementSafe(final RexToLixTranslator translator,
@@ -3282,6 +3305,11 @@ public class RexImpTable implements RexImplementorTable {
     }
 
     private Method getMethod(RexCall call) {
+      if (call.operands.get(1).getType().getSqlTypeName() == SqlTypeName.TIME
+          && call.operands.get(2).getType().getSqlTypeName()
+              == SqlTypeName.TIME) {
+        return customTimeMethod;
+      }
       switch (call.operands.get(1).getType().getSqlTypeName()) {
       case TIMESTAMP_WITH_LOCAL_TIME_ZONE:
       case TIMESTAMP_TZ:

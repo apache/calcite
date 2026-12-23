@@ -2611,6 +2611,18 @@ public class StandardConvertletTable extends ReflectiveConvertletTable {
                 truncateFn.apply(op2)));
       }
 
+      if (op1.getType().getSqlTypeName() == SqlTypeName.TIME
+          && op2.getType().getSqlTypeName() == SqlTypeName.TIME) {
+        // TIME values have no date component, so subtracting them as
+        // dates would give wrong results for frames of DAY or larger.
+        // Keep the call as TIMESTAMP_DIFF and let the runtime compute
+        // the difference between times of day.
+        final RexLiteral timeFrameName = rexBuilder.makeLiteral(unit.name());
+        return rexBuilder.makeCall(pos, cx.getValidator().getValidatedNodeType(call),
+            SqlStdOperatorTable.TIMESTAMP_DIFF,
+            ImmutableList.of(timeFrameName, op1, op2));
+      }
+
       if (preTruncate) {
         // The timestamps should be truncated unless the time unit is HOUR, in
         // which case only the whole number of hours between the timestamps

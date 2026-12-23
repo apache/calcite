@@ -251,6 +251,49 @@ public class TimeFrameTest {
         0, is("1971-12-19 00:00:00"));
   }
 
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7951">[CALCITE-7951]
+   * FLOOR, CEIL, TIMESTAMPADD and TIMESTAMPDIFF accept a time frame larger
+   * than DAY for a TIME operand and return wrong results</a>. */
+  @Test void testEvalTime() {
+    final TimeFrameSet.Builder b = TimeFrameSet.builder();
+    b.addAll(TimeFrames.CORE);
+    b.addMultiple("MINUTE15", 15, "MINUTE");
+    b.addMultiple("HOUR36", 36, "HOUR");
+    final TimeFrameSet timeFrameSet = b.build();
+    final int time = 37_230_000; // 10:20:30
+    assertThat(timeFrameSet.floorTime(time, timeFrameSet.get(DAY)), is(0));
+    assertThat(timeFrameSet.floorTime(time, timeFrameSet.get(MONTH)), is(0));
+    assertThat(timeFrameSet.floorTime(time, timeFrameSet.get("ISOWEEK")),
+        is(0));
+    assertThat(timeFrameSet.ceilTime(time, timeFrameSet.get(DAY)),
+        is(86_400_000));
+    assertThat(timeFrameSet.ceilTime(0, timeFrameSet.get(MONTH)), is(0));
+    assertThat(timeFrameSet.floorTime(time, timeFrameSet.get("MINUTE15")),
+        is(36_900_000)); // 10:15:00
+    assertThat(timeFrameSet.ceilTime(time, timeFrameSet.get("MINUTE15")),
+        is(37_800_000)); // 10:30:00
+    assertThat(timeFrameSet.addTime(time, 1, timeFrameSet.get(MONTH)),
+        is(time));
+    assertThat(timeFrameSet.addTime(time, 1, timeFrameSet.get("MINUTE15")),
+        is(time + 900_000));
+    assertThat(
+        timeFrameSet.diffTime(time, time + 3_600_000,
+            timeFrameSet.get(MONTH)), is(0L));
+    assertThat(
+        timeFrameSet.diffTime(time, time + 3_600_000,
+            timeFrameSet.get("MINUTE15")), is(4L));
+    assertThat(timeFrameSet.floorTime(time, timeFrameSet.get("HOUR36")),
+        is(0));
+    assertThat(timeFrameSet.ceilTime(time, timeFrameSet.get("HOUR36")),
+        is(86_400_000));
+    assertThat(timeFrameSet.addTime(time, 1, timeFrameSet.get("HOUR36")),
+        is(time));
+    assertThat(
+        timeFrameSet.diffTime(time + 3_600_000, time,
+            timeFrameSet.get("HOUR36")), is(0L));
+  }
+
   @Test void testCanRollUp() {
     final Fixture f = new Fixture();
 
