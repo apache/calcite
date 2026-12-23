@@ -12920,7 +12920,7 @@ class RelToSqlConverterTest {
         + "FROM \"SCOTT\".\"EMP\"\n"
         + "INNER JOIN \"SCOTT\".\"DEPT\" ON \"EMP\".\"DEPTNO\" = \"DEPT\".\"DEPTNO\""
         + " AND \"DEPT\".\"DEPTNO\" = (SELECT MIN(\"DEPTNO\")\n"
-        + "FROM \"SCOTT\".\"DEPT\"\nWHERE \"DEPTNO\" = \"EMP\".\"DEPTNO\")";
+        + "FROM \"SCOTT\".\"DEPT\" AS \"DEPT0\"\nWHERE \"DEPTNO\" = \"EMP\".\"DEPTNO\")";
     sql(sql)
         .schema(CalciteAssert.SchemaSpec.JDBC_SCOTT)
         .withCalcite()
@@ -13000,7 +13000,7 @@ class RelToSqlConverterTest {
     final String expected = "SELECT \"EMP\".\"EMPNO\", \"EMP\".\"ENAME\", \"EMP\".\"JOB\", \"EMP\""
         + ".\"MGR\", \"EMP\".\"HIREDATE\", \"EMP\".\"SAL\", \"EMP\".\"COMM\", \"EMP\".\"DEPTNO\", "
         + "\"DEPT\".\"DEPTNO\" AS \"DEPTNO0\", \"DEPT\".\"DNAME\", (SELECT \"LOC\"\n"
-        + "FROM \"scott\".\"DEPT\"\n"
+        + "FROM \"scott\".\"DEPT\" AS \"DEPT0\"\n"
         + "WHERE \"EMP\".\"DEPTNO\" = \"DEPTNO\") AS \"LOC\"\n"
         + "FROM \"scott\".\"EMP\"\n"
         + "INNER JOIN \"scott\".\"DEPT\" ON \"EMP\".\"DEPTNO\" = \"DEPT\".\"DEPTNO\"";
@@ -14009,6 +14009,117 @@ class RelToSqlConverterTest {
         + "GROUP BY \"department_id\", \"supervisor_id\"";
     sql(query)
         .optimize(RuleSets.ofList(CoreRules.MINUS_TO_ANTI_JOIN), null)
+        .ok(expected);
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8069">[CALCITE-8069]
+   * RelToSqlConverter should alias inner table when a JOIN ON sub-query shadows
+   * an outer table</a>. */
+  @Test void testCorrelatedSubQueryInJoinOnSelfTableLeft() {
+    final String query = "SELECT e.empno\n"
+        + "FROM emp AS e\n"
+        + "INNER JOIN dept AS d\n"
+        + "  ON e.deptno = d.deptno\n"
+        + "  AND EXISTS (\n"
+        + "    SELECT 1\n"
+        + "    FROM emp AS e2\n"
+        + "    WHERE e2.sal > e.sal\n"
+        + "  )";
+    final String expected = "SELECT \"EMP\".\"EMPNO\"\n"
+        + "FROM \"scott\".\"EMP\"\n"
+        + "INNER JOIN \"scott\".\"DEPT\" ON \"EMP\".\"DEPTNO\" = \"DEPT\".\"DEPTNO\""
+        + " AND EXISTS (SELECT *\n"
+        + "FROM \"scott\".\"EMP\" AS \"EMP0\"\n"
+        + "WHERE \"SAL\" > \"EMP\".\"SAL\")";
+    sql(query)
+        .schema(CalciteAssert.SchemaSpec.SCOTT)
+        .ok(expected);
+  }
+
+  @Test void testCorrelatedSubQueryInJoinOnSelfTableRight() {
+    final String query = "SELECT e.empno\n"
+        + "FROM emp AS e\n"
+        + "INNER JOIN dept AS d\n"
+        + "  ON e.deptno = d.deptno\n"
+        + "  AND EXISTS (\n"
+        + "    SELECT 1\n"
+        + "    FROM dept AS d2\n"
+        + "    WHERE d2.loc = d.loc\n"
+        + "  )";
+    final String expected = "SELECT \"EMP\".\"EMPNO\"\n"
+        + "FROM \"scott\".\"EMP\"\n"
+        + "INNER JOIN \"scott\".\"DEPT\" ON \"EMP\".\"DEPTNO\" = \"DEPT\".\"DEPTNO\""
+        + " AND EXISTS (SELECT *\n"
+        + "FROM \"scott\".\"DEPT\" AS \"DEPT0\"\n"
+        + "WHERE \"LOC\" = \"DEPT\".\"LOC\")";
+    sql(query)
+        .schema(CalciteAssert.SchemaSpec.SCOTT)
+        .ok(expected);
+  }
+
+  @Test void testCorrelatedScalarSubQueryInLeftJoinOnSelfTable() {
+    final String query = "SELECT e.empno\n"
+        + "FROM emp AS e\n"
+        + "LEFT JOIN dept AS d\n"
+        + "  ON e.deptno = d.deptno\n"
+        + "  AND e.sal > (\n"
+        + "    SELECT AVG(e2.sal)\n"
+        + "    FROM emp AS e2\n"
+        + "    WHERE e2.deptno = e.deptno\n"
+        + "  )";
+    final String expected = "SELECT \"EMP\".\"EMPNO\"\n"
+        + "FROM \"scott\".\"EMP\"\n"
+        + "LEFT JOIN \"scott\".\"DEPT\" ON \"EMP\".\"DEPTNO\" = \"DEPT\".\"DEPTNO\""
+        + " AND \"EMP\".\"SAL\" > (SELECT AVG(\"SAL\")\n"
+        + "FROM \"scott\".\"EMP\" AS \"EMP0\"\n"
+        + "WHERE \"DEPTNO\" = \"EMP\".\"DEPTNO\")";
+    sql(query)
+        .schema(CalciteAssert.SchemaSpec.SCOTT)
+        .ok(expected);
+  }
+
+  @Test void testCorrelatedSubQueryInNestedJoinOnSelfTable() {
+    final String query = "SELECT e.empno\n"
+        + "FROM emp AS e\n"
+        + "INNER JOIN dept AS d ON e.deptno = d.deptno\n"
+        + "INNER JOIN bonus AS b\n"
+        + "  ON e.ename = b.ename\n"
+        + "  AND EXISTS (\n"
+        + "    SELECT 1\n"
+        + "    FROM emp AS e2\n"
+        + "    WHERE e2.sal > e.sal\n"
+        + "  )";
+    final String expected = "SELECT \"EMP\".\"EMPNO\"\n"
+        + "FROM \"scott\".\"EMP\"\n"
+        + "INNER JOIN \"scott\".\"DEPT\" ON \"EMP\".\"DEPTNO\" = \"DEPT\".\"DEPTNO\"\n"
+        + "INNER JOIN \"scott\".\"BONUS\" ON \"EMP\".\"ENAME\" = \"BONUS\".\"ENAME\""
+        + " AND EXISTS (SELECT *\n"
+        + "FROM \"scott\".\"EMP\" AS \"EMP0\"\n"
+        + "WHERE \"SAL\" > \"EMP\".\"SAL\")";
+    sql(query)
+        .schema(CalciteAssert.SchemaSpec.SCOTT)
+        .ok(expected);
+  }
+
+  @Test void testCorrelatedSubQueryInJoinOnNonConflictingTable() {
+    final String query = "SELECT e.empno\n"
+        + "FROM emp AS e\n"
+        + "INNER JOIN dept AS d\n"
+        + "  ON e.deptno = d.deptno\n"
+        + "  AND EXISTS (\n"
+        + "    SELECT 1\n"
+        + "    FROM bonus AS b\n"
+        + "    WHERE b.ename = e.ename\n"
+        + "  )";
+    final String expected = "SELECT \"EMP\".\"EMPNO\"\n"
+        + "FROM \"scott\".\"EMP\"\n"
+        + "INNER JOIN \"scott\".\"DEPT\" ON \"EMP\".\"DEPTNO\" = \"DEPT\".\"DEPTNO\""
+        + " AND EXISTS (SELECT *\n"
+        + "FROM \"scott\".\"BONUS\"\n"
+        + "WHERE \"ENAME\" = \"EMP\".\"ENAME\")";
+    sql(query)
+        .schema(CalciteAssert.SchemaSpec.SCOTT)
         .ok(expected);
   }
 }
