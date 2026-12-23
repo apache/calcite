@@ -23,13 +23,16 @@ import org.apache.calcite.plan.RelOptCluster;
 import org.apache.calcite.plan.RelTraitDef;
 import org.apache.calcite.plan.hep.HepProgram;
 import org.apache.calcite.prepare.CalciteCatalogReader;
+import org.apache.calcite.rel.RelCollations;
 import org.apache.calcite.rel.RelNode;
 import org.apache.calcite.rel.RelRoot;
+import org.apache.calcite.rel.core.AggregateCall;
 import org.apache.calcite.rel.core.Filter;
 import org.apache.calcite.rel.core.JoinRelType;
 import org.apache.calcite.rel.core.Project;
 import org.apache.calcite.rel.core.RelFactories;
 import org.apache.calcite.rel.rules.CoreRules;
+import org.apache.calcite.rel.type.RelDataType;
 import org.apache.calcite.rex.RexCorrelVariable;
 import org.apache.calcite.rex.RexNode;
 import org.apache.calcite.schema.SchemaPlus;
@@ -38,6 +41,7 @@ import org.apache.calcite.sql.fun.SqlStdOperatorTable;
 import org.apache.calcite.sql.parser.SqlParseException;
 import org.apache.calcite.sql.parser.SqlParser;
 import org.apache.calcite.sql.test.SqlTestFactory;
+import org.apache.calcite.sql.type.SqlTypeName;
 import org.apache.calcite.test.CalciteAssert;
 import org.apache.calcite.tools.FrameworkConfig;
 import org.apache.calcite.tools.Frameworks;
@@ -54,6 +58,7 @@ import com.google.common.collect.ImmutableList;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Properties;
@@ -62,7 +67,9 @@ import static org.apache.calcite.test.Matchers.hasTree;
 
 import static org.hamcrest.CoreMatchers.containsString;
 import static org.hamcrest.CoreMatchers.is;
+import static org.hamcrest.CoreMatchers.notNullValue;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.hasToString;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import static java.util.Objects.requireNonNull;
@@ -697,6 +704,66 @@ public class RelDecorrelatorTest {
         + "            LogicalFilter(condition=[IS NOT NULL($7)])\n"
         + "              LogicalTableScan(table=[[scott, EMP]])\n";
     assertThat(after, hasTree(plan));
+  }
+
+  /** Returns a {@code GROUPING} call over the first {@code argCount}
+   * fields. */
+  private static AggregateCall groupingCall(int argCount, RelDataType type) {
+    final List<Integer> args = new ArrayList<>();
+    for (int i = 0; i < argCount; i++) {
+      args.add(i);
+    }
+    return AggregateCall.create(SqlStdOperatorTable.GROUPING, false, false,
+        false, ImmutableList.of(), args, -1, null, RelCollations.EMPTY, type,
+        "g");
+  }
+
+  /** Test case for <a href="https://issues.apache.org/jira/browse/CALCITE-8074">[CALCITE-8074]
+   * RelDecorrelator loses the value of GROUPING in the grand-total row of a
+   * correlated ROLLUP for an outer row with no matches</a>.
+   *
+   * <p>The value of GROUPING for an empty group has one bit for each argument.
+   * It is computed with unbounded integers, so it must not wrap around for
+   * 64 arguments, and it is checked against the range of the type of the
+   * call, which is not necessarily BIGINT. */
+  @Test void testEmptyGroupValueOfGroupingWithManyArguments() {
+    final RelBuilder builder = RelBuilder.create(config().build());
+    final RelDataType bigint =
+        builder.getTypeFactory().createSqlType(SqlTypeName.BIGINT);
+
+    // 63 bits is the most that BIGINT holds: 2^63 - 1
+    final RexNode max =
+        RelDecorrelator.emptyGroupValue(groupingCall(63, bigint),
+            builder.getRexBuilder());
+    assertThat(max, notNullValue());
+    assertThat(max, hasToString("9223372036854775807:BIGINT"));
+
+    // 64 bits would have wrapped around to 0
+    final IllegalArgumentException e =
+        assertThrows(IllegalArgumentException.class, () ->
+            RelDecorrelator.emptyGroupValue(groupingCall(64, bigint),
+                builder.getRexBuilder()));
+    assertThat(e.getMessage(), containsString("GROUPING with 64 arguments"));
+
+    // The limit is that of the type of the call: 2^31 - 1 for INTEGER
+    final RelDataType integer =
+        builder.getTypeFactory().createSqlType(SqlTypeName.INTEGER);
+    final RexNode intMax =
+        RelDecorrelator.emptyGroupValue(groupingCall(31, integer),
+            builder.getRexBuilder());
+    assertThat(intMax, hasToString("2147483647"));
+    final IllegalArgumentException e2 =
+        assertThrows(IllegalArgumentException.class, () ->
+            RelDecorrelator.emptyGroupValue(groupingCall(32, integer),
+                builder.getRexBuilder()));
+    assertThat(e2.getMessage(), containsString("GROUPING with 32 arguments"));
+
+    // A type that is not an exact integer has no bound, so it is rejected too
+    final RelDataType real =
+        builder.getTypeFactory().createSqlType(SqlTypeName.DOUBLE);
+    assertThrows(IllegalArgumentException.class, () ->
+        RelDecorrelator.emptyGroupValue(groupingCall(2, real),
+            builder.getRexBuilder()));
   }
 
   /** Test case for <a href="https://issues.apache.org/jira/browse/CALCITE-7303">[CALCITE-7303]

@@ -90,6 +90,7 @@ import org.apache.calcite.sql.SqlOperator;
 import org.apache.calcite.sql.fun.SqlCountAggFunction;
 import org.apache.calcite.sql.fun.SqlSingleValueAggFunction;
 import org.apache.calcite.sql.fun.SqlStdOperatorTable;
+import org.apache.calcite.sql.type.SqlTypeUtil;
 import org.apache.calcite.tools.RelBuilder;
 import org.apache.calcite.tools.RelBuilderFactory;
 import org.apache.calcite.tools.RuleSet;
@@ -119,6 +120,7 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -714,9 +716,19 @@ public class RelDecorrelator implements ReflectiveVisitor {
       return rexBuilder.makeExactLiteral(BigDecimal.ZERO);
     case GROUPING:
       // GROUPING_ID has the same kind. The first argument is the most
-      // significant bit.
-      final long allBits = (1L << aggCall.getArgList().size()) - 1;
-      return rexBuilder.makeLiteral(BigDecimal.valueOf(allBits),
+      // significant bit, and there is one bit for each argument. Compute with
+      // unbounded integers, because a shift of a long wraps around, and check
+      // that the value fits in the type of the call, because nothing else
+      // guarantees it.
+      final int argCount = aggCall.getArgList().size();
+      final BigInteger allBits =
+          BigInteger.ONE.shiftLeft(argCount).subtract(BigInteger.ONE);
+      final BigInteger max = SqlTypeUtil.integerBound(aggCall.getType(), true);
+      if (max == null || allBits.compareTo(max) > 0) {
+        throw new IllegalArgumentException("GROUPING with " + argCount
+            + " arguments does not fit in " + aggCall.getType());
+      }
+      return rexBuilder.makeLiteral(new BigDecimal(allBits),
           aggCall.getType());
     default:
       return null;
