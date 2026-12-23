@@ -12060,3 +12060,87 @@ select dname from dept as d where exists (
 (1 row)
 
 !ok
+
+# [CALCITE-8073] RelDecorrelator produces invalid plan
+# The scalar sub-query and the sub-query inside it both use t1.
+# Result validated with DuckDB and PostgreSQL
+WITH t(k, v) AS (VALUES (1, 10), (1, 20), (2, 100), (2, 200))
+SELECT t1.k,
+  (SELECT 1 + COUNT(t2.v)
+   FROM t AS t2
+   WHERE t2.k = t1.k
+     AND t2.v > (SELECT MIN(t3.v) FROM t AS t3 WHERE t3.k = t1.k)) AS c
+FROM (SELECT DISTINCT k FROM t) AS t1
+ORDER BY t1.k;
++---+---+
+| K | C |
++---+---+
+| 1 | 2 |
+| 2 | 2 |
++---+---+
+(2 rows)
+
+!ok
+
+# As above, but the scalar sub-query uses the outer column in the argument of the aggregate.
+# Result validated with DuckDB and PostgreSQL
+select d.deptno,
+  (select 1 + sum(d.deptno + x.m)
+   from (select min(e.sal) as m from emp as e where e.deptno = d.deptno) as x) as c
+from dept as d
+order by d.deptno;
++--------+---------+
+| DEPTNO | C       |
++--------+---------+
+|     10 | 1311.00 |
+|     20 |  821.00 |
+|     30 |  981.00 |
+|     40 |         |
++--------+---------+
+(4 rows)
+
+!ok
+
+# As above, but the scalar sub-query has no aggregate, and compares a unique column with the outer column.
+# Result validated with DuckDB and PostgreSQL
+select d.deptno,
+  (select x.m
+   from (select e.deptno, min(e.sal) as m
+         from emp as e
+         where e.empno > d.deptno
+         group by e.deptno) as x
+   where x.deptno = d.deptno) as c
+from dept as d
+order by d.deptno;
++--------+---------+
+| DEPTNO | C       |
++--------+---------+
+|     10 | 1300.00 |
+|     20 |  800.00 |
+|     30 |  950.00 |
+|     40 |         |
++--------+---------+
+(4 rows)
+
+!ok
+
+# As above, but the scalar sub-query uses the outer column in the expression that it returns.
+# Result validated with DuckDB and PostgreSQL
+select d.deptno,
+  (select d.deptno + x.sal
+   from (select distinct e.sal
+         from emp as e
+         where e.deptno = d.deptno and e.job = 'MANAGER') as x) as c
+from dept as d
+order by d.deptno;
++--------+---------+
+| DEPTNO | C       |
++--------+---------+
+|     10 | 2460.00 |
+|     20 | 2995.00 |
+|     30 | 2880.00 |
+|     40 |         |
++--------+---------+
+(4 rows)
+
+!ok
