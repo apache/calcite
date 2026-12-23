@@ -1712,6 +1712,7 @@ from "hr"."depts" as d, unnest(d."employees") as e;
 
 !ok
 
+
 # [CALCITE-8056] Implicit type coercion is lost in the operands of a lateral
 # UNNEST. The validator casts the string S to a number in SIGN, ABS and +.
 # First, the expressions in the SELECT list.
@@ -1812,4 +1813,61 @@ from (values ('1'), ('2')) as t (s),
 
 !ok
 
+# [CALCITE-7831] CAST of an ARRAY of ROW to another ROW ARRAY type fails
+# at runtime in generated code: Cannot cast "Record1_0" to "Object[]"
+select * from unnest(cast(array[row(1)] as row(a integer) array)) as u(x);
++---+
+| X |
++---+
+| 1 |
++---+
+(1 row)
+
+!ok
+
+# Multiple fields, with a widening cast on each field
+select * from unnest(
+  cast(array[row(1, 'a'), row(2, 'b')] as row(a bigint, b varchar(5)) array))
+  as u(a, b);
++---+---+
+| A | B |
++---+---+
+| 1 | a |
+| 2 | b |
++---+---+
+(2 rows)
+
+!ok
+
+# Same cast, but the elements come from a column, not a literal
+with t(arr) as (
+  select array[row(1), row(2)] from (values (0)) as z(k))
+select u.x
+from t, unnest(cast(t.arr as row(a bigint) array)) as u(x)
+order by u.x;
++---+
+| X |
++---+
+| 1 |
+| 2 |
++---+
+(2 rows)
+
+!ok
+
+# Results validated on PostgreSQL 16.16. PostgreSQL has no anonymous
+# ROW types in casts, so named composite types are used:
+#   create type r1 as (a integer);
+#   create type r2 as (a bigint, b varchar(5));
+#   create type r3 as (a bigint);
+# Query 1:
+#   select * from unnest(cast(array[row(1)] as r1[])) as u(x);
+# Query 2:
+#   select * from unnest(
+#     cast(array[row(1, 'a'), row(2, 'b')] as r2[])) as u(a, b);
+# Query 3: PostgreSQL cannot cast record[] to r3[], so the values were
+# checked by casting each element's field after unnest:
+#   with t(arr) as (
+#     select array[row(1), row(2)]::r1[] from (values (0)) as z(k))
+#   select u.x::bigint from t, unnest(t.arr) as u(x) order by 1;
 # End unnest.iq
