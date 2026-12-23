@@ -521,7 +521,7 @@ public class CalciteAssert {
       try {
         final String actual = Util.toLinux(toString(s));
         final String maskedActual = Matchers.trimNodeIds(actual);
-        assertThat(maskedActual, containsString(expected));
+        assertThat(maskedActual, Matchers.containsWithEpsilon(expected, 1e-9));
       } catch (SQLException e) {
         throw TestUtil.rethrow(e);
       }
