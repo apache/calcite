@@ -17,6 +17,8 @@
 package org.apache.calcite.sql.validate;
 
 import org.apache.calcite.annotations.MonotonicNonNull;
+import org.apache.calcite.rel.type.RelDataType;
+import org.apache.calcite.runtime.PairList;
 import org.apache.calcite.sql.SqlCall;
 import org.apache.calcite.sql.SqlIdentifier;
 import org.apache.calcite.sql.SqlNode;
@@ -96,6 +98,9 @@ public class SelectScope extends ListScope {
   protected final List<String> windowNames = new ArrayList<>();
 
   private @Nullable List<SqlNode> expandedSelectList = null;
+
+  /** Casts to apply to the sorted rows, see {@link #getOutputCasts}. */
+  private final PairList<Integer, RelDataType> outputCasts = PairList.of();
 
   /**
    * List of column names which sort this scope. Empty if this scope is not
@@ -221,6 +226,37 @@ public class SelectScope extends ListScope {
 
   public void setExpandedSelectList(@Nullable List<SqlNode> selectList) {
     expandedSelectList = selectList;
+  }
+
+  /** Returns the casts that implicit type coercion adds to the columns of a
+   * SELECT that has an ORDER BY. Each pair is the ordinal of a column and the
+   * type to cast it to. If a column occurs several times, its casts apply in
+   * the order of the list.
+   *
+   * <p>These casts are not in the select list, because ORDER BY can refer to
+   * the select items. They apply to the rows that the ORDER BY, OFFSET and
+   * FETCH return. For example, if {@code x} is an INTEGER,
+   *
+   * <blockquote><pre>{@code
+   * (SELECT x FROM t ORDER BY x LIMIT 1) UNION ALL SELECT 'a' FROM s
+   * }</pre></blockquote>
+   *
+   * <p>means
+   *
+   * <blockquote><pre>{@code
+   * SELECT CAST(x AS VARCHAR) FROM (SELECT x FROM t ORDER BY x LIMIT 1)
+   * UNION ALL SELECT 'a' FROM s
+   * }</pre></blockquote>
+   *
+   * <p>and not {@code SELECT CAST(x AS VARCHAR) AS x FROM t ORDER BY x LIMIT 1},
+   * which sorts '10' before '9'. */
+  public PairList<Integer, RelDataType> getOutputCasts() {
+    return outputCasts.immutable();
+  }
+
+  /** Adds a cast of an output column, see {@link #getOutputCasts}. */
+  public void addOutputCast(int ordinal, RelDataType type) {
+    outputCasts.add(ordinal, type);
   }
 
   @Override public boolean isWithin(SqlValidatorScope scope2) {

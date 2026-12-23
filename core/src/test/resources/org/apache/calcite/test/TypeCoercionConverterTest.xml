@@ -145,6 +145,22 @@ LogicalTableModify(table=[[CATALOG, SALES, T1]], operation=[INSERT], flattened=[
 ]]>
     </Resource>
   </TestCase>
+  <TestCase name="testInsertSortedQuerySourceCoercion">
+    <Resource name="sql">
+      <![CDATA[insert into t1 select t2_smallint, t2_int, t2_bigint, t2_real,
+t2_double, t2_decimal, t2_int, t2_date, t2_timestamp, t2_varchar20, t2_int from t2
+order by t2_smallint, t2_boolean limit 3]]>
+    </Resource>
+    <Resource name="plan">
+      <![CDATA[
+LogicalTableModify(table=[[CATALOG, SALES, T1]], operation=[INSERT], flattened=[false])
+  LogicalProject(t1_varchar20=[CAST($0):VARCHAR(20) NOT NULL], t1_smallint=[$1], t1_int=[$2], t1_bigint=[$3], t1_real=[$4], t1_double=[$5], t1_decimal=[CAST($6):DECIMAL(19, 0) NOT NULL], t1_timestamp=[CAST($7):TIMESTAMP(0) NOT NULL], t1_date=[CAST($8):DATE NOT NULL], t1_binary=[CAST($9):BINARY(1) NOT NULL], t1_boolean=[<>($10, 0)])
+    LogicalSort(sort0=[$0], sort1=[$11], dir0=[ASC], dir1=[ASC], fetch=[3])
+      LogicalProject(T2_SMALLINT=[$1], T2_INT=[$2], T2_BIGINT=[$3], T2_REAL=[$4], T2_DOUBLE=[$5], T2_DECIMAL=[$6], T2_INT0=[$2], T2_DATE=[$8], T2_TIMESTAMP=[$7], T2_VARCHAR20=[$0], T2_INT1=[$2], t2_boolean=[$10])
+        LogicalTableScan(table=[[CATALOG, SALES, T2]])
+]]>
+    </Resource>
+  </TestCase>
   <TestCase name="testInsertUnionQuerySourceCoercion">
     <Resource name="sql">
       <![CDATA[insert into t1 select 'a', 1, 1.0, 0, 0, 0, 0, TIMESTAMP '2021-11-28 00:00:00', date '2021-11-28', x'0A', false union select 'b', 2, 2, 0, 0, 0, 0, TIMESTAMP '2021-11-28 00:00:00', date '2021-11-28', x'0A', false union select 'c', CAST(3 AS SMALLINT), 3.0, 0, 0, 0, 0, TIMESTAMP '2021-11-28 00:00:00', date '2021-11-28', x'0A', false union select 'd', 4, 4.0, 0, 0, 0, 0, TIMESTAMP '2021-11-28 00:00:00', date '2021-11-28', x'0A', false union select 'e', 5, 5.0, 0, 0, 0, 0, TIMESTAMP '2021-11-28 00:00:00', date '2021-11-28', x'0A', false]]>
@@ -286,6 +302,23 @@ LogicalUnion(all=[false])
     LogicalProject(T1_VARCHAR20=[$0], T1_DECIMAL=[$6], T1_REAL=[$4], T1_DOUBLE=[$5])
       LogicalTableScan(table=[[CATALOG, SALES, T1]])
   LogicalProject(T2_VARCHAR20=[$0], T2_DECIMAL=[$6], T2_SMALLINT=[CAST($1):REAL NOT NULL], T2_DOUBLE=[$5])
+    LogicalTableScan(table=[[CATALOG, SALES, T2]])
+]]>
+    </Resource>
+  </TestCase>
+  <TestCase name="testSetOperationSortedBranch">
+    <Resource name="sql">
+      <![CDATA[(select t1_int from t1 order by t1_int / 20, t1_int limit 3)
+union all select t2_decimal from t2]]>
+    </Resource>
+    <Resource name="plan">
+      <![CDATA[
+LogicalUnion(all=[true])
+  LogicalProject(T1_INT=[CAST($0):DECIMAL(19, 0) NOT NULL])
+    LogicalSort(sort0=[$1], sort1=[$0], dir0=[ASC], dir1=[ASC], fetch=[3])
+      LogicalProject(T1_INT=[$2], EXPR$1=[/($2, 20)])
+        LogicalTableScan(table=[[CATALOG, SALES, T1]])
+  LogicalProject(T2_DECIMAL=[$6])
     LogicalTableScan(table=[[CATALOG, SALES, T2]])
 ]]>
     </Resource>

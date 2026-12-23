@@ -268,4 +268,25 @@ class TypeCoercionConverterTest extends SqlToRelTestBase {
         + "CAST('AVeryLongLongStringValue' AS VARCHAR(64))";
     sql(sql).ok();
   }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8062">[CALCITE-8062]
+   * Implicit type coercion of a set operation changes the ORDER BY of its
+   * branches</a>.
+   *
+   * <p>The cast to DECIMAL is above the Sort. */
+  @Test void testSetOperationSortedBranch() {
+    final String sql = "(select t1_int from t1 order by t1_int / 20, t1_int limit 3)\n"
+        + "union all select t2_decimal from t2";
+    sql(sql).ok();
+  }
+
+  /** As {@link #testSetOperationSortedBranch()}, but for the source of an INSERT.
+   * The first column is sorted as a SMALLINT and inserted as a VARCHAR. */
+  @Test void testInsertSortedQuerySourceCoercion() {
+    final String sql = "insert into t1 select t2_smallint, t2_int, t2_bigint, t2_real,\n"
+        + "t2_double, t2_decimal, t2_int, t2_date, t2_timestamp, t2_varchar20, t2_int from t2\n"
+        + "order by t2_smallint, t2_boolean limit 3";
+    sql(sql).ok();
+  }
 }

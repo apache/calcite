@@ -343,4 +343,104 @@ SELECT deptno FROM emp e1 WHERE EXISTS (
 
 !ok
 
+# [CALCITE-8062] Implicit type coercion of a set operation changes the ORDER BY
+# of its branches
+!use post
+
+# DEPTNO is INTEGER in the ORDER BY, and DECIMAL in the result of the UNION.
+# Result validated with PostgreSQL
+(select deptno from emp order by deptno / 20 * 1000 - deptno limit 3)
+union all
+select cast(deptno as decimal) from emp where deptno = 60;
++--------+
+| DEPTNO |
++--------+
+|     10 |
+|     10 |
+|     30 |
+|     60 |
++--------+
+(4 rows)
+
+!ok
+
+# X is INTEGER in each ORDER BY (9 is before 10), and VARCHAR in the result.
+# Result validated with DuckDB
+with t(x) as (values (9), (10), (100))
+(select 'ordinal' as k, x from t order by 2 limit 1)
+union all
+(select 'alias', x as y from t order by y limit 1)
+union all
+(select 'column', x from t order by t.x limit 1)
+union all
+(select distinct 'distinct', x from t order by x limit 1)
+union all
+(select 'aggregate', sum(x) as s from t group by x order by s limit 1)
+union all
+(select 'offset', x from t order by x offset 2 rows)
+union all
+select 'varchar', 'a' from t where x = 9;
++-----------+-----+
+| K         | X   |
++-----------+-----+
+| aggregate | 9   |
+| alias     | 9   |
+| column    | 9   |
+| distinct  | 9   |
+| offset    | 100 |
+| ordinal   | 9   |
+| varchar   | a   |
++-----------+-----+
+(7 rows)
+
+!ok
+
+# Several sort keys; one is not in the SELECT list.
+# Result validated with DuckDB
+(select x, y from (values (9, 1, 2), (10, 2, 2), (10, 3, 1), (cast(null as integer), 4, 1)) as t(x, y, z)
+ order by x desc nulls last, z limit 1)
+union all
+select 'a', 'b' from (values (1)) as u(y);
++----+---+
+| X  | Y |
++----+---+
+| 10 | 3 |
+| a  | b |
++----+---+
+(2 rows)
+
+!ok
+
+# X is cast to DOUBLE by the inner UNION, and then to VARCHAR by the outer UNION.
+# Result validated with Spark
+((select x from (values (9), (10), (100)) as t(x) order by x limit 1)
+ union all
+ select cast(1.5 as double) from (values (1)) as u(y))
+union all
+select 'a' from (values (1)) as u(y);
++-----+
+| X   |
++-----+
+| 1.5 |
+| 9.0 |
+| a   |
++-----+
+(3 rows)
+
+!ok
+
+# The same for the sub-query of an IN whose left operand is DECIMAL.
+# Result validated with PostgreSQL
+select * from (values (9.0), (10.0)) as v(c)
+where c in (
+  select x from (values (9), (10), (100)) as t(x) order by x / 20 * 1000 - x limit 1);
++------+
+| C    |
++------+
+| 10.0 |
++------+
+(1 row)
+
+!ok
+
 # End set-op.iq

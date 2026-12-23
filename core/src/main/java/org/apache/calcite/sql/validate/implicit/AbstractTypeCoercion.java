@@ -146,6 +146,15 @@ public abstract class AbstractTypeCoercion implements TypeCoercion {
     return coerced;
   }
 
+  /** Returns whether implicit type coercion supports a select item. It does not
+   * support a dynamic parameter or the star column of a dynamic table. */
+  static boolean isCoercible(SqlNode selectItem) {
+    return !(selectItem instanceof SqlDynamicParam)
+        && !(selectItem instanceof SqlIdentifier
+            && DynamicRecordType.isDynamicStarColName(
+                Util.last(((SqlIdentifier) selectItem).names)));
+  }
+
   /**
    * Cast column at index {@code index} to target type.
    *
@@ -179,19 +188,12 @@ public abstract class AbstractTypeCoercion implements TypeCoercion {
     }
 
     final SqlNode node = nodeList.get(index);
-    if (node instanceof SqlDynamicParam) {
-      // Do not support implicit type coercion for dynamic param.
+    if (!isCoercible(node)) {
       return false;
     }
-    if (node instanceof SqlIdentifier) {
-      // Do not expand a star/dynamic table col.
-      SqlIdentifier node1 = (SqlIdentifier) node;
-      if (node1.isStar()) {
-        return true;
-      } else if (DynamicRecordType.isDynamicStarColName(Util.last(node1.names))) {
-        // Should support implicit cast for dynamic table.
-        return false;
-      }
+    if (node instanceof SqlIdentifier && ((SqlIdentifier) node).isStar()) {
+      // Do not expand a star.
+      return true;
     }
 
     requireNonNull(scope, "scope is needed for needToCast(scope, operand, targetType)");
@@ -271,7 +273,13 @@ public abstract class AbstractTypeCoercion implements TypeCoercion {
     if (fromType == null) {
       return false;
     }
+    return needToCast(fromType, toType, mappingRule);
+  }
 
+  /** Returns whether a value of one type should be cast to another type,
+   * using a type mapping rule to determine casting validity. */
+  protected boolean needToCast(RelDataType fromType, RelDataType toType,
+      SqlTypeMappingRule mappingRule) {
     // This prevents that we cast a JavaType to normal RelDataType.
     if (fromType instanceof RelDataTypeFactoryImpl.JavaType
         && toType.getSqlTypeName() == fromType.getSqlTypeName()) {
