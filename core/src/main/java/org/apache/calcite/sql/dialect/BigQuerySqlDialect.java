@@ -123,8 +123,10 @@ public class BigQuerySqlDialect extends SqlDialect {
     // so a literal backslash must be doubled before the base method escapes the
     // enclosing quote as \'. Otherwise a value containing a backslash (e.g.
     // "x\" or "\'; ...") terminates the literal early and the trailing text is
-    // parsed as SQL rather than data.
-    super.quoteStringLiteral(buf, charsetName, escapeBackslash(val));
+    // parsed as SQL rather than data. A quoted literal cannot span lines, so
+    // line breaks are written as escape sequences.
+    super.quoteStringLiteral(buf, charsetName,
+        escapeBackslash(val).replace("\n", "\\n").replace("\r", "\\r"));
   }
 
   @Override public StringBuilder quoteIdentifier(StringBuilder buf, String val) {
