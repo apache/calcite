@@ -3193,6 +3193,35 @@ group by
   coord.x]]>
     </Resource>
   </TestCase>
+  <TestCase name="testGroupByNull">
+    <Resource name="plan">
+      <![CDATA[
+LogicalProject(A=[null:INTEGER])
+  LogicalAggregate(group=[{0}])
+    LogicalProject($f0=[null:NULL])
+      LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+    <Resource name="sql">
+      <![CDATA[select cast(null as integer) as a from emp group by null]]>
+    </Resource>
+  </TestCase>
+  <TestCase name="testGroupByNullOperand">
+    <Resource name="plan">
+      <![CDATA[
+LogicalProject(A=[UPPER(null:NULL)], B=[ARRAY(null:INTEGER, $1)])
+  LogicalAggregate(group=[{0, 1}])
+    LogicalProject($f0=[null:NULL], DEPTNO=[$7])
+      LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+    <Resource name="sql">
+      <![CDATA[select upper(null) as a,
+  array[cast(null as integer), deptno] as b
+from emp
+group by null, deptno]]>
+    </Resource>
+  </TestCase>
   <TestCase name="testGroupByOrdinal">
     <Resource name="plan">
       <![CDATA[

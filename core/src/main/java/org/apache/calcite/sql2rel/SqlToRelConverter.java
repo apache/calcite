@@ -6401,10 +6401,10 @@ public class SqlToRelConverter {
     }
 
     private RexNode convertExpression0(SqlNode expr) {
-      // If we're in aggregation mode and this is an expression in the
-      // GROUP BY clause, return a reference to the field.
       AggConverter agg = this.agg;
-      if (agg != null) {
+      // A NULL literal is never a reference to a group key: its type depends on
+      // its context, and can differ from the type of the key in "GROUP BY NULL".
+      if (agg != null && !SqlUtil.isNullLiteral(expr, false)) {
         final SqlNode expandedGroupExpr = validator().expand(expr, scope);
         final int ref = agg.lookupGroupExpr(expandedGroupExpr);
         if (ref >= 0) {
