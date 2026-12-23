@@ -201,12 +201,14 @@ public class RelToSqlConverter extends SqlImplementor
    */
   private static class AliasReplacementShuttle extends SqlShuttle {
     private final String tableAlias;
+    private final String targetAlias;
     private final RelDataType tableType;
     private final SqlNodeList replaceSource;
 
-    AliasReplacementShuttle(String tableAlias, RelDataType tableType,
-        SqlNodeList replaceSource) {
+    AliasReplacementShuttle(String tableAlias, String targetAlias,
+        RelDataType tableType, SqlNodeList replaceSource) {
       this.tableAlias = tableAlias;
+      this.targetAlias = targetAlias;
       this.tableType = tableType;
       this.replaceSource = replaceSource;
     }
@@ -215,6 +217,11 @@ public class RelToSqlConverter extends SqlImplementor
       SqlNodeList source = requireNonNull(replaceSource, "replaceSource");
       SqlNode firstItem = source.get(0);
       if (firstItem instanceof SqlIdentifier && ((SqlIdentifier) firstItem).isStar()) {
+        if (id.names.size() >= 2
+            && tableAlias.equals(id.names.get(0))
+            && !tableAlias.equals(targetAlias)) {
+          return id.setName(0, targetAlias);
+        }
         return id;
       }
       if (tableAlias.equals(id.names.get(0))) {
@@ -241,7 +248,7 @@ public class RelToSqlConverter extends SqlImplementor
         @Override public SqlNode visit(SqlIdentifier id) {
           if (id.names.size() == 1 && !id.isStar()) {
             return new SqlIdentifier(
-                ImmutableList.of(tableAlias, id.names.get(0)),
+                ImmutableList.of(targetAlias, id.names.get(0)),
                 id.getParserPosition());
           }
           return id;
@@ -396,17 +403,25 @@ public class RelToSqlConverter extends SqlImplementor
   }
 
   protected Result visitAntiOrSemiJoin(Join e) {
-    final Result leftResult = visitInput(e, 0).resetAlias();
+    final Result rawLeftResult = visitInput(e, 0);
+    final Result leftResult = rawLeftResult.resetAlias();
     final Result rightResult = visitInput(e, 1).resetAlias();
-    final Context leftContext = leftResult.qualifiedContext();
+    final SqlSelect sqlSelect = leftResult.asSelect();
+    final SqlNode leftFrom = sqlSelect.getFrom();
+    final boolean keepJoinContext = isSelectStarOverJoin(sqlSelect);
+    final Context leftContext =
+        (keepJoinContext ? rawLeftResult : leftResult).qualifiedContext();
+    final String outerAliasToReplace =
+        keepJoinContext ? null : leftResult.neededAlias;
     final Context rightContext = rightResult.qualifiedContext();
 
-    final SqlSelect sqlSelect = leftResult.asSelect();
     SqlNode sqlCondition =
         convertConditionToSqlNode(e.getCondition(), leftContext, rightContext);
-    if (leftResult.neededAlias != null) {
+    if (outerAliasToReplace != null) {
+      final String targetAlias =
+          outerTargetAlias(leftFrom, outerAliasToReplace);
       SqlShuttle visitor =
-          new AliasReplacementShuttle(leftResult.neededAlias,
+          new AliasReplacementShuttle(outerAliasToReplace, targetAlias,
               e.getLeft().getRowType(), sqlSelect.getSelectList());
       sqlCondition = sqlCondition.accept(visitor);
     }
@@ -441,12 +456,29 @@ public class RelToSqlConverter extends SqlImplementor
     }
     sqlSelect.setWhere(sqlCondition);
 
-    if (leftResult.neededAlias != null
-        && sqlSelect.getFrom() != null
-        && sqlSelect.getFrom().getKind() != SqlKind.JOIN) {
-      sqlSelect.setFrom(as(sqlSelect.getFrom(), leftResult.neededAlias));
+    if (outerAliasToReplace != null
+        && leftFrom != null
+        && leftFrom.getKind() != SqlKind.JOIN
+        && leftFrom.getKind() != SqlKind.AS) {
+      sqlSelect.setFrom(as(leftFrom, outerAliasToReplace));
     }
     return result(sqlSelect, ImmutableList.of(Clause.FROM), e, null);
+  }
+
+  private static boolean isSelectStarOverJoin(SqlSelect sqlSelect) {
+    final SqlNode from = sqlSelect.getFrom();
+    return from != null
+        && from.getKind() == SqlKind.JOIN
+        && sqlSelect.getSelectList().equals(SqlNodeList.SINGLETON_STAR);
+  }
+
+  private static String outerTargetAlias(@Nullable SqlNode from,
+      String fallbackAlias) {
+    if (from != null && from.getKind() == SqlKind.AS) {
+      final SqlNode existingAlias = ((SqlCall) from).operand(1);
+      return ((SqlIdentifier) existingAlias).getSimple();
+    }
+    return fallbackAlias;
   }
 
   /** Returns whether this join should be unparsed as a {@link JoinType#COMMA}.

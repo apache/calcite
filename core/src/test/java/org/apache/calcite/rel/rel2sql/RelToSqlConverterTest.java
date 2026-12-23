@@ -16,7 +16,13 @@
  */
 package org.apache.calcite.rel.rel2sql;
 
+import org.apache.calcite.DataContext;
+import org.apache.calcite.avatica.util.Casing;
+import org.apache.calcite.config.CalciteConnectionProperty;
 import org.apache.calcite.config.NullCollation;
+import org.apache.calcite.jdbc.CalciteConnection;
+import org.apache.calcite.linq4j.Enumerable;
+import org.apache.calcite.linq4j.Linq4j;
 import org.apache.calcite.plan.Contexts;
 import org.apache.calcite.plan.RelOptPlanner;
 import org.apache.calcite.plan.RelOptRule;
@@ -61,7 +67,9 @@ import org.apache.calcite.rex.RexNode;
 import org.apache.calcite.rex.RexSubQuery;
 import org.apache.calcite.runtime.FlatLists;
 import org.apache.calcite.runtime.Hook;
+import org.apache.calcite.schema.ScannableTable;
 import org.apache.calcite.schema.SchemaPlus;
+import org.apache.calcite.schema.impl.AbstractTable;
 import org.apache.calcite.sql.SqlCall;
 import org.apache.calcite.sql.SqlDialect;
 import org.apache.calcite.sql.SqlDialect.DatabaseProduct;
@@ -73,6 +81,7 @@ import org.apache.calcite.sql.dialect.AnsiSqlDialect;
 import org.apache.calcite.sql.dialect.BigQuerySqlDialect;
 import org.apache.calcite.sql.dialect.CalciteSqlDialect;
 import org.apache.calcite.sql.dialect.ClickHouseSqlDialect;
+import org.apache.calcite.sql.dialect.Db2SqlDialect;
 import org.apache.calcite.sql.dialect.DuckDBSqlDialect;
 import org.apache.calcite.sql.dialect.HiveSqlDialect;
 import org.apache.calcite.sql.dialect.JethroDataSqlDialect;
@@ -106,6 +115,7 @@ import org.apache.calcite.tools.Planner;
 import org.apache.calcite.tools.Program;
 import org.apache.calcite.tools.Programs;
 import org.apache.calcite.tools.RelBuilder;
+import org.apache.calcite.tools.RelRunner;
 import org.apache.calcite.tools.RuleSet;
 import org.apache.calcite.tools.RuleSets;
 import org.apache.calcite.util.ConversionUtil;
@@ -124,8 +134,12 @@ import org.opentest4j.TestAbortedException;
 
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -141,10 +155,13 @@ import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.CoreMatchers.notNullValue;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.hasToString;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import static java.util.Objects.requireNonNull;
 
 /**
  * Tests for {@link RelToSqlConverter}.
@@ -14010,5 +14027,306 @@ class RelToSqlConverterTest {
     sql(query)
         .optimize(RuleSets.ofList(CoreRules.MINUS_TO_ANTI_JOIN), null)
         .ok(expected);
+  }
+
+  private static List<String> sortedRows(ResultSet resultSet)
+      throws SQLException {
+    final List<String> rows = new ArrayList<>();
+    final String text = CalciteAssert.toString(resultSet);
+    if (!text.isEmpty()) {
+      Collections.addAll(rows, text.split("\n"));
+      Collections.sort(rows);
+    }
+    return rows;
+  }
+
+  private static List<String> executeSql(CalciteAssert.AssertQuery query) {
+    final List<String> rows = new ArrayList<>();
+    query.returns(rs -> {
+      try {
+        rows.addAll(sortedRows(rs));
+      } catch (SQLException e) {
+        throw TestUtil.rethrow(e);
+      }
+    });
+    return rows;
+  }
+
+  private static List<String> assertSameRelResult(
+      CalciteAssert.AssertThat scott, Function<RelBuilder, RelNode> relFn,
+      String generatedSql, int expectedRowCount) {
+    final List<String> relRows = new ArrayList<>();
+    try {
+      scott.doWithConnection(connection -> {
+        try {
+          final SchemaPlus scottSchema =
+              requireNonNull(connection.getRootSchema().subSchemas().get("scott"));
+          final FrameworkConfig config = RelBuilderTest.config()
+              .defaultSchema(scottSchema)
+              .build();
+          final RelNode rel = relFn.apply(RelBuilder.create(config));
+          try (PreparedStatement stmt =
+                   connection.unwrap(RelRunner.class).prepareStatement(rel);
+               ResultSet rs = stmt.executeQuery()) {
+            relRows.addAll(sortedRows(rs));
+          }
+        } catch (SQLException e) {
+          throw TestUtil.rethrow(e);
+        }
+      });
+    } catch (Exception e) {
+      throw TestUtil.rethrow(e);
+    }
+    assertThat(relRows, hasSize(expectedRowCount));
+    assertThat(executeSql(scott.query(generatedSql)), is(relRows));
+    return relRows;
+  }
+
+  /** In-memory {@code BONUS} table used when stock {@code SCOTT.BONUS} is
+   * empty, leaving the shared HSQLDB database untouched. */
+  private static class SeededBonusTable extends AbstractTable
+      implements ScannableTable {
+    @Override public RelDataType getRowType(RelDataTypeFactory typeFactory) {
+      return typeFactory.builder()
+          .add("ENAME", SqlTypeName.VARCHAR, 10).nullable(true)
+          .add("JOB", SqlTypeName.VARCHAR, 9).nullable(true)
+          .add("SAL", SqlTypeName.DECIMAL, 7, 2).nullable(true)
+          .add("COMM", SqlTypeName.DECIMAL, 7, 2).nullable(true)
+          .build();
+    }
+
+    @Override public Enumerable<@Nullable Object[]> scan(DataContext root) {
+      return Linq4j.asEnumerable(
+          ImmutableList.of(
+              new @Nullable Object[]{"SMITH", "CLERK", new BigDecimal("200.00"),
+                  new BigDecimal("50.00")},
+              new @Nullable Object[]{"KING", "PRESIDENT",
+                  new BigDecimal("500.00"), null},
+              new @Nullable Object[]{"ALLEN", "SALESMAN",
+                  new BigDecimal("100.00"), new BigDecimal("10.00")},
+              new @Nullable Object[]{"NOBODY", "CLERK",
+                  new BigDecimal("300.00"), new BigDecimal("0.00")}));
+    }
+  }
+
+  private static CalciteAssert.AssertThat scottWithSeededBonus() {
+    return CalciteAssert.that()
+        .with(CalciteAssert.SchemaSpec.SCOTT)
+        .with(connection -> {
+          final SchemaPlus root =
+              connection.unwrap(CalciteConnection.class).getRootSchema();
+          final SchemaPlus scott =
+              requireNonNull(root.subSchemas().get("scott"));
+          scott.add("BONUS", new SeededBonusTable());
+          return connection;
+        });
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8070">[CALCITE-8070]
+   * RelToSqlConverter should not emit duplicate or undefined outer alias for
+   * SEMI and ANTI joins</a>. */
+  @Test void testSemiJoinOverProjectUnion() {
+    final Function<RelBuilder, RelNode> relFn = b -> b
+        .scan("EMP")
+        .scan("EMP")
+        .union(true)
+        .project(b.field("DEPTNO"))
+        .scan("DEPT")
+        .join(JoinRelType.SEMI,
+            b.equals(b.field(2, 0, "DEPTNO"), b.field(2, 1, "DEPTNO")))
+        .build();
+    // Verified verbatim on PostgreSQL 17.12, DuckDB 1.5.6, HSQLDB 2.7.2, and
+    // H2 2.4.240 (and MySQL 8.4.13 with ANSI_QUOTES): 28 rows.
+    final String expected = "SELECT \"DEPTNO\"\n"
+        + "FROM (SELECT *\n"
+        + "FROM \"scott\".\"EMP\"\n"
+        + "UNION ALL\n"
+        + "SELECT *\n"
+        + "FROM \"scott\".\"EMP\") AS \"t\"\n"
+        + "WHERE EXISTS (SELECT 1\n"
+        + "FROM \"scott\".\"DEPT\"\n"
+        + "WHERE \"t\".\"DEPTNO\" = \"DEPT\".\"DEPTNO\")";
+    relFn(relFn).ok(expected);
+    final String roundTrip =
+        sql(expected).schema(CalciteAssert.SchemaSpec.SCOTT).exec();
+    assertThat(sql(roundTrip).schema(CalciteAssert.SchemaSpec.SCOTT).exec(),
+        is(roundTrip));
+    assertSameRelResult(
+        CalciteAssert.that().with(CalciteAssert.SchemaSpec.SCOTT),
+        relFn, expected, 28);
+  }
+
+  @Test void testSemiJoinOverValues() {
+    // Match DEPT.DEPTNO (TINYINT) so RelRunner's hash join compares equal types.
+    final Function<RelBuilder, RelNode> relFn = b -> b
+        .values(
+            b.getTypeFactory().builder()
+                .add("DEPTNO", SqlTypeName.TINYINT).build(),
+            10, 20)
+        .scan("DEPT")
+        .join(JoinRelType.SEMI,
+            b.equals(b.field(2, 0, "DEPTNO"), b.field(2, 1, "DEPTNO")))
+        .build();
+    // Non-regression case for bare VALUES (already had no neededAlias).
+    // Verified verbatim on PostgreSQL 17.12, DuckDB 1.5.6, HSQLDB 2.7.2, and
+    // H2 2.4.240: 2 rows (10, 20).
+    final String expected = "SELECT *\n"
+        + "FROM (VALUES (10),\n"
+        + "(20)) AS \"t\" (\"DEPTNO\")\n"
+        + "WHERE EXISTS (SELECT 1\n"
+        + "FROM \"scott\".\"DEPT\"\n"
+        + "WHERE \"t\".\"DEPTNO\" = \"DEPT\".\"DEPTNO\")";
+    relFn(relFn).ok(expected);
+    final String roundTrip =
+        sql(expected).schema(CalciteAssert.SchemaSpec.SCOTT).exec();
+    assertThat(sql(roundTrip).schema(CalciteAssert.SchemaSpec.SCOTT).exec(),
+        is(roundTrip));
+    assertSameRelResult(
+        CalciteAssert.that().with(CalciteAssert.SchemaSpec.SCOTT),
+        relFn, expected, 2);
+  }
+
+  @Test void testAntiJoinOverFilterValues() {
+    final Function<RelBuilder, RelNode> relFn = b -> b
+        .values(
+            b.getTypeFactory().builder()
+                .add("DEPTNO", SqlTypeName.TINYINT).build(),
+            10, 20, 50)
+        .filter(b.greaterThan(b.field("DEPTNO"), b.literal(10)))
+        .scan("DEPT")
+        .join(JoinRelType.ANTI,
+            b.equals(b.field(2, 0, "DEPTNO"), b.field(2, 1, "DEPTNO")))
+        .build();
+    // 10 is filtered by > 10, 20 is excluded by DEPT, and 50 is kept.
+    // Verified verbatim on PostgreSQL 17.12, DuckDB 1.5.6, HSQLDB 2.7.2, and
+    // H2 2.4.240: 1 row (50).
+    final String expected = "SELECT *\n"
+        + "FROM (VALUES (10),\n"
+        + "(20),\n"
+        + "(50)) AS \"t\" (\"DEPTNO\")\n"
+        + "WHERE \"DEPTNO\" > 10 AND NOT EXISTS (SELECT 1\n"
+        + "FROM \"scott\".\"DEPT\"\n"
+        + "WHERE \"t\".\"DEPTNO\" = \"DEPT\".\"DEPTNO\")";
+    relFn(relFn).ok(expected);
+    final String roundTrip =
+        sql(expected).schema(CalciteAssert.SchemaSpec.SCOTT).exec();
+    assertThat(sql(roundTrip).schema(CalciteAssert.SchemaSpec.SCOTT).exec(),
+        is(roundTrip));
+    final List<String> rows =
+        assertSameRelResult(
+            CalciteAssert.that().with(CalciteAssert.SchemaSpec.SCOTT),
+            relFn, expected, 1);
+    assertThat(rows, is(ImmutableList.of("DEPTNO=50")));
+  }
+
+  @Test void testSemiJoinOverFilterJoinDisjointColumns() {
+    final Function<RelBuilder, RelNode> relFn = b -> b
+        .scan("BONUS")
+        .scan("DEPT")
+        .join(JoinRelType.INNER, b.literal(true))
+        .filter(b.greaterThan(b.field("SAL"), b.literal(100)))
+        .scan("EMP")
+        .join(JoinRelType.SEMI,
+            b.and(
+                b.equals(b.field(2, 0, "ENAME"), b.field(2, 1, "ENAME")),
+                b.equals(b.field(2, 0, "DEPTNO"), b.field(2, 1, "DEPTNO"))))
+        .build();
+    // Verified verbatim on PostgreSQL 17.12, DuckDB 1.5.6, HSQLDB 2.7.2, and
+    // H2 2.4.240 (and MySQL 8.4.13 with ANSI_QUOTES): 0 rows on empty BONUS,
+    // and 2 rows (KING/10, SMITH/20) on the seeded BONUS rows above.
+    final String expected = "SELECT *\n"
+        + "FROM \"scott\".\"BONUS\",\n"
+        + "\"scott\".\"DEPT\"\n"
+        + "WHERE \"BONUS\".\"SAL\" > 100 AND EXISTS (SELECT 1\n"
+        + "FROM \"scott\".\"EMP\"\n"
+        + "WHERE \"BONUS\".\"ENAME\" = \"EMP\".\"ENAME\""
+        + " AND \"DEPT\".\"DEPTNO\" = \"EMP\".\"DEPTNO\")";
+    relFn(relFn).ok(expected);
+    final String roundTrip =
+        sql(expected).schema(CalciteAssert.SchemaSpec.SCOTT).exec();
+    assertThat(sql(roundTrip).schema(CalciteAssert.SchemaSpec.SCOTT).exec(),
+        is(roundTrip));
+    assertSameRelResult(scottWithSeededBonus(), relFn, expected, 2);
+  }
+
+  @Test void testIntersectToSemiJoinOverUnion() {
+    final String query = "SELECT deptno FROM (\n"
+        + "  SELECT deptno FROM emp\n"
+        + "  UNION ALL\n"
+        + "  SELECT deptno FROM emp\n"
+        + ") AS u\n"
+        + "INTERSECT\n"
+        + "SELECT deptno FROM dept";
+    // Verified verbatim on DuckDB 1.5.6, HSQLDB 2.7.2, and H2 2.4.240, and on
+    // PostgreSQL 17.12 with TINYINT changed to SMALLINT: 3 rows (10, 20, 30).
+    final String expected = "SELECT CAST(\"DEPTNO\" AS TINYINT) AS \"DEPTNO\"\n"
+        + "FROM (SELECT \"DEPTNO\"\n"
+        + "FROM \"scott\".\"EMP\"\n"
+        + "UNION ALL\n"
+        + "SELECT \"DEPTNO\"\n"
+        + "FROM \"scott\".\"EMP\") AS \"t1\"\n"
+        + "WHERE EXISTS (SELECT 1\n"
+        + "FROM (SELECT \"DEPTNO\"\n"
+        + "FROM \"scott\".\"DEPT\") AS \"t4\"\n"
+        + "WHERE CAST(\"t1\".\"DEPTNO\" AS TINYINT) IS NOT DISTINCT FROM \"t4\".\"DEPTNO\")\n"
+        + "GROUP BY CAST(\"DEPTNO\" AS TINYINT)";
+    sql(query)
+        .schema(CalciteAssert.SchemaSpec.SCOTT)
+        .optimize(RuleSets.ofList(CoreRules.INTERSECT_TO_SEMI_JOIN), null)
+        .ok(expected);
+    final String roundTrip =
+        sql(expected).schema(CalciteAssert.SchemaSpec.SCOTT).exec();
+    assertThat(sql(roundTrip).schema(CalciteAssert.SchemaSpec.SCOTT).exec(),
+        is(roundTrip));
+    final CalciteAssert.AssertThat scott =
+        CalciteAssert.that().with(CalciteAssert.SchemaSpec.SCOTT);
+    final List<String> originalRows = executeSql(scott.query(query));
+    assertThat(originalRows,
+        is(ImmutableList.of("DEPTNO=10", "DEPTNO=20", "DEPTNO=30")));
+    assertThat(executeSql(scott.query(expected)), is(originalRows));
+  }
+
+  @Test void testSemiJoinFilterDb2() {
+    final Function<RelBuilder, RelNode> relFn = b -> b
+        .scan("EMP")
+        .filter(b.greaterThan(b.field("EMPNO"), b.literal(10)))
+        .scan("DEPT")
+        .join(JoinRelType.SEMI,
+            b.equals(b.field(2, 0, "DEPTNO"), b.field(2, 1, "DEPTNO")))
+        .build();
+    // Not executed on Db2 (syntax checked against the IBM Db2 SQL reference).
+    // Verified verbatim on HSQLDB 2.7.2 and H2 2.4.240 (against SCOTT),
+    // DuckDB 1.5.6, and MySQL 8.4.13, and on PostgreSQL 17.12 with quoted
+    // identifiers: 14 rows.
+    final String expected = "SELECT *\n"
+        + "FROM scott.EMP AS EMP\n"
+        + "WHERE EMP.EMPNO > 10 AND EXISTS (SELECT 1\n"
+        + "FROM scott.DEPT AS DEPT\n"
+        + "WHERE EMP.DEPTNO = DEPT.DEPTNO)";
+    relFn(relFn)
+        .withDb2()
+        .ok(expected);
+    // Keep unquoted casing unchanged so unquoted scott matches the lowercase
+    // SchemaSpec.SCOTT schema name during Calcite re-parse and execution.
+    final SqlParser.Config db2ParserConfig =
+        Db2SqlDialect.DEFAULT.configureParser(SqlParser.config())
+            .withUnquotedCasing(Casing.UNCHANGED);
+    final String roundTrip = sql(expected)
+        .schema(CalciteAssert.SchemaSpec.SCOTT)
+        .parserConfig(db2ParserConfig)
+        .withDb2()
+        .exec();
+    assertThat(
+        sql(roundTrip)
+            .schema(CalciteAssert.SchemaSpec.SCOTT)
+            .parserConfig(db2ParserConfig)
+            .withDb2()
+            .exec(),
+        is(roundTrip));
+    final CalciteAssert.AssertThat scott = CalciteAssert.that()
+        .with(CalciteAssert.SchemaSpec.SCOTT)
+        .with(CalciteConnectionProperty.UNQUOTED_CASING, Casing.UNCHANGED);
+    assertSameRelResult(scott, relFn, expected, 14);
   }
 }
