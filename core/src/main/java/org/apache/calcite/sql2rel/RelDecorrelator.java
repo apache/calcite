@@ -698,6 +698,38 @@ public class RelDecorrelator implements ReflectiveVisitor {
             .allMatch(RelDecorrelator::isCallSameForNoRowsAndNullRow);
   }
 
+  /** Returns the value that an aggregate call gives for a group with no
+   * rows, or null if that value is NULL.
+   *
+   * <p>Decorrelation groups an aggregate on the correlation keys, and a
+   * grouped aggregate gives no row for a key with no input rows. The row is
+   * restored by padding with NULL values, so the calls that give something
+   * else for no rows must have their value restored too: COUNT gives 0, and
+   * GROUPING gives a bit for each argument, because no argument is a key of
+   * the empty grouping set. */
+  static @Nullable RexNode emptyGroupValue(AggregateCall aggCall,
+      RexBuilder rexBuilder) {
+    switch (aggCall.getAggregation().getKind()) {
+    case COUNT:
+      return rexBuilder.makeExactLiteral(BigDecimal.ZERO);
+    case GROUPING:
+      // GROUPING_ID has the same kind. The first argument is the most
+      // significant bit.
+      final long allBits = (1L << aggCall.getArgList().size()) - 1;
+      return rexBuilder.makeLiteral(BigDecimal.valueOf(allBits),
+          aggCall.getType());
+    default:
+      return null;
+    }
+  }
+
+  /** Returns whether an aggregate call gives a non-NULL value for a group
+   * with no rows. See {@link #emptyGroupValue}. */
+  static boolean hasEmptyGroupValue(AggregateCall aggCall,
+      RexBuilder rexBuilder) {
+    return emptyGroupValue(aggCall, rexBuilder) != null;
+  }
+
   public @Nullable Frame decorrelateRel(LogicalAggregate rel, boolean isCorVarDefined,
       boolean parentPropagatesNullValues) {
     return decorrelateRel((Aggregate) rel, isCorVarDefined, parentPropagatesNullValues);
@@ -940,8 +972,11 @@ public class RelDecorrelator implements ReflectiveVisitor {
 
     RelNode newRel = relBuilder.build();
 
+    // Padding with NULL values cannot restore the row of an empty group
+    // if a call gives a non-NULL value for it.
+    final RexBuilder rexBuilder = relBuilder.getRexBuilder();
     for (AggregateCall aggCall : rel.getAggCallList()) {
-      if (aggCall.getAggregation() instanceof SqlCountAggFunction) {
+      if (hasEmptyGroupValue(aggCall, rexBuilder)) {
         parentPropagatesNullValues = false;
         break;
       }
@@ -1086,19 +1121,23 @@ public class RelDecorrelator implements ReflectiveVisitor {
       projects.add(RexInputRef.of(index, joinRowType), name);
     }
 
-    // Project the original aggregate outputs, preserving COUNT's empty-input
-    // value, and rebuild their positions independently of the correlation fields.
+    // Project the original aggregate outputs, restoring the empty-group value
+    // of the calls that the LEFT join padded with NULL, e.g. COUNT gives 0,
+    // and rebuild their positions independently of the correlation fields.
     final RexBuilder rexBuilder = relBuilder.getRexBuilder();
     for (RelDataTypeField field : oldRel.getRowType().getFieldList()) {
       final int index = requireNonNull(outputMap.get(field.getIndex()));
       final RexInputRef ref = RexInputRef.of(valueGenFieldCount + index, joinRowType);
       RexNode expression = ref;
       final int aggIndex = field.getIndex() - oldRel.getGroupCount();
-      if (aggIndex >= 0
-          && oldRel.getAggCallList().get(aggIndex).getAggregation()
-              instanceof SqlCountAggFunction) {
+      RexNode emptyGroupValue = null;
+      if (aggIndex >= 0) {
+        emptyGroupValue =
+            emptyGroupValue(oldRel.getAggCallList().get(aggIndex), rexBuilder);
+      }
+      if (emptyGroupValue != null) {
         final ImmutableList<RexNode> operands =
-            ImmutableList.of(relBuilder.isNotNull(ref), ref, relBuilder.literal(0));
+            ImmutableList.of(relBuilder.isNotNull(ref), ref, emptyGroupValue);
         expression = rexBuilder.makeCall(SqlStdOperatorTable.CASE, operands);
       }
       outputMap.put(field.getIndex(), projects.size());

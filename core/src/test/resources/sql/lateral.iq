@@ -695,6 +695,173 @@ from dept as k,
 
 !ok
 
+# [CALCITE-8074] RelDecorrelator loses the value of GROUPING in the grand-total
+# row of a correlated ROLLUP for an outer row with no matches.
+# The () group of a ROLLUP gives one row even for empty input, and in it
+# GROUPING is 1 and COUNT is 0. Decorrelation groups the aggregate on the
+# correlation key, which gives no row for a department with no employees,
+# and must restore the row with these values rather than NULL.
+!use post
+select d.deptno, t.gender, t.g
+from dept as d
+left join lateral (
+  select e.gender, grouping(e.gender) as g
+  from emp as e
+  where e.deptno = d.deptno
+  group by rollup(e.gender)) as t on true
+order by 1, 2;
++--------+--------+---+
+| DEPTNO | GENDER | G |
++--------+--------+---+
+|     10 | F      | 0 |
+|     10 | M      | 0 |
+|     10 |        | 1 |
+|     20 | M      | 0 |
+|     20 |        | 1 |
+|     30 | F      | 0 |
+|     30 |        | 1 |
+|     40 |        | 1 |
++--------+--------+---+
+(8 rows)
+
+!ok
+
+# [CALCITE-8074] As above, but the () group is selected with HAVING.
+select d.deptno, t.c
+from dept as d
+left join lateral (
+  select count(*) as c
+  from emp as e
+  where e.deptno = d.deptno
+  group by rollup(e.gender)
+  having grouping(e.gender) = 1) as t on true
+order by 1;
++--------+---+
+| DEPTNO | C |
++--------+---+
+|     10 | 2 |
+|     20 | 1 |
+|     30 | 2 |
+|     40 | 0 |
++--------+---+
+(4 rows)
+
+!ok
+
+# [CALCITE-8074] As the first query, but with an inner LATERAL. GROUPING is
+# NOT NULL, and the decorrelated plan must keep that type.
+select d.deptno, t.gender, t.g
+from dept as d,
+  lateral (
+  select e.gender, grouping(e.gender) as g
+  from emp as e
+  where e.deptno = d.deptno
+  group by rollup(e.gender)) as t
+order by 1, 2;
++--------+--------+---+
+| DEPTNO | GENDER | G |
++--------+--------+---+
+|     10 | F      | 0 |
+|     10 | M      | 0 |
+|     10 |        | 1 |
+|     20 | M      | 0 |
+|     20 |        | 1 |
+|     30 | F      | 0 |
+|     30 |        | 1 |
+|     40 |        | 1 |
++--------+--------+---+
+(8 rows)
+
+!ok
+
+# [CALCITE-8074] As the first query, but with CUBE. Department 40 has no
+# employees.
+select d.deptno, t.gender, t.g
+from dept as d
+left join lateral (
+  select e.gender, grouping(e.gender) as g
+  from emp as e
+  where e.deptno = d.deptno
+  group by cube(e.gender)) as t on true
+where d.deptno in (20, 40)
+order by 1, 2;
++--------+--------+---+
+| DEPTNO | GENDER | G |
++--------+--------+---+
+|     20 | M      | 0 |
+|     20 |        | 1 |
+|     40 |        | 1 |
++--------+--------+---+
+(3 rows)
+
+!ok
+
+# [CALCITE-8074] As above, but with GROUPING SETS ((gender), ()).
+select d.deptno, t.gender, t.g
+from dept as d
+left join lateral (
+  select e.gender, grouping(e.gender) as g
+  from emp as e
+  where e.deptno = d.deptno
+  group by grouping sets ((e.gender), ())) as t on true
+where d.deptno in (20, 40)
+order by 1, 2;
++--------+--------+---+
+| DEPTNO | GENDER | G |
++--------+--------+---+
+|     20 | M      | 0 |
+|     20 |        | 1 |
+|     40 |        | 1 |
++--------+--------+---+
+(3 rows)
+
+!ok
+
+# [CALCITE-8074] As the first query, but GROUPING and GROUPING_ID have two
+# arguments. GROUPING has one bit for each of them, the first being the most
+# significant, and all of them are set in the () group. GROUPING_ID is the
+# same function. Department 40 has no employees.
+select d.deptno, t.gender, t.ename, t.g, t.gid
+from dept as d
+left join lateral (
+  select e.gender, e.ename,
+    grouping(e.gender, e.ename) as g,
+    grouping_id(e.gender, e.ename) as gid
+  from emp as e
+  where e.deptno = d.deptno
+  group by rollup(e.gender, e.ename)) as t on true
+where d.deptno = 40
+order by 1, 2, 3;
++--------+--------+-------+---+-----+
+| DEPTNO | GENDER | ENAME | G | GID |
++--------+--------+-------+---+-----+
+|     40 |        |       | 3 |   3 |
++--------+--------+-------+---+-----+
+(1 row)
+
+!ok
+
+# [CALCITE-8074] As above, but with an inner LATERAL.
+select d.deptno, t.gender, t.ename, t.g, t.gid
+from dept as d,
+  lateral (
+  select e.gender, e.ename,
+    grouping(e.gender, e.ename) as g,
+    grouping_id(e.gender, e.ename) as gid
+  from emp as e
+  where e.deptno = d.deptno
+  group by rollup(e.gender, e.ename)) as t
+where d.deptno = 40
+order by 1, 2, 3;
++--------+--------+-------+---+-----+
+| DEPTNO | GENDER | ENAME | G | GID |
++--------+--------+-------+---+-----+
+|     40 |        |       | 3 |   3 |
++--------+--------+-------+---+-----+
+(1 row)
+
+!ok
+
 # [CALCITE-7962] RelDecorrelator removes the variablesSet of a Filter whose
 # input it decorrelates.
 # Result validated with PostgreSQL 14.13.
