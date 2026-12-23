@@ -31,16 +31,23 @@ import org.locationtech.jts.io.WKTReader;
 import org.locationtech.jts.io.WKTWriter;
 import org.locationtech.jts.io.geojson.GeoJsonReader;
 import org.locationtech.jts.io.geojson.GeoJsonWriter;
-import org.locationtech.jts.io.gml2.GMLReader;
+import org.locationtech.jts.io.gml2.GMLHandler;
 import org.locationtech.jts.io.gml2.GMLWriter;
+import org.xml.sax.InputSource;
 import org.xml.sax.SAXException;
+import org.xml.sax.XMLReader;
 
 import java.io.IOException;
+import java.io.StringReader;
 import java.util.Locale;
 import java.util.regex.Pattern;
+import javax.xml.XMLConstants;
 import javax.xml.parsers.ParserConfigurationException;
+import javax.xml.parsers.SAXParser;
+import javax.xml.parsers.SAXParserFactory;
 
 import static java.lang.Integer.parseInt;
+import static java.util.Objects.requireNonNull;
 
 /**
  * Utilities for spatial types.
@@ -135,10 +142,65 @@ public class SpatialTypeUtils {
    */
   public static Geometry fromGml(String gml) {
     try {
-      GMLReader reader = new GMLReader();
-      return reader.read(gml, GEOMETRY_FACTORY);
+      // GMLReader.read builds its own SAXParserFactory without secure
+      // processing, so parse with a hardened reader and feed JTS's GMLHandler.
+      // Secure processing on the JDK's own factory limits entity expansion and
+      // sets every ACCESS_EXTERNAL_* property to the empty string, so external
+      // DTDs and entities are not resolved.
+      // JTS's GMLReader parses without namespace awareness, and GML values here
+      // use the gml: prefix without declaring it, so keep the parser
+      // non-namespace-aware to match.
+      final SAXParserFactory factory = newSAXParserFactory();
+      factory.setNamespaceAware(false);
+      final SAXParser parser = factory.newSAXParser();
+      final XMLReader xmlReader = parser.getXMLReader();
+      // GMLReader itself passes a null delegate ErrorHandler; the parameter is
+      // not annotated, so suppress the nullness warning it would otherwise emit.
+      @SuppressWarnings("argument.type.incompatible")
+      final GMLHandler handler = new GMLHandler(GEOMETRY_FACTORY, null);
+      xmlReader.setContentHandler(handler);
+      xmlReader.parse(new InputSource(new StringReader(gml)));
+      return handler.getGeometry();
     } catch (SAXException | IOException | ParserConfigurationException e) {
       throw new RuntimeException("Unable to parse GML");
+    }
+  }
+
+  /**
+   * Returns the {@link SAXParserFactory} that ships with the Java runtime, with
+   * secure processing enabled. The runtime's own factory is used, rather than
+   * whatever implementation happens to be first on the classpath, because only
+   * its secure processing guarantees are documented.
+   */
+  private static SAXParserFactory newSAXParserFactory()
+      throws ParserConfigurationException, SAXException {
+    final SAXParserFactory factory = newRuntimeSAXParserFactory();
+    factory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+    return factory;
+  }
+
+  /**
+   * Returns the {@link SAXParserFactory} implementation that ships with the
+   * Java runtime.
+   */
+  @SuppressWarnings("java:S2755")
+  // Rule S2755 (XXE) reports the newInstance call because it only recognises
+  // disallow-doctype-decl and the ACCESS_EXTERNAL_* properties, and does not
+  // model secure processing. The factory returned here is the one that ships
+  // with the Java runtime, and newSAXParserFactory enables
+  // FEATURE_SECURE_PROCESSING on it, which the JDK documents as disabling
+  // external entity resolution.
+  private static SAXParserFactory newRuntimeSAXParserFactory() {
+    try {
+      // Java 9 and later.
+      return (SAXParserFactory)
+          requireNonNull(SAXParserFactory.class.getMethod("newDefaultInstance").invoke(null),
+              "newDefaultInstance");
+    } catch (ReflectiveOperationException e) {
+      // Java 8.
+      return SAXParserFactory.newInstance(
+          "com.sun.org.apache.xerces.internal.jaxp.SAXParserFactoryImpl",
+          ClassLoader.getSystemClassLoader());
     }
   }
 
