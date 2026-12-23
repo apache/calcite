@@ -9211,16 +9211,107 @@ class RelToSqlConverterTest {
     sql(query).ok(expected);
   }
 
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8068">[CALCITE-8068]
+   * RelToSqlConverter should emit WITHIN GROUP before FILTER</a>. Tests that
+   * {@code WITHIN GROUP} is emitted before {@code FILTER}, so that the
+   * generated SQL is valid and can be parsed back. */
   @Test void testWithinGroup4() {
     final String query = "select \"product_class_id\", collect(\"net_weight\") "
         + "within group (order by \"net_weight\" desc) filter (where \"net_weight\" > 0)"
         + "from \"product\" group by \"product_class_id\"";
     final String expected = "SELECT \"product_class_id\", COLLECT(\"net_weight\") "
-        + "FILTER (WHERE \"net_weight\" > 0E0 IS TRUE) "
-        + "WITHIN GROUP (ORDER BY \"net_weight\" DESC)\n"
+        + "WITHIN GROUP (ORDER BY \"net_weight\" DESC) "
+        + "FILTER (WHERE \"net_weight\" > 0E0 IS TRUE)\n"
         + "FROM \"foodmart\".\"product\"\n"
         + "GROUP BY \"product_class_id\"";
     sql(query).ok(expected);
+    sql(expected).ok(expected);
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8068">[CALCITE-8068]
+   * RelToSqlConverter should emit WITHIN GROUP before FILTER</a>. Tests
+   * {@code WITHIN GROUP} with {@code FILTER} across ordered-set aggregates and
+   * SQL dialects (including PostgreSQL validation and MySQL {@code CASE}
+   * lowering). */
+  @Test void testWithinGroupFilterDialects() {
+    final String percentileQuery = "select \"product_class_id\", "
+        + "percentile_disc(0.5) within group (order by \"net_weight\" desc) "
+        + "filter (where \"net_weight\" > 0) "
+        + "from \"product\" group by \"product_class_id\"";
+    final String expectedPercentile = "SELECT \"product_class_id\", "
+        + "PERCENTILE_DISC(0.5) WITHIN GROUP (ORDER BY \"net_weight\" DESC) "
+        + "FILTER (WHERE \"net_weight\" > 0E0 IS TRUE)\n"
+        + "FROM \"foodmart\".\"product\"\n"
+        + "GROUP BY \"product_class_id\"";
+    sql(percentileQuery).ok(expectedPercentile);
+    sql(expectedPercentile).ok(expectedPercentile);
+    sql(percentileQuery).withPostgresql().ok(expectedPercentile);
+    assertPostgresqlSqlValid(expectedPercentile);
+
+    final String listAggQuery = "select \"product_class_id\", "
+        + "listagg(\"product_name\", ',') "
+        + "within group (order by \"cases_per_pallet\") "
+        + "filter (where \"low_fat\") "
+        + "from \"product\" group by \"product_class_id\"";
+    final String expectedListAgg = "SELECT \"product_class_id\", "
+        + "LISTAGG(\"product_name\", ',') "
+        + "WITHIN GROUP (ORDER BY \"cases_per_pallet\") "
+        + "FILTER (WHERE \"low_fat\" IS TRUE)\n"
+        + "FROM \"foodmart\".\"product\"\n"
+        + "GROUP BY \"product_class_id\"";
+    sql(listAggQuery).ok(expectedListAgg);
+    sql(expectedListAgg).ok(expectedListAgg);
+    final String expectedMysql = "SELECT `product_class_id`, "
+        + "GROUP_CONCAT(CASE WHEN `low_fat` IS TRUE THEN `product_name` ELSE NULL END "
+        + "ORDER BY `cases_per_pallet` IS NULL, `cases_per_pallet` SEPARATOR ',')\n"
+        + "FROM `foodmart`.`product`\n"
+        + "GROUP BY `product_class_id`";
+    sql(listAggQuery).withMysql().ok(expectedMysql);
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8068">[CALCITE-8068]
+   * RelToSqlConverter should emit WITHIN GROUP before FILTER</a>. Tests that
+   * {@code WITHIN DISTINCT}, {@code WITHIN GROUP}, and {@code FILTER} are
+   * emitted in SQL grammar order so the parser accepts the generated SQL. */
+  @Test void testWithinDistinctWithinGroupFilter() throws Exception {
+    final Function<RelBuilder, RelNode> relFn = b -> b
+        .scan("EMP")
+        .aggregate(b.groupKey("DEPTNO"),
+            b.aggregateCall(SqlStdOperatorTable.COLLECT, b.field("SAL"))
+                .unique(b.field("JOB"))
+                .sort(b.desc(b.field("SAL")))
+                .filter(b.greaterThan(b.field("SAL"), b.literal(0)))
+                .as("C"))
+        .build();
+    final String expected = "SELECT \"DEPTNO\", COLLECT(\"SAL\") "
+        + "WITHIN DISTINCT (\"JOB\") "
+        + "WITHIN GROUP (ORDER BY \"SAL\" DESC) "
+        + "FILTER (WHERE \"SAL\" > 0 IS TRUE) AS \"C\"\n"
+        + "FROM \"scott\".\"EMP\"\n"
+        + "GROUP BY \"DEPTNO\"";
+    final String generated = relFn(relFn).ok(expected).exec();
+    assertThat(SqlParser.create(generated).parseQuery(), notNullValue());
+
+    final Function<RelBuilder, RelNode> withoutFilterFn = b -> b
+        .scan("EMP")
+        .aggregate(b.groupKey("DEPTNO"),
+            b.aggregateCall(SqlStdOperatorTable.COLLECT, b.field("SAL"))
+                .unique(b.field("JOB"))
+                .sort(b.desc(b.field("SAL")))
+                .as("C"))
+        .build();
+    final String expectedWithoutFilter = "SELECT \"DEPTNO\", COLLECT(\"SAL\") "
+        + "WITHIN DISTINCT (\"JOB\") "
+        + "WITHIN GROUP (ORDER BY \"SAL\" DESC) AS \"C\"\n"
+        + "FROM \"scott\".\"EMP\"\n"
+        + "GROUP BY \"DEPTNO\"";
+    final String generatedWithoutFilter =
+        relFn(withoutFilterFn).ok(expectedWithoutFilter).exec();
+    assertThat(SqlParser.create(generatedWithoutFilter).parseQuery(),
+        notNullValue());
   }
 
   /** Test case for
@@ -10396,6 +10487,37 @@ class RelToSqlConverterTest {
         .withPhoenix().ok(expectedPhoenix)
         .withClickHouse().ok(expectedClickhouse)
         .withDuckDB().ok(expectedDuckDB);
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8068">[CALCITE-8068]
+   * RelToSqlConverter should emit WITHIN GROUP before FILTER</a>. Tests that
+   * {@code APPROX_COUNT_DISTINCT} preserves its {@code FILTER} clause across
+   * dialects. */
+  @Test void testSelectApproxCountDistinctFilter() {
+    final String query = "select approx_count_distinct(\"product_id\") "
+        + "filter (where \"low_fat\") from \"product\"";
+    final String expectedExact = "SELECT COUNT(DISTINCT \"product_id\") "
+        + "FILTER (WHERE \"low_fat\" IS TRUE)\n"
+        + "FROM \"foodmart\".\"product\"";
+    final String expectedDuckDb = "SELECT APPROX_COUNT_DISTINCT(\"product_id\") "
+        + "FILTER (WHERE \"low_fat\" IS TRUE)\n"
+        + "FROM \"foodmart\".\"product\"";
+    final String expectedPresto = "SELECT APPROX_DISTINCT(\"product_id\") "
+        + "FILTER (WHERE \"low_fat\" IS NOT NULL AND \"low_fat\")\n"
+        + "FROM \"foodmart\".\"product\"";
+    final String expectedSpark = "SELECT APPROX_COUNT_DISTINCT(`product_id`) "
+        + "FILTER (WHERE `low_fat` IS TRUE)\n"
+        + "FROM `foodmart`.`product`";
+    final String expectedBigQuery = "SELECT APPROX_COUNT_DISTINCT("
+        + "CASE WHEN low_fat IS TRUE THEN product_id ELSE NULL END)\n"
+        + "FROM foodmart.product";
+    sql(query).ok(expectedExact)
+        .withDuckDB().ok(expectedDuckDb)
+        .withPresto().ok(expectedPresto)
+        .withTrino().ok(expectedPresto)
+        .withSpark().ok(expectedSpark)
+        .withBigQuery().ok(expectedBigQuery);
   }
 
   @Test void testRowValueExpression() {
