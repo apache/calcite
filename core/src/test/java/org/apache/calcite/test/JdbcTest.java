@@ -3802,16 +3802,18 @@ public class JdbcTest {
             + "store_id=0; grocery_sqft=null\n");
   }
 
-  /** Test case for <a href="https://issues.apache.org/jira/browse/CALCITE-7744">[CALCITE-7744]</a>
-   * ORDER BY agg(col) on a query where an alias shadows col produces an invalid
-   * plan containing an aggregate call in a Project. */
-  @Test void testOrderByAggregateAliasShadowingRejected() {
+  /** Test case for <a href="https://issues.apache.org/jira/browse/CALCITE-7875">[CALCITE-7875]</a>
+   * ORDER BY max(sal) cannot run when a SELECT item max(sal) is aliased SAL;
+   * PostgreSQL resolves sal inside the aggregate to the input column.
+   * See also [CALCITE-7744]. */
+  @Test void testOrderByAggregateAliasShadowing() {
     CalciteAssert.that()
         .with(CalciteAssert.Config.SCOTT)
-        .query("SELECT max(sal) AS sal, deptno, job "
-            + "FROM emp GROUP BY deptno, job ORDER BY max(sal)")
-        .throws_("Aggregate expressions cannot be nested: 'SAL' is a "
-            + "SELECT-list alias for an aggregate expression");
+        .query("SELECT max(sal) AS sal, deptno "
+            + "FROM emp GROUP BY deptno ORDER BY max(sal)")
+        .returns("SAL=2850.00; DEPTNO=30\n"
+            + "SAL=3000.00; DEPTNO=20\n"
+            + "SAL=5000.00; DEPTNO=10\n");
   }
 
   static Stream<Arguments> orderByAliasQueries() {

@@ -9212,38 +9212,48 @@ public class SqlValidatorTest extends SqlValidatorTestCase {
         .fails(ERR_NESTED_AGG);
   }
 
-  /** Test case for <a href="https://issues.apache.org/jira/browse/CALCITE-7744">[CALCITE-7744]</a>
-   * ORDER BY agg(col) on a query where an alias shadows col produces an invalid
-   * plan containing an aggregate call in a Project. */
+  /** Test case for <a href="https://issues.apache.org/jira/browse/CALCITE-7875">[CALCITE-7875]</a>
+   * ORDER BY max(sal) cannot run when a SELECT item max(sal) is aliased SAL;
+   * PostgreSQL resolves sal inside the aggregate to the input column.
+   * See also [CALCITE-7744]. */
   @ParameterizedTest
   @ValueSource(strings = {
-      "^max(sal)^",
-      "^max(sal)^ desc",
-      "sal + ^max(sal)^",
-      "^sum(sal + 1)^",
-      "^max(1 + sal)^",
-      "^max(sal + sal)^",
-      "^max(\"SAL\")^ nulls last"
+      "max(sal)",
+      "max(sal) desc",
+      "sal + max(sal)",
+      "sum(sal + 1)",
+      "max(1 + sal)",
+      "max(sal + sal)",
+      "max(\"SAL\") nulls last",
+      "sal",
+      "sal + 0"
   })
-  void testOrderByAggregateAliasShadowingRejected(String orderBy) {
-    final String error = "Aggregate expressions cannot be nested: 'SAL' is a "
-        + "SELECT-list alias for an aggregate expression";
+  void testOrderByAggregateAliasShadowing(String orderBy) {
     sql("select max(sal) as sal, deptno, job from emp\n"
         + "group by deptno, job order by " + orderBy)
-        .fails(error);
+        .ok();
   }
 
   @ParameterizedTest
   @ValueSource(strings = {
-      "^max(sal)^",
-      "^max(2 * sal)^",
-      "case when true then ^sum(sal + 1)^ else 0 end"
+      "max(sal)",
+      "max(2 * sal)",
+      "case when true then sum(sal + 1) else 0 end"
   })
-  void testOrderByAliasRejectsAggregateExpressions(String orderBy) {
+  void testOrderByAggregateExpressionAliasShadowing(String orderBy) {
     sql("select max(sal) + 1 as sal, deptno, job from emp\n"
         + "group by deptno, job order by " + orderBy)
-        .fails("Aggregate expressions cannot be nested: 'SAL' is a "
+        .ok();
+  }
+
+  @Test void testOrderByAggregateAliasNoInputColumnRejected() {
+    sql("select max(sal) as x, deptno, job from emp\n"
+        + "group by deptno, job order by ^max(x)^")
+        .fails("Aggregate expressions cannot be nested: 'X' is a "
             + "SELECT-list alias for an aggregate expression");
+    sql("select max(sal) as sal, deptno, job from emp\n"
+        + "group by deptno, job order by sum(sal) over ()")
+        .ok();
   }
 
   @Test void testOrderByAggregateAliasFilterRejected() {
