@@ -167,6 +167,9 @@ public interface CalciteResource {
   @BaseMessage("Unicode escape sequence starting at character {0,number,#} is not exactly four hex digits")
   ExInst<SqlValidatorException> unicodeEscapeMalformed(int a0);
 
+  @BaseMessage("Illegal escape sequence ''{0}'' in string literal")
+  ExInst<CalciteException> illegalEscapeSequence(String a0);
+
   @BaseMessage("No match found for function signature {0}")
   ExInst<SqlValidatorException> validatorUnknownFunction(String a0);
 

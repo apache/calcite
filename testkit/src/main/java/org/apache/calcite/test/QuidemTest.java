@@ -355,6 +355,9 @@ public abstract class QuidemTest {
             }
           })
           .withEnv(this::getEnv)
+          // The default, 16k, can cut off the root cause of an error when
+          // tests run in parallel and the stack is deep
+          .withStackLimit(65_536)
           .build();
       new Quidem(config).execute();
     }

@@ -174,6 +174,7 @@ public class ${parser.class} extends SqlAbstractParserImpl
 
     private Casing unquotedCasing;
     private Casing quotedCasing;
+    private boolean parsingArrayString;
     private int identifierMaxLength;
     private SqlConformance conformance;
     private int rowValueStarCount;
@@ -297,13 +298,30 @@ public class ${parser.class} extends SqlAbstractParserImpl
 
     public SqlNode parseArray() throws SqlParseException {
         switchTo(LexicalState.BQID);
+        parsingArrayString = true;
         try {
           return ArrayLiteral();
         } catch (ParseException ex) {
           throw normalizeException(ex);
         } catch (TokenMgrError ex) {
           throw normalizeException(ex);
+        } finally {
+          parsingArrayString = false;
         }
+    }
+
+    /** Returns the value of a string that uses backslash as the escape
+     * character. The tokens exist only in the lexical states BQID and BQHID,
+     * so other lexical policies never get here from a SQL literal. In a
+     * PostgreSQL-style array string, whose elements also use these tokens,
+     * only the enclosing quote can be escaped. */
+    private String parseBackslashString(Token token) {
+        if (parsingArrayString) {
+            final String quote = token.image.substring(0, 1);
+            return SqlParserUtil.stripQuotes(token.image, quote, quote,
+                "\\" + quote, Casing.UNCHANGED);
+        }
+        return SqlParserUtil.parseBigQueryString(token.image, pos(token));
     }
 
     private SqlNode extend(SqlNode table, SqlNodeList extendList) {
@@ -5650,8 +5668,7 @@ SqlNode CharacterStringLiteral() :
 |
     <BIG_QUERY_DOUBLE_QUOTED_STRING>
     {
-        p = SqlParserUtil.stripQuotes(getToken(0).image, DQ, DQ, "\\\"",
-            Casing.UNCHANGED);
+        p = parseBackslashString(getToken(0));
         try {
             return SqlLiteral.createCharString(p, charSet, getPos());
         } catch (java.nio.charset.UnsupportedCharsetException e) {
@@ -5662,8 +5679,7 @@ SqlNode CharacterStringLiteral() :
 |
     <BIG_QUERY_QUOTED_STRING>
     {
-        p = SqlParserUtil.stripQuotes(getToken(0).image, "'", "'", "\\'",
-            Casing.UNCHANGED);
+        p = parseBackslashString(getToken(0));
         try {
             return SqlLiteral.createCharString(p, charSet, getPos());
         } catch (java.nio.charset.UnsupportedCharsetException e) {
@@ -5686,11 +5702,11 @@ String SimpleStringLiteral() :
     }
 |
     <BIG_QUERY_QUOTED_STRING> {
-        return SqlParserUtil.stripQuotes(token.image, "'", "'", "\\'", Casing.UNCHANGED);
+        return parseBackslashString(token);
     }
 |
     <BIG_QUERY_DOUBLE_QUOTED_STRING> {
-        return SqlParserUtil.stripQuotes(token.image, DQ, DQ, "\\\"", Casing.UNCHANGED);
+        return parseBackslashString(token);
     }
 }
 
