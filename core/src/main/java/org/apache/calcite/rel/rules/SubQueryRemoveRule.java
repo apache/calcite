@@ -905,6 +905,7 @@ public class SubQueryRemoveRule
       switch (logic) {
       case TRUE:
       case TRUE_FALSE:
+      case UNKNOWN_AS_FALSE: // rows with NULLs cannot make IN return TRUE
         builder.filter(conditions);
         builder.project(builder.alias(trueLiteral, "cs"));
         builder.distinct();
@@ -1051,11 +1052,10 @@ public class SubQueryRemoveRule
       // fall through
     case UNKNOWN_AS_TRUE:
       if (allLiterals) {
-        // Considers case when right side of IN is empty
-        // for the case of non-correlated sub-queries
-        if (variablesSet.isEmpty()) {
+        // If the right side of IN is empty, the result is FALSE even for a NULL key
+        if (variablesSet.isEmpty() || !keyIsNulls.isEmpty()) {
           operands.add(
-              builder.isNull(builder.field(dtAlias, "c")),
+              builder.isNull(builder.field(dtAlias, variablesSet.isEmpty() ? "c" : "cs")),
               falseLiteral);
         }
         operands.add(

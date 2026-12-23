@@ -20,6 +20,7 @@ import org.apache.calcite.rex.RexBuilder;
 import org.apache.calcite.rex.RexCall;
 import org.apache.calcite.rex.RexLiteral;
 import org.apache.calcite.rex.RexNode;
+import org.apache.calcite.rex.RexSubQuery;
 import org.apache.calcite.rex.RexUtil;
 import org.apache.calcite.sql.SqlKind;
 import org.apache.calcite.util.Litmus;
@@ -291,6 +292,12 @@ public class RelOptPredicateList {
       return isEffectivelyNotNull(((RexCall) e).getOperands().get(0));
     }
     if (SqlKind.COMPARISON.contains(e.getKind())) {
+      if (e instanceof RexSubQuery
+          && ((RexSubQuery) e).rel.getRowType().getFieldList().stream()
+              .anyMatch(field -> field.getType().isNullable())) {
+        // "x IN (sub-query)" can be UNKNOWN if the sub-query returns a NULL
+        return false;
+      }
       List<RexNode> operands = ((RexCall) e).getOperands();
       for (RexNode operand : operands) {
         if (!isEffectivelyNotNull(operand)) {
