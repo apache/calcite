@@ -106,6 +106,137 @@ select * from dept where ((deptno in (select deptno from emp)) = false) is not t
 
 !ok
 
+# [CALCITE-8061] SubQueryRemoveRule returns wrong results for a constant IN a sub-query with NULLs under IS [NOT] TRUE
+# emp.deptno contains NULL and does not contain 25, thus IN returns UNKNOWN.
+# Result validated with PostgreSQL and DuckDB
+select (25 in (select deptno from emp)) is true as p;
++-------+
+| P     |
++-------+
+| false |
++-------+
+(1 row)
+
+!ok
+
+# As above, but UNKNOWN IS NOT TRUE keeps all rows.
+# Result validated with PostgreSQL and DuckDB
+select * from dept where (25 in (select deptno from emp)) is not true;
++--------+-------------+
+| DEPTNO | DNAME       |
++--------+-------------+
+|     10 | Sales       |
+|     20 | Marketing   |
+|     30 | Engineering |
+|     40 | Empty       |
++--------+-------------+
+(4 rows)
+
+!ok
+
+# As above, with a row of two constants.
+# Result validated with PostgreSQL and DuckDB
+select ((25, 'M') in (select deptno, gender from emp)) is true as p;
++-------+
+| P     |
++-------+
+| false |
++-------+
+(1 row)
+
+!ok
+
+# As above, with a correlated sub-query. For department 10 the sub-query returns
+# NULL but not 10, thus IN returns UNKNOWN. For the other departments it returns 10.
+# Result validated with PostgreSQL and DuckDB
+select d.deptno,
+  (10 in (select e.deptno from emp as e
+          where e.deptno <> d.deptno or e.deptno is null)) is true as p
+from dept as d;
++--------+-------+
+| DEPTNO | P     |
++--------+-------+
+|     10 | false |
+|     20 | true  |
+|     30 | true  |
+|     40 | true  |
++--------+-------+
+(4 rows)
+
+!ok
+
+# As above, in a join condition. UNKNOWN IS NOT TRUE does not remove any match.
+# Result validated with PostgreSQL and DuckDB
+select d.deptno, e.ename
+from dept as d
+left join emp as e
+on d.deptno = e.deptno and (25 in (select deptno from emp)) is not true
+order by d.deptno, e.ename;
++--------+-------+
+| DEPTNO | ENAME |
++--------+-------+
+|     10 | Bob   |
+|     10 | Jane  |
+|     20 | Eric  |
+|     30 | Alice |
+|     30 | Susan |
+|     40 |       |
++--------+-------+
+(6 rows)
+
+!ok
+
+# As above, but the key is not constant. IN returns UNKNOWN only for
+# department 30, because emp.deptno does not contain 40.
+# Result validated with PostgreSQL and DuckDB
+select d.deptno, e.ename
+from dept as d
+join emp as e
+on d.deptno = e.deptno and (d.deptno + 10 in (select deptno from emp)) is not true
+order by d.deptno, e.ename;
++--------+-------+
+| DEPTNO | ENAME |
++--------+-------+
+|     30 | Alice |
+|     30 | Susan |
++--------+-------+
+(2 rows)
+
+!ok
+
+# [CALCITE-8061] A NULL constant IN a correlated sub-query. IN returns FALSE if the
+# sub-query is empty, which occurs only for department 30, and UNKNOWN otherwise.
+# Result validated with PostgreSQL and DuckDB
+select d.deptno,
+  cast(null as integer) in (select e.deptno from emp as e
+                            where e.deptno = d.deptno + 10) as p
+from dept as d;
++--------+-------+
+| DEPTNO | P     |
++--------+-------+
+|     10 |       |
+|     20 |       |
+|     30 | false |
+|     40 |       |
++--------+-------+
+(4 rows)
+
+!ok
+
+# As above, with NOT IN in a filter.
+# Result validated with PostgreSQL and DuckDB
+select * from dept as d
+where cast(null as integer) not in (select e.deptno from emp as e
+                                    where e.deptno = d.deptno + 10);
++--------+-------------+
+| DEPTNO | DNAME       |
++--------+-------------+
+|     30 | Engineering |
++--------+-------------+
+(1 row)
+
+!ok
+
 # [CALCITE-5638] Assertion Failure during planning correlated query
 SELECT "hr"."emps"."empid", "hr"."emps"."deptno",
  (SELECT count(*) FROM "hr"."emps" AS x WHERE x."salary">"hr"."emps"."salary" AND x."deptno"<"hr"."emps"."deptno")
@@ -2571,6 +2702,7 @@ EnumerableCalc(expr#0..2=[{inputs}], SAL=[$t1])
 !}
 
 # Test filter null NOT IN null correlated
+# Result validated with PostgreSQL and DuckDB
 select sal from "scott".emp e
   where cast(null as int) NOT IN (
     select cast(null as int)
@@ -2583,7 +2715,17 @@ select sal from "scott".emp e
 
 !ok
 !if (use_old_decorr) {
-EnumerableValues(tuples=[[]])
+EnumerableCalc(expr#0..5=[{inputs}], expr#6=[IS NULL($t3)], SAL=[$t1], $condition=[$t6])
+  EnumerableMergeJoin(condition=[=($2, $4)], joinType=[left])
+    EnumerableSort(sort0=[$2], dir0=[ASC])
+      EnumerableCalc(expr#0..7=[{inputs}], EMPNO=[$t0], SAL=[$t5], DEPTNO=[$t7])
+        EnumerableTableScan(table=[[scott, EMP]])
+    EnumerableCalc(expr#0..2=[{inputs}], expr#3=[1], expr#4=[<=($t2, $t3)], proj#0..2=[{exprs}], $condition=[$t4])
+      EnumerableSort(sort0=[$1], dir0=[ASC])
+        EnumerableCalc(expr#0..1=[{inputs}], expr#2=[false], cs=[$t2], DEPTNO=[$t0], rn=[$t1])
+          EnumerableWindow(window#0=[window(partition {0} rows between UNBOUNDED PRECEDING and CURRENT ROW aggs [ROW_NUMBER()])], constants=[[false]])
+            EnumerableCalc(expr#0..2=[{inputs}], DEPTNO=[$t0])
+              EnumerableTableScan(table=[[scott, DEPT]])
 !plan
 !}
 
@@ -2615,6 +2757,7 @@ EnumerableCalc(expr#0..5=[{inputs}], expr#6=[NOT($t3)], expr#7=[IS NOT NULL($t3)
 !}
 
 # Test filter null NOT IN literal correlated
+# Result validated with PostgreSQL and DuckDB
 select sal from "scott".emp e
   where cast(null as int) NOT IN (
     select 1
@@ -2627,11 +2770,22 @@ select sal from "scott".emp e
 
 !ok
 !if (use_old_decorr) {
-EnumerableValues(tuples=[[]])
+EnumerableCalc(expr#0..5=[{inputs}], expr#6=[IS NULL($t3)], SAL=[$t1], $condition=[$t6])
+  EnumerableMergeJoin(condition=[=($2, $4)], joinType=[left])
+    EnumerableSort(sort0=[$2], dir0=[ASC])
+      EnumerableCalc(expr#0..7=[{inputs}], EMPNO=[$t0], SAL=[$t5], DEPTNO=[$t7])
+        EnumerableTableScan(table=[[scott, EMP]])
+    EnumerableCalc(expr#0..2=[{inputs}], expr#3=[1], expr#4=[<=($t2, $t3)], proj#0..2=[{exprs}], $condition=[$t4])
+      EnumerableSort(sort0=[$1], dir0=[ASC])
+        EnumerableCalc(expr#0..1=[{inputs}], expr#2=[true], cs=[$t2], DEPTNO=[$t0], rn=[$t1])
+          EnumerableWindow(window#0=[window(partition {0} rows between UNBOUNDED PRECEDING and CURRENT ROW aggs [ROW_NUMBER()])], constants=[[true]])
+            EnumerableCalc(expr#0..2=[{inputs}], DEPTNO=[$t0])
+              EnumerableTableScan(table=[[scott, DEPT]])
 !plan
 !}
 
 # Test filter null NOT IN required correlated
+# Result validated with PostgreSQL and DuckDB
 select sal from "scott".emp e
   where cast(null as int) NOT IN (
     select deptno
@@ -2644,11 +2798,22 @@ select sal from "scott".emp e
 
 !ok
 !if (use_old_decorr) {
-EnumerableValues(tuples=[[]])
+EnumerableCalc(expr#0..5=[{inputs}], expr#6=[IS NULL($t3)], SAL=[$t1], $condition=[$t6])
+  EnumerableMergeJoin(condition=[=($2, $4)], joinType=[left])
+    EnumerableSort(sort0=[$2], dir0=[ASC])
+      EnumerableCalc(expr#0..7=[{inputs}], EMPNO=[$t0], SAL=[$t5], DEPTNO=[$t7])
+        EnumerableTableScan(table=[[scott, EMP]])
+    EnumerableCalc(expr#0..2=[{inputs}], expr#3=[1], expr#4=[<=($t2, $t3)], proj#0..2=[{exprs}], $condition=[$t4])
+      EnumerableSort(sort0=[$1], dir0=[ASC])
+        EnumerableCalc(expr#0..1=[{inputs}], expr#2=[true], cs=[$t2], DEPTNO=[$t0], rn=[$t1])
+          EnumerableWindow(window#0=[window(partition {0} rows between UNBOUNDED PRECEDING and CURRENT ROW aggs [ROW_NUMBER()])], constants=[[true]])
+            EnumerableCalc(expr#0..2=[{inputs}], DEPTNO=[$t0])
+              EnumerableTableScan(table=[[scott, DEPT]])
 !plan
 !}
 
 # Test filter null NOT IN nullable correlated
+# Result validated with PostgreSQL and DuckDB
 select sal from "scott".emp e
   where cast(null as int) NOT IN (
     select case when deptno > 0 then deptno else null end
@@ -2661,7 +2826,17 @@ select sal from "scott".emp e
 
 !ok
 !if (use_old_decorr) {
-EnumerableValues(tuples=[[]])
+EnumerableCalc(expr#0..5=[{inputs}], expr#6=[IS NULL($t3)], SAL=[$t1], $condition=[$t6])
+  EnumerableMergeJoin(condition=[=($2, $4)], joinType=[left])
+    EnumerableSort(sort0=[$2], dir0=[ASC])
+      EnumerableCalc(expr#0..7=[{inputs}], EMPNO=[$t0], SAL=[$t5], DEPTNO=[$t7])
+        EnumerableTableScan(table=[[scott, EMP]])
+    EnumerableCalc(expr#0..2=[{inputs}], expr#3=[1], expr#4=[<=($t2, $t3)], proj#0..2=[{exprs}], $condition=[$t4])
+      EnumerableSort(sort0=[$1], dir0=[ASC])
+        EnumerableCalc(expr#0..2=[{inputs}], cs=[$t1], DEPTNO=[$t0], rn=[$t2])
+          EnumerableWindow(window#0=[window(partition {0} order by [1 DESC] rows between UNBOUNDED PRECEDING and CURRENT ROW aggs [ROW_NUMBER()])])
+            EnumerableCalc(expr#0..2=[{inputs}], expr#3=[CAST($t0):INTEGER NOT NULL], expr#4=[0], expr#5=[>($t3, $t4)], expr#6=[null:TINYINT], expr#7=[CASE($t5, $t0, $t6)], expr#8=[IS NOT NULL($t7)], DEPTNO=[$t0], cs=[$t8])
+              EnumerableTableScan(table=[[scott, DEPT]])
 !plan
 !}
 
@@ -2742,6 +2917,7 @@ EnumerableCalc(expr#0..5=[{inputs}], expr#6=[NOT($t3)], expr#7=[IS NOT NULL($t3)
 !}
 
 # Test filter null IN required is unknown correlated
+# Result validated with PostgreSQL and DuckDB
 select sal from "scott".emp e
   where cast(null as int) IN (
     select deptno
@@ -2768,8 +2944,17 @@ select sal from "scott".emp e
 
 !ok
 !if (use_old_decorr) {
-EnumerableCalc(expr#0..7=[{inputs}], SAL=[$t5])
-  EnumerableTableScan(table=[[scott, EMP]])
+EnumerableCalc(expr#0..5=[{inputs}], expr#6=[null:BOOLEAN], expr#7=[IS NOT NULL($t3)], expr#8=[AND($t6, $t7)], expr#9=[IS NULL($t8)], SAL=[$t1], $condition=[$t9])
+  EnumerableMergeJoin(condition=[=($2, $4)], joinType=[left])
+    EnumerableSort(sort0=[$2], dir0=[ASC])
+      EnumerableCalc(expr#0..7=[{inputs}], EMPNO=[$t0], SAL=[$t5], DEPTNO=[$t7])
+        EnumerableTableScan(table=[[scott, EMP]])
+    EnumerableCalc(expr#0..2=[{inputs}], expr#3=[1], expr#4=[<=($t2, $t3)], proj#0..2=[{exprs}], $condition=[$t4])
+      EnumerableSort(sort0=[$1], dir0=[ASC])
+        EnumerableCalc(expr#0..1=[{inputs}], expr#2=[true], cs=[$t2], DEPTNO=[$t0], rn=[$t1])
+          EnumerableWindow(window#0=[window(partition {0} rows between UNBOUNDED PRECEDING and CURRENT ROW aggs [ROW_NUMBER()])], constants=[[true]])
+            EnumerableCalc(expr#0..2=[{inputs}], DEPTNO=[$t0])
+              EnumerableTableScan(table=[[scott, DEPT]])
 !plan
 !}
 
