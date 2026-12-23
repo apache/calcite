@@ -16,7 +16,11 @@
  */
 package org.apache.calcite.rel.rel2sql;
 
+import org.apache.calcite.DataContext;
 import org.apache.calcite.config.NullCollation;
+import org.apache.calcite.jdbc.CalciteConnection;
+import org.apache.calcite.linq4j.Enumerable;
+import org.apache.calcite.linq4j.Linq4j;
 import org.apache.calcite.plan.Contexts;
 import org.apache.calcite.plan.RelOptPlanner;
 import org.apache.calcite.plan.RelOptRule;
@@ -61,7 +65,9 @@ import org.apache.calcite.rex.RexNode;
 import org.apache.calcite.rex.RexSubQuery;
 import org.apache.calcite.runtime.FlatLists;
 import org.apache.calcite.runtime.Hook;
+import org.apache.calcite.schema.ScannableTable;
 import org.apache.calcite.schema.SchemaPlus;
+import org.apache.calcite.schema.impl.AbstractTable;
 import org.apache.calcite.sql.SqlCall;
 import org.apache.calcite.sql.SqlDialect;
 import org.apache.calcite.sql.SqlDialect.DatabaseProduct;
@@ -98,6 +104,7 @@ import org.apache.calcite.sql2rel.SqlRexConvertletTable;
 import org.apache.calcite.sql2rel.SqlToRelConverter;
 import org.apache.calcite.sql2rel.StandardConvertletTable;
 import org.apache.calcite.test.CalciteAssert;
+import org.apache.calcite.test.JdbcTest;
 import org.apache.calcite.test.MockSqlOperatorTable;
 import org.apache.calcite.test.RelBuilderTest;
 import org.apache.calcite.tools.FrameworkConfig;
@@ -124,8 +131,10 @@ import org.opentest4j.TestAbortedException;
 
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -137,14 +146,18 @@ import java.util.stream.IntStream;
 
 import static org.apache.calcite.test.Matchers.isLinux;
 
+import static org.hamcrest.CoreMatchers.hasItem;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.CoreMatchers.notNullValue;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.hasToString;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import static java.util.Objects.requireNonNull;
 
 /**
  * Tests for {@link RelToSqlConverter}.
@@ -12916,15 +12929,22 @@ class RelToSqlConverterTest {
         + "  SELECT MIN(D_INNER.DEPTNO)\n"
         + "  FROM DEPT D_INNER\n"
         + "  WHERE D_INNER.DEPTNO = E.DEPTNO)";
+    // The inner DEPT scan is aliased as "DEPT0" because the outer join already
+    // references "DEPT". Unqualified "DEPTNO" binds to "DEPT0" and
+    // "EMP"."DEPTNO" binds to the outer "EMP".
+    // Verified verbatim on PostgreSQL 17.12, DuckDB 1.5.6, HSQLDB 2.7.2, and
+    // H2 2.4.240 (and MySQL 8.4.13 with ANSI_QUOTES), returning 14 rows.
     final String expected = "SELECT \"EMP\".\"EMPNO\"\n"
         + "FROM \"SCOTT\".\"EMP\"\n"
         + "INNER JOIN \"SCOTT\".\"DEPT\" ON \"EMP\".\"DEPTNO\" = \"DEPT\".\"DEPTNO\""
         + " AND \"DEPT\".\"DEPTNO\" = (SELECT MIN(\"DEPTNO\")\n"
-        + "FROM \"SCOTT\".\"DEPT\"\nWHERE \"DEPTNO\" = \"EMP\".\"DEPTNO\")";
+        + "FROM \"SCOTT\".\"DEPT\" AS \"DEPT0\"\nWHERE \"DEPTNO\" = \"EMP\".\"DEPTNO\")";
     sql(sql)
         .schema(CalciteAssert.SchemaSpec.JDBC_SCOTT)
         .withCalcite()
         .ok(expected);
+    assertSameSqlResult(CalciteAssert.model(JdbcTest.SCOTT_MODEL),
+        sql, expected, 14);
   }
 
   /** Test case for
@@ -12997,14 +13017,26 @@ class RelToSqlConverterTest {
         projections,
         join.getRowType(),
         ImmutableSet.of());
+    // The inner DEPT scan is aliased as "DEPT0" so it does not shadow the
+    // outer "DEPT" in the join's correlation context.
+    // Verified verbatim on PostgreSQL 17.12, DuckDB 1.5.6, HSQLDB 2.7.2, and
+    // H2 2.4.240 (and MySQL 8.4.13 with ANSI_QUOTES), returning 14 rows.
     final String expected = "SELECT \"EMP\".\"EMPNO\", \"EMP\".\"ENAME\", \"EMP\".\"JOB\", \"EMP\""
         + ".\"MGR\", \"EMP\".\"HIREDATE\", \"EMP\".\"SAL\", \"EMP\".\"COMM\", \"EMP\".\"DEPTNO\", "
         + "\"DEPT\".\"DEPTNO\" AS \"DEPTNO0\", \"DEPT\".\"DNAME\", (SELECT \"LOC\"\n"
-        + "FROM \"scott\".\"DEPT\"\n"
+        + "FROM \"scott\".\"DEPT\" AS \"DEPT0\"\n"
         + "WHERE \"EMP\".\"DEPTNO\" = \"DEPTNO\") AS \"LOC\"\n"
         + "FROM \"scott\".\"EMP\"\n"
         + "INNER JOIN \"scott\".\"DEPT\" ON \"EMP\".\"DEPTNO\" = \"DEPT\".\"DEPTNO\"";
     assertThat(toSql(projectWithSubQuery), isLinux(expected));
+    // Validate and execute expected directly. Re-converting via sql(expected)
+    // attaches the correlation to the Project and hits a separate RelToSql
+    // issue (FROM (... INNER JOIN ...) AS "t" with ambiguous DEPTNO).
+    assertSameSqlResult(
+        CalciteAssert.that().with(CalciteAssert.SchemaSpec.SCOTT),
+        "SELECT e.*, d.deptno AS deptno0, d.dname, d.loc\n"
+            + "FROM emp AS e INNER JOIN dept AS d ON e.deptno = d.deptno",
+        expected, 14);
   }
 
   /** Fluid interface to run tests. */
@@ -14010,5 +14042,248 @@ class RelToSqlConverterTest {
     sql(query)
         .optimize(RuleSets.ofList(CoreRules.MINUS_TO_ANTI_JOIN), null)
         .ok(expected);
+  }
+
+  private static List<String> executeSorted(CalciteAssert.AssertQuery query) {
+    final List<String> rows = new ArrayList<>();
+    query.returns(rs -> {
+      try {
+        final String text = CalciteAssert.toString(rs);
+        if (!text.isEmpty()) {
+          Collections.addAll(rows, text.split("\n"));
+          Collections.sort(rows);
+        }
+      } catch (SQLException e) {
+        throw TestUtil.rethrow(e);
+      }
+    });
+    return rows;
+  }
+
+  private static List<String> assertSameSqlResult(
+      CalciteAssert.AssertThat scott, String originalSql,
+      String generatedSql, int expectedRowCount) {
+    final List<String> originalRows =
+        executeSorted(scott.query(originalSql));
+    assertThat(originalRows, hasSize(expectedRowCount));
+    assertThat(executeSorted(scott.query(generatedSql)), is(originalRows));
+    return originalRows;
+  }
+
+  /** In-memory {@code BONUS} table used when stock {@code SCOTT.BONUS} is
+   * empty, leaving the shared HSQLDB database untouched. */
+  private static class SeededBonusTable extends AbstractTable
+      implements ScannableTable {
+    @Override public RelDataType getRowType(RelDataTypeFactory typeFactory) {
+      return typeFactory.builder()
+          .add("ENAME", SqlTypeName.VARCHAR, 10).nullable(true)
+          .add("JOB", SqlTypeName.VARCHAR, 9).nullable(true)
+          .add("SAL", SqlTypeName.DECIMAL, 7, 2).nullable(true)
+          .add("COMM", SqlTypeName.DECIMAL, 7, 2).nullable(true)
+          .build();
+    }
+
+    @Override public Enumerable<@Nullable Object[]> scan(DataContext root) {
+      return Linq4j.asEnumerable(
+          ImmutableList.of(
+              new @Nullable Object[]{"SMITH", "CLERK", new BigDecimal("200.00"),
+                  new BigDecimal("50.00")},
+              new @Nullable Object[]{"KING", "PRESIDENT",
+                  new BigDecimal("500.00"), null},
+              new @Nullable Object[]{"ALLEN", "SALESMAN",
+                  new BigDecimal("100.00"), new BigDecimal("10.00")},
+              new @Nullable Object[]{"NOBODY", "CLERK",
+                  new BigDecimal("300.00"), new BigDecimal("0.00")}));
+    }
+  }
+
+  private static CalciteAssert.AssertThat scottWithSeededBonus() {
+    return CalciteAssert.that()
+        .with(CalciteAssert.SchemaSpec.SCOTT)
+        .with(connection -> {
+          final SchemaPlus root =
+              connection.unwrap(CalciteConnection.class).getRootSchema();
+          final SchemaPlus scott =
+              requireNonNull(root.subSchemas().get("scott"));
+          scott.add("BONUS", new SeededBonusTable());
+          return connection;
+        });
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8069">[CALCITE-8069]
+   * RelToSqlConverter should alias inner table when a JOIN ON sub-query shadows
+   * an outer table</a>. */
+  @Test void testCorrelatedSubQueryInJoinOnSelfTableLeft() {
+    final String query = "SELECT e.empno\n"
+        + "FROM emp AS e\n"
+        + "INNER JOIN dept AS d\n"
+        + "  ON e.deptno = d.deptno\n"
+        + "  AND EXISTS (\n"
+        + "    SELECT 1\n"
+        + "    FROM emp AS e2\n"
+        + "    WHERE e2.sal > e.sal\n"
+        + "  )";
+    // Aliasing the inner scan as "EMP0" prevents it from shadowing the outer
+    // "EMP", so unqualified "SAL" binds to "EMP0" and "EMP"."SAL" binds to
+    // the outer row. Without the alias, "SAL" > "EMP"."SAL" compares the inner
+    // row to itself and returns 0 rows.
+    // Verified verbatim on PostgreSQL 17.12, DuckDB 1.5.6, HSQLDB 2.7.2, and
+    // H2 2.4.240 (and MySQL 8.4.13 with ANSI_QUOTES): 13 rows vs. 0 unaliased.
+    final String expected = "SELECT \"EMP\".\"EMPNO\"\n"
+        + "FROM \"scott\".\"EMP\"\n"
+        + "INNER JOIN \"scott\".\"DEPT\" ON \"EMP\".\"DEPTNO\" = \"DEPT\".\"DEPTNO\""
+        + " AND EXISTS (SELECT *\n"
+        + "FROM \"scott\".\"EMP\" AS \"EMP0\"\n"
+        + "WHERE \"SAL\" > \"EMP\".\"SAL\")";
+    sql(query)
+        .schema(CalciteAssert.SchemaSpec.SCOTT)
+        .ok(expected);
+    sql(expected)
+        .schema(CalciteAssert.SchemaSpec.SCOTT)
+        .ok(expected);
+    assertSameSqlResult(
+        CalciteAssert.that().with(CalciteAssert.SchemaSpec.SCOTT),
+        query, expected, 13);
+  }
+
+  @Test void testCorrelatedSubQueryInJoinOnSelfTableRight() {
+    final String query = "SELECT e.empno\n"
+        + "FROM emp AS e\n"
+        + "INNER JOIN dept AS d\n"
+        + "  ON e.deptno = d.deptno\n"
+        + "  AND EXISTS (\n"
+        + "    SELECT 1\n"
+        + "    FROM dept AS d2\n"
+        + "    WHERE d2.deptno < d.deptno\n"
+        + "  )";
+    // Aliasing the inner scan as "DEPT0" prevents it from shadowing the outer
+    // "DEPT", so unqualified "DEPTNO" binds to "DEPT0" and "DEPT"."DEPTNO"
+    // binds to the outer row (excluding dept 10).
+    // Verified verbatim on PostgreSQL 17.12, DuckDB 1.5.6, HSQLDB 2.7.2, and
+    // H2 2.4.240 (and MySQL 8.4.13 with ANSI_QUOTES): 11 rows vs. 0 unaliased.
+    final String expected = "SELECT \"EMP\".\"EMPNO\"\n"
+        + "FROM \"scott\".\"EMP\"\n"
+        + "INNER JOIN \"scott\".\"DEPT\" ON \"EMP\".\"DEPTNO\" = \"DEPT\".\"DEPTNO\""
+        + " AND EXISTS (SELECT *\n"
+        + "FROM \"scott\".\"DEPT\" AS \"DEPT0\"\n"
+        + "WHERE \"DEPTNO\" < \"DEPT\".\"DEPTNO\")";
+    sql(query)
+        .schema(CalciteAssert.SchemaSpec.SCOTT)
+        .ok(expected);
+    sql(expected)
+        .schema(CalciteAssert.SchemaSpec.SCOTT)
+        .ok(expected);
+    assertSameSqlResult(
+        CalciteAssert.that().with(CalciteAssert.SchemaSpec.SCOTT),
+        query, expected, 11);
+  }
+
+  @Test void testCorrelatedScalarSubQueryInLeftJoinOnSelfTable() {
+    final String query = "SELECT e.empno, d.dname\n"
+        + "FROM emp AS e\n"
+        + "LEFT JOIN dept AS d\n"
+        + "  ON e.deptno = d.deptno\n"
+        + "  AND e.sal > (\n"
+        + "    SELECT AVG(e2.sal)\n"
+        + "    FROM emp AS e2\n"
+        + "    WHERE e2.deptno = e.deptno\n"
+        + "  )";
+    // Aliasing the inner scan as "EMP0" keeps "DEPTNO" bound to "EMP0" and
+    // "EMP"."DEPTNO" bound to the outer "EMP", computing the per-department
+    // average rather than the whole-table average.
+    // Verified verbatim on PostgreSQL 17.12, HSQLDB 2.7.2, and H2 2.4.240 (and
+    // MySQL 8.4.13 with ANSI_QUOTES): 14 rows matching the original query,
+    // differing from the unaliased query on 7499 (SALES vs. NULL) and 7782
+    // (NULL vs. ACCOUNTING). DuckDB 1.5.6 rejects subqueries in non-inner joins.
+    final String expected = "SELECT \"EMP\".\"EMPNO\", \"DEPT\".\"DNAME\"\n"
+        + "FROM \"scott\".\"EMP\"\n"
+        + "LEFT JOIN \"scott\".\"DEPT\" ON \"EMP\".\"DEPTNO\" = \"DEPT\".\"DEPTNO\""
+        + " AND \"EMP\".\"SAL\" > (SELECT AVG(\"SAL\")\n"
+        + "FROM \"scott\".\"EMP\" AS \"EMP0\"\n"
+        + "WHERE \"DEPTNO\" = \"EMP\".\"DEPTNO\")";
+    sql(query)
+        .schema(CalciteAssert.SchemaSpec.SCOTT)
+        .ok(expected);
+    sql(expected)
+        .schema(CalciteAssert.SchemaSpec.SCOTT)
+        .ok(expected);
+    final List<String> rows =
+        assertSameSqlResult(
+            CalciteAssert.that().with(CalciteAssert.SchemaSpec.SCOTT),
+            query, expected, 14);
+    // ALLEN (7499, 1600) beats dept 30 avg (1566.67) but not overall avg
+    // (2073.21). CLARK (7782, 2450) is the reverse against dept 10 (2916.67).
+    assertThat(rows, hasItem("EMPNO=7499; DNAME=SALES"));
+    assertThat(rows, hasItem("EMPNO=7782; DNAME=null"));
+  }
+
+  @Test void testCorrelatedSubQueryInNestedJoinOnSelfTable() {
+    final String query = "SELECT e.empno\n"
+        + "FROM emp AS e\n"
+        + "INNER JOIN dept AS d ON e.deptno = d.deptno\n"
+        + "INNER JOIN bonus AS b\n"
+        + "  ON e.ename = b.ename\n"
+        + "  AND EXISTS (\n"
+        + "    SELECT 1\n"
+        + "    FROM emp AS e2\n"
+        + "    WHERE e2.sal > e.sal\n"
+        + "  )";
+    // "EMP" lives inside the nested left join, so the inner scan still needs
+    // "EMP0" to keep "SAL" bound to "EMP0" and "EMP"."SAL" bound to the outer
+    // "EMP".
+    // Verified verbatim on PostgreSQL 17.12, DuckDB 1.5.6, HSQLDB 2.7.2, and
+    // H2 2.4.240 (and MySQL 8.4.13 with ANSI_QUOTES): 0 rows on empty BONUS,
+    // and 2 rows (7369, 7499) vs. 0 unaliased on the seeded BONUS rows above.
+    final String expected = "SELECT \"EMP\".\"EMPNO\"\n"
+        + "FROM \"scott\".\"EMP\"\n"
+        + "INNER JOIN \"scott\".\"DEPT\" ON \"EMP\".\"DEPTNO\" = \"DEPT\".\"DEPTNO\"\n"
+        + "INNER JOIN \"scott\".\"BONUS\" ON \"EMP\".\"ENAME\" = \"BONUS\".\"ENAME\""
+        + " AND EXISTS (SELECT *\n"
+        + "FROM \"scott\".\"EMP\" AS \"EMP0\"\n"
+        + "WHERE \"SAL\" > \"EMP\".\"SAL\")";
+    sql(query)
+        .schema(CalciteAssert.SchemaSpec.SCOTT)
+        .ok(expected);
+    sql(expected)
+        .schema(CalciteAssert.SchemaSpec.SCOTT)
+        .ok(expected);
+    final List<String> rows =
+        assertSameSqlResult(scottWithSeededBonus(), query, expected, 2);
+    assertThat(rows, is(ImmutableList.of("EMPNO=7369", "EMPNO=7499")));
+  }
+
+  @Test void testCorrelatedSubQueryInJoinOnNonConflictingTable() {
+    final String query = "SELECT e.empno\n"
+        + "FROM emp AS e\n"
+        + "INNER JOIN dept AS d\n"
+        + "  ON e.deptno = d.deptno\n"
+        + "  AND EXISTS (\n"
+        + "    SELECT 1\n"
+        + "    FROM bonus AS b\n"
+        + "    WHERE b.ename = e.ename\n"
+        + "  )";
+    // "BONUS" does not appear in the outer join, so no alias is added.
+    // Unqualified "ENAME" binds to inner "BONUS" and "EMP"."ENAME" binds to
+    // outer "EMP".
+    // Verified verbatim on PostgreSQL 17.12, DuckDB 1.5.6, HSQLDB 2.7.2, and
+    // H2 2.4.240 (and MySQL 8.4.13 with ANSI_QUOTES): 0 rows on empty BONUS,
+    // and 3 rows (7369, 7499, 7839) on the seeded BONUS rows above.
+    final String expected = "SELECT \"EMP\".\"EMPNO\"\n"
+        + "FROM \"scott\".\"EMP\"\n"
+        + "INNER JOIN \"scott\".\"DEPT\" ON \"EMP\".\"DEPTNO\" = \"DEPT\".\"DEPTNO\""
+        + " AND EXISTS (SELECT *\n"
+        + "FROM \"scott\".\"BONUS\"\n"
+        + "WHERE \"ENAME\" = \"EMP\".\"ENAME\")";
+    sql(query)
+        .schema(CalciteAssert.SchemaSpec.SCOTT)
+        .ok(expected);
+    sql(expected)
+        .schema(CalciteAssert.SchemaSpec.SCOTT)
+        .ok(expected);
+    final List<String> rows =
+        assertSameSqlResult(scottWithSeededBonus(), query, expected, 3);
+    assertThat(rows,
+        is(ImmutableList.of("EMPNO=7369", "EMPNO=7499", "EMPNO=7839")));
   }
 }

@@ -145,7 +145,6 @@ import java.util.UUID;
 import java.util.function.Function;
 import java.util.function.IntFunction;
 import java.util.function.Predicate;
-import java.util.stream.Collectors;
 
 import static com.google.common.collect.ImmutableList.toImmutableList;
 
@@ -2615,17 +2614,23 @@ public abstract class SqlImplementor {
       if (neededAlias == null) {
         return false;
       }
-      SqlIdentifier identifier = (SqlIdentifier) node;
-      List<AliasContext> aliasContexts =
-          correlTableMap.values().stream()
-              .filter(context -> context instanceof AliasContext)
-              .map(context -> (AliasContext) context)
-              .collect(Collectors.toList());
-
-      for (AliasContext aliasContext : aliasContexts) {
-        if (aliasContext.aliases.containsKey(Util.last(identifier.names))) {
+      final String tableAlias = Util.last(((SqlIdentifier) node).names);
+      for (Context context : correlTableMap.values()) {
+        if (containsAlias(context, tableAlias)) {
           return true;
         }
+      }
+      return false;
+    }
+
+    private boolean containsAlias(Context context, String alias) {
+      if (context instanceof AliasContext) {
+        return ((AliasContext) context).aliases.containsKey(alias);
+      }
+      if (context instanceof JoinContext) {
+        final JoinContext joinContext = (JoinContext) context;
+        return containsAlias(joinContext.leftContext, alias)
+            || containsAlias(joinContext.rightContext, alias);
       }
       return false;
     }
