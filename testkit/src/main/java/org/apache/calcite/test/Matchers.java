@@ -50,6 +50,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Function;
+import java.util.regex.MatchResult;
 import java.util.regex.Pattern;
 import java.util.stream.StreamSupport;
 
@@ -62,12 +63,19 @@ import static org.hamcrest.CoreMatchers.equalTo;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.Matchers.closeTo;
 
+import static java.lang.Double.parseDouble;
+
 /**
  * Matchers for testing SQL queries.
  */
 public class Matchers {
 
   private static final Pattern PATTERN = Pattern.compile(", id = [0-9]+");
+
+  /** Matches a number that has a decimal point, such as {@code 0.5} or
+   * {@code 7.0E16}. */
+  private static final Pattern DECIMAL_PATTERN =
+      Pattern.compile("[0-9]+\\.[0-9]+(?:E-?[0-9]+)?");
 
   /** A small positive value. */
   public static final double EPSILON = 1.0e-5;
@@ -366,6 +374,57 @@ public class Matchers {
   @API(since = "1.22", status = API.Status.EXPERIMENTAL)
   public static Matcher<String> containsWithoutNodeIds(String value) {
     return compose(StringContains.containsString(value), Matchers::trimNodeIds);
+  }
+
+  /**
+   * Creates a matcher that matches a string that contains {@code value}, but
+   * compares the numbers that have a decimal point as numbers.
+   *
+   * <p>Use it for a plan with costs. The text of a {@code double} depends on the
+   * JDK: {@link Double#toString(double)} gives {@code 7.0048032234040472E16}
+   * before JDK 19, and {@code 7.004803223404047E16} from JDK 19.
+   *
+   * @param value   Expected string
+   * @param epsilon Maximum relative difference between two numbers
+   */
+  public static Matcher<String> containsWithEpsilon(String value, double epsilon) {
+    // Build a regular expression that has a group in place of each number
+    final List<Double> numbers = new ArrayList<>();
+    final StringBuilder regex = new StringBuilder();
+    final java.util.regex.Matcher m = DECIMAL_PATTERN.matcher(value);
+    int end = 0;
+    while (m.find()) {
+      regex.append(Pattern.quote(value.substring(end, m.start())))
+          .append('(').append(DECIMAL_PATTERN).append(')');
+      numbers.add(parseDouble(castNonNull(m.group())));
+      end = m.end();
+    }
+    regex.append(Pattern.quote(value.substring(end)));
+    final Pattern pattern = Pattern.compile(regex.toString());
+
+    return new CustomTypeSafeMatcher<String>("a string containing \"" + value
+        + "\", with numbers within a relative difference of " + epsilon) {
+      @Override protected boolean matchesSafely(String s) {
+        final java.util.regex.Matcher m = pattern.matcher(s);
+        while (m.find()) {
+          if (numbersAreClose(m)) {
+            return true;
+          }
+        }
+        return false;
+      }
+
+      private boolean numbersAreClose(MatchResult r) {
+        for (int i = 0; i < numbers.size(); i++) {
+          final double expected = numbers.get(i);
+          final double actual = parseDouble(castNonNull(r.group(i + 1)));
+          if (Math.abs(actual - expected) > epsilon * Math.abs(expected)) {
+            return false;
+          }
+        }
+        return true;
+      }
+    };
   }
 
   /**
