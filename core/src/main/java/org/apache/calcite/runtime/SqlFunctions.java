@@ -64,7 +64,6 @@ import org.apache.commons.codec.binary.Hex;
 import org.apache.commons.codec.digest.DigestUtils;
 import org.apache.commons.codec.language.Soundex;
 import org.apache.commons.math3.util.CombinatoricsUtils;
-import org.apache.commons.text.StringEscapeUtils;
 import org.apache.commons.text.similarity.LevenshteinDistance;
 
 import com.google.common.base.Splitter;
@@ -636,14 +635,12 @@ public class SqlFunctions {
       return position <= value.length();
     }
 
-    /** Preprocesses double-backslash-based indexing for capturing groups into
+    /** Preprocesses backslash-based indexing for capturing groups into
      * $-based indices recognized by java regex, throws an error for invalid escapes. */
     public static String replaceNonDollarIndexedString(String replacement) {
       // Explicitly escaping any $ symbols coming from input
       // to ignore them from being considered as capturing group index
-      String indexedReplacement =
-          replacement.replace("\\\\", "\\")
-              .replace("$", "\\$");
+      String indexedReplacement = replacement.replace("$", "\\$");
 
       // Check each occurrence of escaped chars, convert '\<n>' integers into '$<n>' indices,
       // keep occurrences of '\\' and '\$', throw an error for any other invalid escapes
@@ -1206,12 +1203,19 @@ public class SqlFunctions {
 
   /** SQL <code>CONTAINS_SUBSTR(expr, substr)</code> operator. */
   public static boolean containsSubstr(Object expr, String substr) {
-    expr = normalize(expr.toString());
+    final String s = expr.toString();
     substr = normalize(substr);
-    if (Boolean.TRUE.equals(JsonFunctions.isJsonObject(expr.toString()))) {
-      return containsSubstr(expr.toString(), substr, "JSON_VALUES");
+    if (Boolean.TRUE.equals(JsonFunctions.isJsonObject(s))) {
+      // Normalize the values, not the JSON text, which may contain escapes
+      final Map<?, ?> map = (Map<?, ?>) requireNonNull(JsonFunctions.dejsonize(s));
+      for (Object value : map.values()) {
+        if (value instanceof String && normalize((String) value).equals(substr)) {
+          return true;
+        }
+      }
+      return false;
     }
-    return ((String) expr).contains(substr);
+    return normalize(s).contains(substr);
   }
 
   /** SQL <code>CONTAINS_SUBSTR(boolean, substr)</code> operator. */
@@ -1232,7 +1236,6 @@ public class SqlFunctions {
   /** Helper for CONTAINS_SUBSTR. */
   private static String normalize(String s) {
     // Before values are compared, should be case folded and normalized using NFKC normalization
-    s = StringEscapeUtils.unescapeJava(s);
     s = Normalizer.normalize(s, Normalizer.Form.NFKC);
     s = lower(s);
     return s;

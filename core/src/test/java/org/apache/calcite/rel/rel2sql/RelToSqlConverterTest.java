@@ -16,6 +16,7 @@
  */
 package org.apache.calcite.rel.rel2sql;
 
+import org.apache.calcite.config.Lex;
 import org.apache.calcite.config.NullCollation;
 import org.apache.calcite.plan.Contexts;
 import org.apache.calcite.plan.RelOptPlanner;
@@ -65,6 +66,7 @@ import org.apache.calcite.schema.SchemaPlus;
 import org.apache.calcite.sql.SqlCall;
 import org.apache.calcite.sql.SqlDialect;
 import org.apache.calcite.sql.SqlDialect.DatabaseProduct;
+import org.apache.calcite.sql.SqlLiteral;
 import org.apache.calcite.sql.SqlNode;
 import org.apache.calcite.sql.SqlSelect;
 import org.apache.calcite.sql.SqlWriter;
@@ -87,6 +89,7 @@ import org.apache.calcite.sql.dialect.StarRocksSqlDialect;
 import org.apache.calcite.sql.fun.SqlBetweenOperator;
 import org.apache.calcite.sql.fun.SqlLibrary;
 import org.apache.calcite.sql.fun.SqlStdOperatorTable;
+import org.apache.calcite.sql.parser.SqlParseException;
 import org.apache.calcite.sql.parser.SqlParser;
 import org.apache.calcite.sql.type.SqlTypeFactoryImpl;
 import org.apache.calcite.sql.type.SqlTypeName;
@@ -10333,6 +10336,27 @@ class RelToSqlConverterTest {
       assertThat(dialect.quoteStringLiteral("x\\\\"),
           escapesBackslash ? is("'x\\\\\\\\'") : is("'x\\\\'"));
     });
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7921">[CALCITE-7921]
+   * BigQuery string literals should decode backslash escape sequences</a>.
+   *
+   * <p>A BigQuery quoted literal cannot contain a line break, and the literal
+   * that is generated must have the original value when it is parsed. */
+  @Test void testBigQueryStringLiteralRoundTrip() throws SqlParseException {
+    final SqlDialect dialect = DatabaseProduct.BIG_QUERY.getDialect();
+    assertThat(dialect.quoteStringLiteral("a\nb\r\n"), is("'a\\nb\\r\\n'"));
+    assertThat(dialect.quoteStringLiteral("a\\n"), is("'a\\\\n'"));
+    final SqlParser.Config config =
+        SqlParser.config().withLex(Lex.BIG_QUERY);
+    for (String value
+        : new String[] {"a\nb\r\n", "a\\nb", "\\", "\\'\"`", "\t\u0007\u00e9"}) {
+      final String sql = dialect.quoteStringLiteral(value);
+      final SqlNode node = SqlParser.create(sql, config).parseExpression();
+      assertThat(((SqlLiteral) node).getValueAs(String.class), is(value));
+      assertThat(node.toSqlString(dialect).getSql(), is(sql));
+    }
   }
 
   /** BigQuery applies the same backslash escape sequences inside

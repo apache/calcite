@@ -75,6 +75,7 @@ import java.util.Random;
 import java.util.SortedSet;
 import java.util.function.Consumer;
 import java.util.function.UnaryOperator;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import static org.apache.calcite.util.Static.RESOURCE;
@@ -6232,6 +6233,78 @@ public class SqlParserTest {
             + "Encountered: \"\\\\\\\\\" \\(92\\), after : \"\".*")
         .withDialect(BIG_QUERY)
         .node(isCharLiteral("Let's call the dog \"Elvis\"!"));
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7921">[CALCITE-7921]
+   * BigQuery string literals should decode backslash escape sequences</a>. */
+  @Test void testBigQueryStringEscapes() {
+    checkBigQueryString("a\\nb", "a\nb");
+    checkBigQueryString("a\\\\b", "a\\b");
+    checkBigQueryString("\\a\\b\\f\\n\\r\\t\\v", "\u0007\b\f\n\r\t\u000B");
+    checkBigQueryString("\\\\ \\? \\\" \\' \\`", "\\ ? \" ' `");
+    checkBigQueryString("\\101\\0601\\377", "A01\u00ff");
+    checkBigQueryString("\\x41\\X4a1", "AJ1");
+    checkBigQueryString("\\u00e91\\U0001F6001", "\u00e91\uD83D\uDE001");
+    checkBigQueryString("\\U0010FFFF", "\uDBFF\uDFFF");
+    // An escaped backslash does not start another escape sequence
+    checkBigQueryString("\\\\n\\\\\\n\\\\u0041", "\\n\\\n\\u0041");
+    checkBigQueryString("\\\\", "\\");
+    checkBigQueryString("", "");
+
+    // Not an escape sequence
+    checkBigQueryStringFails("a\\qb", "\\q");
+    checkBigQueryStringFails("\\N", "\\N");
+    checkBigQueryStringFails("\\%", "\\%");
+    checkBigQueryStringFails("\\\n", "\\\n");
+    // Wrong number of digits, or a bad digit
+    checkBigQueryStringFails("\\0", "\\0");
+    checkBigQueryStringFails("\\18", "\\1");
+    checkBigQueryStringFails("\\400", "\\4");
+    checkBigQueryStringFails("\\x4", "\\x4");
+    checkBigQueryStringFails("\\xg1", "\\x");
+    checkBigQueryStringFails("\\u004", "\\u004");
+    checkBigQueryStringFails("\\U0001F60", "\\U0001F60");
+    // Surrogates, and values that are not code points
+    checkBigQueryStringFails("\\ud83d", "\\ud83d");
+    checkBigQueryStringFails("\\U0000DFFF", "\\U0000DFFF");
+    checkBigQueryStringFails("\\U00110000", "\\U00110000");
+    checkBigQueryStringFails("\\UFFFFFFFF", "\\UFFFFFFFF");
+
+    // Literals that have a type prefix
+    sql("select date '2020-01-\\x30\\061'")
+        .withDialect(BIG_QUERY)
+        .ok("SELECT DATE '2020-01-01'");
+    sql("select date ^\"2020-01-\\q\"^")
+        .withDialect(BIG_QUERY)
+        .fails("Illegal escape sequence '\\\\q' in string literal");
+
+    // Other dialects are not affected
+    sql("select 'a\\nb'")
+        .withDialect(MYSQL)
+        .node(isCharLiteral("a\\nb"));
+  }
+
+  /** Checks the value of a BigQuery literal with a given body, in single and
+   * double quotes. */
+  private void checkBigQueryString(String body, String expected) {
+    sql("select '" + body + "'")
+        .withDialect(BIG_QUERY)
+        .node(isCharLiteral(expected));
+    sql("select \"" + body + "\"")
+        .withDialect(BIG_QUERY)
+        .node(isCharLiteral(expected));
+  }
+
+  private void checkBigQueryStringFails(String body, String sequence) {
+    final String message =
+        Pattern.quote("Illegal escape sequence '" + sequence + "' in string literal");
+    sql("select ^'" + body + "'^")
+        .withDialect(BIG_QUERY)
+        .fails(message);
+    sql("select ^\"" + body + "\"^")
+        .withDialect(BIG_QUERY)
+        .fails(message);
   }
 
   private static Matcher<SqlNode> isCharLiteral(String s) {

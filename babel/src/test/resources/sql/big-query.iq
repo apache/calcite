@@ -1086,7 +1086,7 @@ SELECT (19 % 19) as result;
 
 SELECT
   email,
-  REGEXP_CONTAINS(email, '@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+') AS is_valid
+  REGEXP_CONTAINS(email, '@[a-zA-Z0-9-]+\\.[a-zA-Z0-9-.]+') AS is_valid
 FROM
   (SELECT
     ARRAY['foo@example.com', 'bar@example.org', 'www.example.net']
@@ -1105,9 +1105,9 @@ FROM
 
 SELECT
   email,
-  REGEXP_CONTAINS(email, '^([\w.+-]+@foo\.com|[\w.+-]+@bar\.org)\s*$')
+  REGEXP_CONTAINS(email, '^([\\w.+-]+@foo\\.com|[\\w.+-]+@bar\\.org)\\s*$')
     AS valid_email_address,
-  REGEXP_CONTAINS(email, '^[\w.+-]+@foo\.com|[\w.+-]+@bar\.org\s*$')
+  REGEXP_CONTAINS(email, '^[\\w.+-]+@foo\\.com|[\\w.+-]+@bar\\.org\\s*$')
     AS without_parentheses
 FROM
   (SELECT
@@ -1215,8 +1215,8 @@ position, occurrence) AS regexp_value FROM example;
 | Hello Helloo and Hellooo | H?ello+ |        3 |          1 | Helloo       |
 | Hello Helloo and Hellooo | H?ello+ |        3 |          2 | Hellooo      |
 | Hello Helloo and Hellooo | H?ello+ |        3 |          3 |              |
-| cats&dogs&rabbits        | \\w+&   |        1 |          2 |              |
-| cats&dogs&rabbits        | \\w+&   |        2 |          3 |              |
+| cats&dogs&rabbits        | \w+&    |        1 |          2 | dogs&        |
+| cats&dogs&rabbits        | \w+&    |        2 |          3 |              |
 +--------------------------+---------+----------+------------+--------------+
 (11 rows)
 
@@ -1535,6 +1535,18 @@ SELECT REGEXP_REPLACE("# Heading", "^# ([a-zA-Z0-9\\s]+$)", "<h1>\\1</h1>");
 +------------------+
 | <h1>Heading</h1> |
 +------------------+
+(1 row)
+
+!ok
+
+# An escaped backslash in the replacement is a literal backslash
+SELECT REGEXP_REPLACE('abc', '(b)', '\\\\') AS a,
+  REGEXP_REPLACE('abc', '(b)', '\\\\1') AS b;
++-----+------+
+| a   | b    |
++-----+------+
+| a\c | a\1c |
++-----+------+
 (1 row)
 
 !ok
@@ -2157,12 +2169,30 @@ SELECT CONTAINS_SUBSTR('the red house', 'blue') AS result;
 
 !ok
 
-SELECT '\u2168 day' AS a, 'IX' AS b, CONTAINS_SUBSTR('\u2168', 'IX') AS result;
-+------------+----+--------+
-| a          | b  | result |
-+------------+----+--------+
-| \u2168 day | IX | true   |
-+------------+----+--------+
+# BigQuery's example uses Roman numeral nine, but that character does not exist
+# in Calcite's default character set.
+SELECT CONTAINS_SUBSTR('\u2168', 'IX') AS result;
+Failed to encode 'Ⅸ' in character set 'ISO-8859-1'
+!error
+
+SELECT '\u00b2 day' AS a, '2' AS b, CONTAINS_SUBSTR('\u00b2', '2') AS result;
++-------+---+--------+
+| a     | b | result |
++-------+---+--------+
+| ² day | 2 | true   |
++-------+---+--------+
+(1 row)
+
+!ok
+
+# A backslash in a value does not start an escape sequence
+SELECT CONTAINS_SUBSTR('C:\\temp', 'TEMP') AS a,
+  CONTAINS_SUBSTR('C:\\users', '\\Users') AS b;
++------+------+
+| a    | b    |
++------+------+
+| true | true |
++------+------+
 (1 row)
 
 !ok
