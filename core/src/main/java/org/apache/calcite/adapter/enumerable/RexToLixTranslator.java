@@ -473,7 +473,13 @@ public class RexToLixTranslator implements RexVisitor<RexToLixTranslator.Result>
       final RelDataType targetDataType = targetType.getComponentType();
       assert sourceDataType != null;
       assert targetDataType != null;
-      final Type sourceComponentClass = typeFactory.getJavaClass(sourceDataType);
+      // A ROW value is represented as Object[] at runtime, not as the synthetic
+      // record class that getJavaClass returns for a struct type.
+      final Type sourceComponentClass =
+          sourceDataType.isStruct()
+              ? Object[].class
+              : typeFactory.getJavaClass(sourceDataType);
+
       final ParameterExpression parameter =
           Expressions.parameter(sourceComponentClass, "root");
       // A NULL component type maps to java.lang.Void. Such elements are always null,
