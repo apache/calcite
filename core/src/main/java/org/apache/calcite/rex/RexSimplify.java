@@ -749,9 +749,26 @@ public class RexSimplify {
     return canCompare(Arrays.asList(values));
   }
 
-  /** Returns whether two constants have different values. Returns false if
-   * the runtime decides whether they are equal, as for -0.0 and 0.0, because
-   * floating-point values do not have a total order. */
+  /** Returns whether two constants of the same type are known to be different,
+   * so that no value can be equal to both.
+   *
+   * <p>A result of false does not mean that the constants are equal. It means
+   * that they are equal, or that RexSimplify does not know, because
+   * {@link #canCompare} rejects their values:
+   *
+   * <table>
+   * <caption>Results for two constants</caption>
+   * <tr><th>Constants</th><th>Result</th><th>Reason</th></tr>
+   * <tr><td>1.0E0, 2.0E0</td><td>true</td><td>different</td></tr>
+   * <tr><td>1.0E0, 1.0E0</td><td>false</td><td>equal</td></tr>
+   * <tr><td>-0.0E0, 0.0E0</td><td>false</td>
+   *   <td>not known: the runtime decides whether they are equal</td></tr>
+   * <tr><td>1 (a BigDecimal), 2.0E0 (a Double)</td><td>false</td>
+   *   <td>not known: the values have different classes</td></tr>
+   * </table>
+   *
+   * <p>To check that two constants are equal, use
+   * {@link #constantsEquivalent}. */
   private static boolean constantsDiffer(RexNode node1, RexNode node2) {
     if (constantsEquivalent(node1, node2)) {
       return false;
@@ -1075,6 +1092,13 @@ public class RexSimplify {
       final RexNode ref = call2.operands.get(0);
       final RexLiteral literal = (RexLiteral) call2.operands.get(1);
       final Sarg sarg = literal.getValueAs(Sarg.class);
+      if (containsApproximate(ref.getType())) {
+        // The complement of a Sarg contains all the values that the Sarg does
+        // not contain only if the values have a total order. For example, if x
+        // is NaN, NOT (x BETWEEN 1 AND 2) can be TRUE, but its complement
+        // (x < 1 OR x > 2) FALSE.
+        break;
+      }
       return simplifySearch(
           call2.clone(call2.type,
               ImmutableList.of(ref,
@@ -1130,6 +1154,21 @@ public class RexSimplify {
     case NOT_IN:
       // do not try to negate
       break;
+
+    case LESS_THAN:
+    case LESS_THAN_OR_EQUAL:
+    case GREATER_THAN:
+    case GREATER_THAN_OR_EQUAL:
+      if (((RexCall) a).getOperands().stream()
+          .anyMatch(operand -> containsApproximate(operand.getType()))) {
+        // NOT (x < y) ==> x >= y is correct only if the values have a total
+        // order, so that one of x < y and x >= y is TRUE. For example, if x is
+        // NaN, both can be FALSE; then NOT (x < y) is TRUE.
+        // "=" and "<>" do not need this check: "<>" is the negation of "=" for
+        // all values.
+        break;
+      }
+      // fall through
 
     default:
       final SqlKind negateKind = a.getKind().negate();
@@ -2210,9 +2249,13 @@ public class RexSimplify {
           // it is not satisfiable
           return rexBuilder.makeLiteral(false);
         }
-        // Otherwise we can remove the term, as we already know that
-        // the expression is equal to two constants
-        terms.remove(ref2.right);
+        // Example #1: x and y are equal to the same constant, so x=y adds
+        // nothing. This needs constantsEquivalent; !constantsDiffer is not
+        // enough, because it is also true if it is not known whether the
+        // constants are equal. Then x=y can be FALSE, and it must stay.
+        if (constantsEquivalent(constant1, constant2)) {
+          terms.remove(ref2.right);
+        }
       }
     }
     // If one of the not-disjunctions is a disjunction that is wholly
@@ -3666,7 +3709,12 @@ public class RexSimplify {
    * example, under IEEE comparison NaN is not ordered with any value, not even
    * with itself, and -0.0 = 0.0 is TRUE, but {@code compareTo} orders -0.0
    * below 0.0. So the values must not contain a NaN, or zeros of both
-   * signs. */
+   * signs.
+   *
+   * <p>This class checks only the constants. In "x &lt; 1 OR x &gt;= 1" the
+   * constants can be ordered, but x can still be NaN, and then both
+   * comparisons can be FALSE. Code that assumes that one of them is TRUE must
+   * also check the type of x with {@link #containsApproximate}. */
   static class ComparableValues {
     private @Nullable Class<?> valueClass;
     private boolean positiveZero;
@@ -3848,7 +3896,7 @@ public class RexSimplify {
      * @param kind the kind of comparison operator
      * @param literal the literal operand of the comparison
      * @param newTerms the list to which the Sarg is added if accepted
-     * @return false if the literal operand is null, true otherwise
+     * @return whether the comparison was converted to a Sarg
      */
     private boolean accept2b(SqlParserPos pos, RexNode e, SqlKind kind,
         RexLiteral literal, List<RexNode> newTerms) {
@@ -3856,6 +3904,14 @@ public class RexSimplify {
         // Cannot include expressions 'x > NULL' in a Sarg. Comparing to a NULL
         // literal is a daft thing to do, because it always returns UNKNOWN. It
         // is better handled by other simplifications.
+        return false;
+      }
+      if (containsApproximate(e.getType())) {
+        // A Sarg is a set of ranges, which describes the values of e only if
+        // they have a total order. For example, the ranges of "e < 1 OR e >= 1"
+        // cover all values, so the Sarg is TRUE; but if e is NaN, both
+        // comparisons can be FALSE. The check of the bounds below does not find
+        // this problem, because the NaN is a value of e, not a bound.
         return false;
       }
       final Comparable value =

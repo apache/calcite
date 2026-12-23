@@ -2508,10 +2508,38 @@ class RexProgramTest extends RexProgramTestBase {
         RelOptPredicateList.of(rexBuilder, ImmutableList.of(eq(x, zero)));
     checkSimplifyFilter(ne(x, negZero), predicates, "<>($0, -0.0E0)");
 
-    // Other floating-point values are still combined
+    // Comparisons of other literals do not depend on the runtime
     checkSimplify(lt(zero, one), "true");
-    checkSimplify(and(gt(x, zero), lt(x, one)),
-        "SEARCH($0, Sarg[(0.0E0:DOUBLE..1.0E0:DOUBLE)]:DOUBLE)");
+
+    // "x = y" is redundant only if x and y are equal to the same constant. The
+    // values of 1 (a BigDecimal) and 2.0E0 (a Double) cannot be compared, and
+    // the runtime decides whether -0.0 = 0.0, so "x = y" must stay.
+    final RexNode y = input(tDouble(true), 1);
+    final RexNode two = literal(2d);
+    final RexNode exactOne =
+        rexBuilder.makeExactLiteral(BigDecimal.ONE, tDouble());
+    checkSimplifyUnchanged(and(eq(x, exactOne), eq(y, two), eq(x, y)));
+    checkSimplifyUnchanged(and(eq(x, negZero), eq(y, zero), eq(x, y)));
+    checkSimplifyFilter(and(eq(x, one), eq(y, one), eq(x, y)),
+        "AND(=($0, 1.0E0), =($1, 1.0E0))");
+    checkSimplifyFilter(and(eq(x, one), eq(y, two), eq(x, y)), "false");
+
+    // If x is NaN, "NOT (x < y)" can be TRUE when "x >= y" is FALSE
+    checkSimplifyUnchanged(not(lt(x, y)));
+    checkSimplifyUnchanged(not(lt(x, x)));
+    checkSimplifyUnchanged(not(lt(nan, one)));
+    checkSimplifyUnchanged(not(rexBuilder.makeBetween(x, one, two)));
+    checkSimplify(not(and(ge(x, one), le(x, two))),
+        "OR(NOT(>=($0, 1.0E0)), NOT(<=($0, 2.0E0)))");
+    // "<>" is the negation of "=" for all values, including NaN
+    checkSimplify(not(eq(x, y)), "<>($0, $1)");
+    checkSimplify(not(ne(x, y)), "=($0, $1)");
+
+    // If x is NaN, "x < 1" and "x >= 1" can both be FALSE, so these terms do
+    // not cover all the values of x, and "x < 1 OR x > 1" is not "x <> 1"
+    checkSimplifyUnchanged(or(lt(x, one), ge(x, one)));
+    checkSimplifyUnchanged(or(lt(x, one), gt(x, one)));
+    checkSimplifyUnchanged(and(gt(x, zero), lt(x, one)));
   }
 
   /** Test case for
