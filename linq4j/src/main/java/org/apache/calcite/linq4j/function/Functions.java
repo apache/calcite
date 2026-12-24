@@ -35,6 +35,8 @@ import java.util.Objects;
 import java.util.RandomAccess;
 import java.util.function.IntFunction;
 
+import static java.util.Objects.requireNonNull;
+
 /**
  * Utilities relating to functions.
  */
@@ -81,6 +83,11 @@ public abstract class Functions {
 
   private static final EqualityComparer<@Nullable Object> DEEP_COMPARER =
       new DeepEqualityComparer();
+
+  /** Number of entries that {@link #mapDeepEquals} lets the search for the
+   * partner of an entry pass over: on average for each entry, before it
+   * tries to hash the keys; and among the keys of one hash code, after. */
+  private static final int MAP_SCAN_LIMIT = 8;
 
   private static final Function1 CONSTANT_NULL_FUNCTION1 =
       (Function1<Object, @Nullable Object>) s -> null;
@@ -574,30 +581,149 @@ public abstract class Functions {
    *
    * <p>Java {@link Map#equals} is already order-independent, but it looks a
    * key up by that key's own hashCode and equals, which matches a struct key
-   * only by reference; hence the scan. */
+   * only by reference; hence the scan.
+   *
+   * <p>Each entry of {@code m1} is paired with the first unpaired entry of
+   * {@code m2} that it is deep-equal to. */
   private static boolean mapDeepEquals(Map<?, ?> m1, Map<?, ?> m2) {
     if (m1.size() != m2.size()) {
       return false;
     }
-    // Remove on match, so that keys that are deep-equal but distinct to
-    // Java, as two Object[] with the same contents are, pair up one to one.
-    final List<Map.Entry<?, ?>> unmatched = new ArrayList<>(m2.entrySet());
+    // The unpaired entries of m2, in order: the entries from head to
+    // tail - 1 that are not null.
+    final @Nullable Object[] unpaired = m2.entrySet().toArray();
+    int head = 0;
+    int tail = unpaired.length;
+    // Number of entries that the scans may still pass over.
+    long budget = (long) MAP_SCAN_LIMIT * unpaired.length;
+    // Positions in unpaired, grouped by the hash code of the key of the
+    // entry there; null unless that index has been built.
+    Map<Integer, List<Integer>> positions = null;
     for (Map.Entry<?, ?> e1 : m1.entrySet()) {
-      boolean found = false;
-      for (int i = 0; i < unmatched.size(); i++) {
-        final Map.Entry<?, ?> e2 = unmatched.get(i);
-        if (deepEquals(e1.getKey(), e2.getKey())
-            && deepEquals(e1.getValue(), e2.getValue())) {
-          unmatched.remove(i);
-          found = true;
-          break;
-        }
+      if (budget < 0) {
+        // The scans have passed over many entries, as they do if the maps
+        // are in a very different order; going on like that could take
+        // quadratic time. Decide once whether to hash the keys of the
+        // entries that are left or to go on scanning.
+        budget = Long.MAX_VALUE;
+        positions = scalarKeyPositions(unpaired, head, tail);
       }
-      if (!found) {
+      final int i = indexOfDeepEqualEntry(unpaired, head, tail, positions, e1);
+      if (i < 0) {
         return false;
+      }
+      if (positions != null) {
+        // Clear the entry rather than move the others: their positions must
+        // not change.
+        unpaired[i] = null;
+        continue;
+      }
+      budget -= i - head;
+      // Remove on match, so that keys that are deep-equal but distinct to
+      // Java, as two Object[] with the same contents are, pair up one to
+      // one. If the partner is not at an end, move the entries on the
+      // shorter side of it.
+      if (i == head) {
+        head++;
+      } else if (i == tail - 1) {
+        tail--;
+      } else if (i - head < tail - i) {
+        System.arraycopy(unpaired, head, unpaired, head + 1, i - head);
+        head++;
+      } else {
+        tail--;
+        System.arraycopy(unpaired, i + 1, unpaired, i, tail - i);
       }
     }
     return true;
+  }
+
+  /** Returns the position of the first entry, from {@code start} to
+   * {@code end} - 1 and not cleared, whose key and value are deep-equal to
+   * those of {@code e}, or -1 if there is no such entry. */
+  private static int indexOfDeepEqualEntry(@Nullable Object[] entries,
+      int start, int end, Map.Entry<?, ?> e) {
+    for (int i = start; i < end; i++) {
+      final Map.Entry<?, ?> e2 = (Map.Entry<?, ?>) entries[i];
+      if (e2 != null
+          && deepEquals(e.getKey(), e2.getKey())
+          && deepEquals(e.getValue(), e2.getValue())) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  /** Returns the position of the first entry, from {@code start} to
+   * {@code end} - 1 and not cleared, whose key and value are deep-equal to
+   * those of {@code e}, or -1 if there is no such entry.
+   *
+   * <p>If {@code positions} is not null, it must be the result of
+   * {@link #scalarKeyPositions} for the same entries. Then, if the key of
+   * {@code e} is a scalar, only the entries whose key has the same hash
+   * code are looked at. */
+  private static int indexOfDeepEqualEntry(@Nullable Object[] entries,
+      int start, int end, @Nullable Map<Integer, List<Integer>> positions,
+      Map.Entry<?, ?> e) {
+    if (positions == null || !isScalar(e.getKey())) {
+      return indexOfDeepEqualEntry(entries, start, end, e);
+    }
+    final List<Integer> candidates = positions.get(deepHashCode(e.getKey()));
+    if (candidates != null) {
+      for (int i : candidates) {
+        final Map.Entry<?, ?> e2 = (Map.Entry<?, ?>) entries[i];
+        if (e2 != null
+            && deepEquals(e.getKey(), e2.getKey())
+            && deepEquals(e.getValue(), e2.getValue())) {
+          return i;
+        }
+      }
+    }
+    return -1;
+  }
+
+  /** Returns the positions of the entries from {@code start} to
+   * {@code end} - 1, in order, grouped by the hash code of the key.
+   *
+   * <p>Returns null if there are at most {@link #MAP_SCAN_LIMIT} entries,
+   * if the key of some entry is not a scalar, or if more than
+   * {@link #MAP_SCAN_LIMIT} keys have the same hash code. */
+  private static @Nullable Map<Integer, List<Integer>> scalarKeyPositions(
+      @Nullable Object[] entries, int start, int end) {
+    if (end - start <= MAP_SCAN_LIMIT) {
+      return null;
+    }
+    final Map<Integer, List<Integer>> positions = new HashMap<>();
+    for (int i = start; i < end; i++) {
+      final Object key =
+          ((Map.Entry<?, ?>) requireNonNull(entries[i])).getKey();
+      if (!isScalar(key)) {
+        return null;
+      }
+      final List<Integer> sameHash =
+          positions.computeIfAbsent(deepHashCode(key),
+              hash -> new ArrayList<>(1));
+      if (sameHash.size() == MAP_SCAN_LIMIT) {
+        return null;
+      }
+      sameHash.add(i);
+    }
+    return positions;
+  }
+
+  /** Returns whether a map key is null, a string, a boolean, or a number of
+   * one of the boxed primitive types. Such a key is deep-equal only to a key
+   * of its own class, and its hash code is consistent with that.
+   *
+   * <p>No other key is hashed. Hashing a list, an array or a map visits all
+   * of it, whereas comparing two of them stops at their first difference;
+   * and a class that is not known might not have a hash code that is
+   * consistent with its {@code equals}. */
+  private static boolean isScalar(@Nullable Object key) {
+    return key == null || key instanceof String || key instanceof Boolean
+        || key instanceof Byte || key instanceof Short
+        || key instanceof Integer || key instanceof Long
+        || key instanceof Float || key instanceof Double;
   }
 
   /** Computes a hash code that is equal for values that
