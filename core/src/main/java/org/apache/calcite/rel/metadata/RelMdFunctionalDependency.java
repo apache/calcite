@@ -24,19 +24,25 @@ import org.apache.calcite.rel.core.Calc;
 import org.apache.calcite.rel.core.Correlate;
 import org.apache.calcite.rel.core.Filter;
 import org.apache.calcite.rel.core.Join;
+import org.apache.calcite.rel.core.JoinInfo;
 import org.apache.calcite.rel.core.JoinRelType;
 import org.apache.calcite.rel.core.Project;
 import org.apache.calcite.rel.core.SetOp;
 import org.apache.calcite.rel.core.TableScan;
+import org.apache.calcite.rel.type.RelDataType;
+import org.apache.calcite.rel.type.RelDataTypeField;
 import org.apache.calcite.rex.RexCall;
 import org.apache.calcite.rex.RexInputRef;
 import org.apache.calcite.rex.RexLiteral;
 import org.apache.calcite.rex.RexNode;
 import org.apache.calcite.rex.RexUtil;
+import org.apache.calcite.sql.SqlCollation;
 import org.apache.calcite.sql.SqlKind;
+import org.apache.calcite.sql.type.SqlTypeUtil;
 import org.apache.calcite.util.Arrow;
 import org.apache.calcite.util.ArrowSet;
 import org.apache.calcite.util.ImmutableBitSet;
+import org.apache.calcite.util.mapping.IntPair;
 import org.apache.calcite.util.mapping.Mappings;
 
 import org.jspecify.annotations.Nullable;
@@ -272,7 +278,8 @@ public class RelMdFunctionalDependency
         ImmutableBitSet bitSet = expr instanceof RexInputRef
             ? ImmutableBitSet.of(((RexInputRef) expr).getIndex())
             : inputBits[i];
-        if (inputFdSet.implies(refIndex, bitSet)) {
+        if (typeSupportsGroupKeyInference(k.getType())
+            && inputFdSet.implies(refIndex, bitSet)) {
           fdBuilder.addArrow(v, i);
         }
       });
@@ -292,7 +299,7 @@ public class RelMdFunctionalDependency
 
       // Map all determinant columns
       ImmutableBitSet mappedDeterminants = mapAllCols(determinants, mapping);
-      if (mappedDeterminants.isEmpty()) {
+      if (mappedDeterminants.isEmpty() && !determinants.isEmpty()) {
         continue;
       }
 
@@ -339,33 +346,34 @@ public class RelMdFunctionalDependency
 
   /**
    * Returns functional dependencies for Aggregate.
+   *
+   * <p>Returns no dependencies for grouping sets, because rows from different
+   * grouping sets can share values for the grouped columns.
    */
   private ArrowSet getAggregateFD(Aggregate rel, RelMetadataQuery mq) {
+    if (!Aggregate.isSimple(rel)) {
+      return ArrowSet.EMPTY;
+    }
+
     ArrowSet.Builder fdBuilder = new ArrowSet.Builder();
     ArrowSet inputFdSet = mq.getFDs(rel.getInput());
 
     ImmutableBitSet groupSet = rel.getGroupSet();
+    Mappings.TargetMapping inputToOutputMap =
+        Mappings.target(groupSet::indexOf,
+            rel.getInput().getRowType().getFieldCount(), rel.getGroupCount());
 
     // Preserve input FDs that only involve group columns
-    if (Aggregate.isSimple(rel)) {
-      for (Arrow inputFd : inputFdSet.getArrows()) {
-        ImmutableBitSet determinants = inputFd.getDeterminants();
-        ImmutableBitSet dependents = inputFd.getDependents();
+    mapInputFDs(inputFdSet, inputToOutputMap, fdBuilder);
 
-        // Only preserve if both determinants and dependents are within group columns
-        if (groupSet.contains(determinants) && groupSet.contains(dependents)) {
-          fdBuilder.addArrow(determinants, dependents);
-        }
-      }
-
-      // Add transitive dependencies within group columns
-      for (int groupCol : groupSet) {
-        ImmutableBitSet singleton = ImmutableBitSet.of(groupCol);
-        ImmutableBitSet closure = inputFdSet.dependents(singleton);
-        ImmutableBitSet groupDependents = closure.intersect(groupSet).except(singleton);
-        if (!groupDependents.isEmpty()) {
-          fdBuilder.addArrow(singleton, groupDependents);
-        }
+    // Add transitive dependencies within group columns
+    for (int groupCol : groupSet) {
+      ImmutableBitSet singleton = ImmutableBitSet.of(groupCol);
+      ImmutableBitSet closure = inputFdSet.dependents(singleton);
+      ImmutableBitSet groupDependents = closure.intersect(groupSet).except(singleton);
+      if (!groupDependents.isEmpty()) {
+        fdBuilder.addArrow(mapAllCols(singleton, inputToOutputMap),
+            mapAllCols(groupDependents, inputToOutputMap));
       }
     }
 
@@ -373,7 +381,7 @@ public class RelMdFunctionalDependency
     if (!groupSet.isEmpty() && !rel.getAggCallList().isEmpty()) {
       ImmutableBitSet aggCols =
           ImmutableBitSet.range(rel.getGroupCount(), rel.getRowType().getFieldCount());
-      fdBuilder.addArrow(groupSet, aggCols);
+      fdBuilder.addArrow(ImmutableBitSet.range(rel.getGroupCount()), aggCols);
     }
 
     return fdBuilder.build();
@@ -387,7 +395,7 @@ public class RelMdFunctionalDependency
     ArrowSet.Builder fdBuilder = new ArrowSet.Builder();
 
     // Adds equality dependencies from filter conditions.
-    addFDsFromEqualityCondition(rel.getCondition(), fdBuilder);
+    addBidirectionalFDsFromEqualityCondition(rel.getCondition(), fdBuilder);
 
     return fdBuilder.build().union(inputSet);
   }
@@ -397,25 +405,62 @@ public class RelMdFunctionalDependency
    * Preserves and combines dependencies based on join type.
    */
   private ArrowSet getJoinFD(Join rel, RelMetadataQuery mq) {
-    ArrowSet leftFdSet = mq.getFDs(rel.getLeft());
-    ArrowSet rightFdSet = mq.getFDs(rel.getRight());
-
-    int leftFieldCount = rel.getLeft().getRowType().getFieldCount();
-    JoinRelType joinType = rel.getJoinType();
+    final int leftFieldCount = rel.getLeft().getRowType().getFieldCount();
+    final JoinRelType joinType = rel.getJoinType();
+    final ArrowSet.Builder joinFdBuilder = new ArrowSet.Builder();
 
     switch (joinType) {
     case INNER:
+      addBidirectionalFDsFromEqualityCondition(rel.getCondition(),
+          joinFdBuilder);
+      break;
     case LEFT:
     case RIGHT:
-      ArrowSet.Builder joinFdBuilder = new ArrowSet.Builder()
-          .addArrowSet(leftFdSet.union(shiftFdSet(rightFdSet, leftFieldCount)));
-      addFDsFromEqualityCondition(rel.getCondition(), joinFdBuilder);
-      return joinFdBuilder.build();
+      addOuterJoinFDs(rel, leftFieldCount, joinFdBuilder);
+      break;
     case SEMI:
     case ANTI:
-      return leftFdSet.clone();
+      return mq.getFDs(rel.getLeft()).clone();
     default:
       return ArrowSet.EMPTY;
+    }
+
+    addJoinInputFDs(mq.getFDs(rel.getLeft()), rel.getLeft(), 0,
+        joinType.generatesNullsOnLeft(), joinFdBuilder);
+    addJoinInputFDs(mq.getFDs(rel.getRight()), rel.getRight(), leftFieldCount,
+        joinType.generatesNullsOnRight(), joinFdBuilder);
+    return joinFdBuilder.build();
+  }
+
+  /**
+   * Adds functional dependencies to a builder, translating their column
+   * ordinals from an input row type to a containing row type.
+   *
+   * <p>If {@code nullGenerated} is true, a dependency is kept only if every
+   * determinant ordinal is valid for the input row type and at least one
+   * determinant field is non-nullable. Such a determinant cannot have the same
+   * values as an all-NULL row.
+   *
+   * @param inputFdSet Functional dependencies expressed in input ordinals
+   * @param input Relational expression that defines the input row type
+   * @param offset Amount added to each input ordinal
+   * @param nullGenerated Whether the containing row may have an all-NULL value
+   *     for the input
+   * @param fdBuilder Builder that receives the translated dependencies
+   */
+  private static void addJoinInputFDs(ArrowSet inputFdSet, RelNode input,
+      int offset, boolean nullGenerated, ArrowSet.Builder fdBuilder) {
+    final List<RelDataTypeField> fields = input.getRowType().getFieldList();
+    for (Arrow inputFd : inputFdSet.getArrows()) {
+      final ImmutableBitSet determinants = inputFd.getDeterminants();
+      if (nullGenerated
+          && !(determinants.length() <= fields.size()
+              && determinants.stream()
+                  .anyMatch(i -> !fields.get(i).getType().isNullable()))) {
+        continue;
+      }
+      fdBuilder.addArrow(determinants.shift(offset),
+          inputFd.getDependents().shift(offset));
     }
   }
 
@@ -428,50 +473,103 @@ public class RelMdFunctionalDependency
   }
 
   /**
-   * Shifts column indices in functional dependencies (for right table in Joins).
+   * Adds functional dependencies implied by a left or right outer join's
+   * condition to a builder.
    *
-   * @param fdSet Functional dependency set
-   * @param offset Index offset
-   * @return Shifted functional dependency set
+   * <p>An outer equijoin contributes a dependency from the preserved input's
+   * join keys to the null-generating input's join keys. The reverse dependency
+   * does not hold, because many preserved rows can share an all-NULL
+   * null-generated side.
+   *
+   * @param rel Left or right outer join whose condition is analyzed
+   * @param leftFieldCount Number of fields in the left input, and therefore
+   *     the offset of right-input fields in the join output
+   * @param fdBuilder Builder that receives the inferred dependencies
    */
-  private ArrowSet shiftFdSet(ArrowSet fdSet, int offset) {
-    ArrowSet.Builder shiftedFdSetBuilder = new ArrowSet.Builder();
-    for (Arrow fd : fdSet.getArrows()) {
-      ImmutableBitSet shiftedDeterminants = fd.getDeterminants().shift(offset);
-      ImmutableBitSet shiftedDependents = fd.getDependents().shift(offset);
-      shiftedFdSetBuilder.addArrow(shiftedDeterminants, shiftedDependents);
-    }
-    return shiftedFdSetBuilder.build();
-  }
-
-  /**
-   * Extracts functional dependencies from equality and AND conditions.
-   * Handles col1 = col2, col1 IS NOT DISTINCT FROM col2, and AND conditions.
-   */
-  private static void addFDsFromEqualityCondition(RexNode condition, ArrowSet.Builder builder) {
-    if (!(condition instanceof RexCall)) {
+  private static void addOuterJoinFDs(Join rel, int leftFieldCount,
+      ArrowSet.Builder fdBuilder) {
+    final JoinInfo joinInfo = rel.analyzeCondition();
+    if (!joinInfo.isEqui() || joinInfo.leftKeys.isEmpty()) {
       return;
     }
 
-    RexCall call = (RexCall) condition;
-    if (call.getOperator().getKind() == SqlKind.EQUALS
-        || call.getOperator().getKind() == SqlKind.IS_NOT_DISTINCT_FROM) {
+    final List<RelDataTypeField> leftFields = rel.getLeft().getRowType().getFieldList();
+    final List<RelDataTypeField> rightFields = rel.getRight().getRowType().getFieldList();
+    final ImmutableBitSet.Builder leftKeysBuilder = ImmutableBitSet.builder();
+    final ImmutableBitSet.Builder rightKeysBuilder = ImmutableBitSet.builder();
+    for (IntPair pair : joinInfo.pairs()) {
+      if (!typeSupportsGroupKeyInference(leftFields.get(pair.source).getType())
+          || !typeSupportsGroupKeyInference(rightFields.get(pair.target).getType())) {
+        return;
+      }
+      leftKeysBuilder.set(pair.source);
+      rightKeysBuilder.set(pair.target + leftFieldCount);
+    }
+
+    final ImmutableBitSet leftKeys = leftKeysBuilder.build();
+    final ImmutableBitSet rightKeys = rightKeysBuilder.build();
+    if (rel.getJoinType() == JoinRelType.LEFT) {
+      fdBuilder.addArrow(leftKeys, rightKeys);
+    } else {
+      fdBuilder.addArrow(rightKeys, leftKeys);
+    }
+  }
+
+  /**
+   * Adds bidirectional functional dependencies for supported input-reference
+   * equalities in a condition.
+   *
+   * <p>The caller must ensure that the condition holds for every row produced
+   * by the relational expression to which the dependencies will apply. This
+   * requirement is satisfied by filter outputs and inner-join outputs.
+   *
+   * @param condition Condition from which to infer dependencies
+   * @param fdBuilder Builder that receives the inferred dependencies
+   */
+  private static void addBidirectionalFDsFromEqualityCondition(
+      RexNode condition, ArrowSet.Builder fdBuilder) {
+    for (RexNode conjunct : RelOptUtil.conjunctions(condition)) {
+      if (!(conjunct instanceof RexCall)) {
+        continue;
+      }
+
+      RexCall call = (RexCall) conjunct;
+      if (call.getOperator().getKind() != SqlKind.EQUALS
+          && call.getOperator().getKind() != SqlKind.IS_NOT_DISTINCT_FROM) {
+        continue;
+      }
       List<RexNode> operands = call.getOperands();
       if (operands.size() == 2) {
         RexNode left = operands.get(0);
         RexNode right = operands.get(1);
 
-        if (left instanceof RexInputRef && right instanceof RexInputRef) {
+        if (left instanceof RexInputRef && right instanceof RexInputRef
+            && typeSupportsGroupKeyInference(left.getType())
+            && typeSupportsGroupKeyInference(right.getType())) {
           int leftRef = ((RexInputRef) left).getIndex();
           int rightRef = ((RexInputRef) right).getIndex();
 
-          builder.addBidirectionalArrow(leftRef, rightRef);
+          fdBuilder.addBidirectionalArrow(leftRef, rightRef);
         }
       }
-    } else if (call.getOperator().getKind() == SqlKind.AND) {
-      for (RexNode operand : call.getOperands()) {
-        addFDsFromEqualityCondition(operand, builder);
-      }
     }
+  }
+
+  /**
+   * Returns whether a type can safely be used to infer that one grouping key
+   * determines another.
+   *
+   * <p>Inference is unsafe if SQL equality can consider two values equal that
+   * grouping or a downstream expression can distinguish: approximate numerics
+   * ({@code 0.0 = -0.0}) and character types whose collation has a
+   * {@link java.text.Collator} ({@code 'a' = 'A'} under a case-insensitive
+   * collation), including when nested in rows, collections, or maps.
+   */
+  private static boolean typeSupportsGroupKeyInference(RelDataType type) {
+    return !SqlTypeUtil.containsMatchingType(type, t -> {
+      final SqlCollation collation = t.getCollation();
+      return SqlTypeUtil.isApproximateNumeric(t)
+          || (collation != null && collation.getCollator() != null);
+    });
   }
 }
