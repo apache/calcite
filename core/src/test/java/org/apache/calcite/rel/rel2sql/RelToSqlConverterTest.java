@@ -82,6 +82,7 @@ import org.apache.calcite.sql.dialect.OracleSqlDialect;
 import org.apache.calcite.sql.dialect.PhoenixSqlDialect;
 import org.apache.calcite.sql.dialect.PostgresqlSqlDialect;
 import org.apache.calcite.sql.dialect.PrestoSqlDialect;
+import org.apache.calcite.sql.dialect.SparkSqlDialect;
 import org.apache.calcite.sql.dialect.SqliteSqlDialect;
 import org.apache.calcite.sql.dialect.StarRocksSqlDialect;
 import org.apache.calcite.sql.fun.SqlBetweenOperator;
@@ -9220,6 +9221,9 @@ class RelToSqlConverterTest {
     final String query = "select \"product_class_id\", collect(\"net_weight\") "
         + "within group (order by \"net_weight\" desc) filter (where \"net_weight\" > 0)"
         + "from \"product\" group by \"product_class_id\"";
+    // COLLECT is not built into PostgreSQL 17.12 or DuckDB 1.5.6. Both reject
+    // the old FILTER ... WITHIN GROUP order with a syntax error and fail on
+    // the expected query only because COLLECT is not a built-in function.
     final String expected = "SELECT \"product_class_id\", COLLECT(\"net_weight\") "
         + "WITHIN GROUP (ORDER BY \"net_weight\" DESC) "
         + "FILTER (WHERE \"net_weight\" > 0E0 IS TRUE)\n"
@@ -9233,13 +9237,16 @@ class RelToSqlConverterTest {
    * <a href="https://issues.apache.org/jira/browse/CALCITE-8068">[CALCITE-8068]
    * RelToSqlConverter should emit WITHIN GROUP before FILTER</a>. Tests
    * {@code WITHIN GROUP} with {@code FILTER} across ordered-set aggregates and
-   * SQL dialects (including PostgreSQL validation and MySQL {@code CASE}
-   * lowering). */
+   * SQL dialects (including PostgreSQL-dialect validation via Calcite's
+   * {@link Planner} and MySQL {@code CASE} lowering). */
   @Test void testWithinGroupFilterDialects() {
     final String percentileQuery = "select \"product_class_id\", "
         + "percentile_disc(0.5) within group (order by \"net_weight\" desc) "
         + "filter (where \"net_weight\" > 0) "
         + "from \"product\" group by \"product_class_id\"";
+    // Verified verbatim on PostgreSQL 17.12, DuckDB 1.5.6, and H2 2.4.240,
+    // matching the original query (4 rows on a 14-row sample table). All three
+    // reject the old FILTER ... WITHIN GROUP order with a syntax error.
     final String expectedPercentile = "SELECT \"product_class_id\", "
         + "PERCENTILE_DISC(0.5) WITHIN GROUP (ORDER BY \"net_weight\" DESC) "
         + "FILTER (WHERE \"net_weight\" > 0E0 IS TRUE)\n"
@@ -9255,6 +9262,10 @@ class RelToSqlConverterTest {
         + "within group (order by \"cases_per_pallet\") "
         + "filter (where \"low_fat\") "
         + "from \"product\" group by \"product_class_id\"";
+    // Verified verbatim on H2 2.4.240, matching the original query (4 rows),
+    // while the old order fails with a syntax error. PostgreSQL 17.12 and
+    // DuckDB 1.5.6 lack LISTAGG, rejecting the old order as a syntax error and
+    // the expected query only on the unknown function.
     final String expectedListAgg = "SELECT \"product_class_id\", "
         + "LISTAGG(\"product_name\", ',') "
         + "WITHIN GROUP (ORDER BY \"cases_per_pallet\") "
@@ -9263,12 +9274,23 @@ class RelToSqlConverterTest {
         + "GROUP BY \"product_class_id\"";
     sql(listAggQuery).ok(expectedListAgg);
     sql(expectedListAgg).ok(expectedListAgg);
+    // Verified verbatim on MySQL 8.4.13 (default sql_mode), matching an
+    // equivalent filtered GROUP_CONCAT query (4 rows).
     final String expectedMysql = "SELECT `product_class_id`, "
         + "GROUP_CONCAT(CASE WHEN `low_fat` IS TRUE THEN `product_name` ELSE NULL END "
         + "ORDER BY `cases_per_pallet` IS NULL, `cases_per_pallet` SEPARATOR ',')\n"
         + "FROM `foodmart`.`product`\n"
         + "GROUP BY `product_class_id`";
     sql(listAggQuery).withMysql().ok(expectedMysql);
+    // Re-parse, validate, and convert back. Use exec() because re-unparsing
+    // simplifies CASE WHEN low_fat IS TRUE and re-applies MySQL NULLS LAST
+    // emulation (IS NULL) to the ORDER BY items.
+    sql(expectedMysql)
+        .parserConfig(
+            MysqlSqlDialect.DEFAULT.configureParser(SqlParser.config()))
+        .withLibrary(SqlLibrary.MYSQL)
+        .withMysql()
+        .exec();
   }
 
   /** Test case for
@@ -9277,6 +9299,11 @@ class RelToSqlConverterTest {
    * {@code WITHIN DISTINCT}, {@code WITHIN GROUP}, and {@code FILTER} are
    * emitted in SQL grammar order so the parser accepts the generated SQL. */
   @Test void testWithinDistinctWithinGroupFilter() throws Exception {
+    // WITHIN DISTINCT is a Calcite extension (rejected by PostgreSQL 17.12,
+    // DuckDB 1.5.6, HSQLDB 2.7.2, H2 2.4.240, and MySQL 8.4.13). We check
+    // parsing only because SqlWithinGroupOperator.deriveType checks
+    // operand(0).getOperator().isAggregator() without flattening and rejects
+    // WITHIN DISTINCT inside WITHIN GROUP during validation.
     final Function<RelBuilder, RelNode> relFn = b -> b
         .scan("EMP")
         .aggregate(b.groupKey("DEPTNO"),
@@ -10494,15 +10521,22 @@ class RelToSqlConverterTest {
    * RelToSqlConverter should emit WITHIN GROUP before FILTER</a>. Tests that
    * {@code APPROX_COUNT_DISTINCT} preserves its {@code FILTER} clause across
    * dialects. */
-  @Test void testSelectApproxCountDistinctFilter() {
+  @Test void testSelectApproxCountDistinctFilter() throws Exception {
     final String query = "select approx_count_distinct(\"product_id\") "
         + "filter (where \"low_fat\") from \"product\"";
+    // Verified verbatim on PostgreSQL 17.12, DuckDB 1.5.6, HSQLDB 2.7.2, and
+    // H2 2.4.240 (returns 5 vs. 12 unfiltered on a 14-row sample table).
     final String expectedExact = "SELECT COUNT(DISTINCT \"product_id\") "
         + "FILTER (WHERE \"low_fat\" IS TRUE)\n"
         + "FROM \"foodmart\".\"product\"";
+    // Verified verbatim on DuckDB 1.5.6 (returns 5 matching the original query
+    // on a 14-row sample table with 5 filtered and 12 total distinct IDs,
+    // while the old unfiltered query returned 13).
     final String expectedDuckDb = "SELECT APPROX_COUNT_DISTINCT(\"product_id\") "
         + "FILTER (WHERE \"low_fat\" IS TRUE)\n"
         + "FROM \"foodmart\".\"product\"";
+    // Presto, Trino, Spark SQL, and BigQuery were not executed locally. Their
+    // syntax was checked against upstream grammars and documentation.
     final String expectedPresto = "SELECT APPROX_DISTINCT(\"product_id\") "
         + "FILTER (WHERE \"low_fat\" IS NOT NULL AND \"low_fat\")\n"
         + "FROM \"foodmart\".\"product\"";
@@ -10518,6 +10552,31 @@ class RelToSqlConverterTest {
         .withTrino().ok(expectedPresto)
         .withSpark().ok(expectedSpark)
         .withBigQuery().ok(expectedBigQuery);
+    sql(expectedExact).ok(expectedExact);
+    sql(expectedDuckDb)
+        .parserConfig(
+            DuckDBSqlDialect.DEFAULT.configureParser(SqlParser.config()))
+        .withDuckDB()
+        .ok(expectedDuckDb);
+    // Calcite has no APPROX_DISTINCT operator, so check parsing only.
+    assertThat(
+        SqlParser.create(expectedPresto,
+            PrestoSqlDialect.DEFAULT.configureParser(SqlParser.config()))
+            .parseQuery(),
+        notNullValue());
+    sql(expectedSpark)
+        .parserConfig(
+            SparkSqlDialect.DEFAULT.configureParser(SqlParser.config()))
+        .withSpark()
+        .ok(expectedSpark);
+    // Re-converting simplifies CASE WHEN low_fat IS TRUE to CASE WHEN low_fat.
+    sql(expectedBigQuery)
+        .parserConfig(
+            BigQuerySqlDialect.DEFAULT.configureParser(SqlParser.config()))
+        .withBigQuery()
+        .ok("SELECT APPROX_COUNT_DISTINCT("
+            + "CASE WHEN low_fat THEN product_id ELSE NULL END)\n"
+            + "FROM foodmart.product");
   }
 
   @Test void testRowValueExpression() {
