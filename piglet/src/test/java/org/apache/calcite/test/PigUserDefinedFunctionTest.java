@@ -59,7 +59,8 @@ class PigUserDefinedFunctionTest {
     final RexBuilder rexBuilder =
         new RexBuilder(new SqlTypeFactoryImpl(RelDataTypeSystem.DEFAULT));
     final RexNode one = rexBuilder.makeExactLiteral(BigDecimal.ONE);
-    assertThat(rexBuilder.makeCall(a, ImmutableList.of(one)).equals(
+    assertThat(
+        rexBuilder.makeCall(a, ImmutableList.of(one)).equals(
         rexBuilder.makeCall(b, ImmutableList.of(one))), is(true));
   }
 
