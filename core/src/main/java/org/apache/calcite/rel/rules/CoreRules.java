@@ -545,7 +545,8 @@ public class CoreRules {
   public static final MarkToSemiOrAntiJoinRule MARK_TO_SEMI_OR_ANTI_JOIN_RULE =
       MarkToSemiOrAntiJoinRule.Config.DEFAULT.toRule();
 
-  /** Rule that converts SUM to SUM0 in OVER clauses in a project list. */
+  /** Rule that converts a windowed SUM to SUM0 in a {@link Project}
+   * if the result of the SUM is not nullable. */
   public static final ProjectOverSumToSum0Rule PROJECT_OVER_SUM_TO_SUM0_RULE =
       ProjectOverSumToSum0Rule.Config.DEFAULT.toRule();
 
