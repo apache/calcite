@@ -271,6 +271,48 @@ public class RexSimplify {
     return simplified;
   }
 
+  /** Returns whether {@code first} implies {@code second}: each row for which
+   * {@code first} is TRUE makes {@code second} TRUE.
+   *
+   * <p>A result of false means that the implication is not proved. It can
+   * still hold. The predicates of this {@code RexSimplify} are assumed TRUE.
+   *
+   * @param first  Condition that is assumed TRUE
+   * @param second Condition to prove TRUE
+   */
+  public boolean definitelyImplies(RexNode first, RexNode second) {
+    switch (second.getKind()) {
+    case AND:
+      // first => (a AND b) holds exactly when first => a and first => b
+      return RelOptUtil.conjunctions(second).stream()
+          .allMatch(e -> definitelyImplies(first, e));
+    case OR:
+      // first => a is enough to prove first => (a OR b)
+      if (RelOptUtil.disjunctions(second).stream()
+          .anyMatch(e -> definitelyImplies(first, e))) {
+        return true;
+      }
+      break;
+    default:
+      break;
+    }
+    // (a OR b) => second holds exactly when a => second and b => second
+    if (first.getKind() == SqlKind.OR
+        && RelOptUtil.disjunctions(first).stream()
+            .allMatch(e -> definitelyImplies(e, second))) {
+      return true;
+    }
+    // "(second) IS NOT TRUE" rewritten as "(NOT (second)) OR ((second) IS NULL)",
+    // which simplification can reduce
+    final RexNode secondNotTrue =
+        rexBuilder.makeCall(SqlStdOperatorTable.OR,
+            rexBuilder.makeCall(SqlStdOperatorTable.NOT, second),
+            rexBuilder.makeCall(SqlStdOperatorTable.IS_NULL, second));
+    final RexNode refutation =
+        rexBuilder.makeCall(SqlStdOperatorTable.AND, first, secondNotTrue);
+    return simplifyUnknownAsFalse(refutation).isAlwaysFalse();
+  }
+
   /** Internal method to simplify an expression.
    *
    * <p>Unlike the public {@link #simplify(RexNode)}

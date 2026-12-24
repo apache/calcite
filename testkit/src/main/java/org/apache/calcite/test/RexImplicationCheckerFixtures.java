@@ -19,7 +19,6 @@ package org.apache.calcite.test;
 import org.apache.calcite.DataContexts;
 import org.apache.calcite.jdbc.JavaTypeFactoryImpl;
 import org.apache.calcite.plan.RelOptPredicateList;
-import org.apache.calcite.plan.RexImplicationChecker;
 import org.apache.calcite.rel.type.RelDataType;
 import org.apache.calcite.rel.type.RelDataTypeFactory;
 import org.apache.calcite.rel.type.RelDataTypeSystem;
@@ -46,7 +45,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Fixtures for verifying {@link RexImplicationChecker}.
+ * Fixtures for verifying {@link RexSimplify#definitelyImplies}.
  */
 public interface RexImplicationCheckerFixtures {
   /** Contains all the nourishment a test case could possibly need.
@@ -84,7 +83,6 @@ public interface RexImplicationCheckerFixtures {
     public final RexNode t; // a field of Java type "Time"
     public final RexNode str; // a field of Java type "String"
 
-    public final RexImplicationChecker checker;
     public final RelDataType rowType;
     public final RexExecutorImpl executor;
     public final RexSimplify simplify;
@@ -140,7 +138,6 @@ public interface RexImplicationCheckerFixtures {
       simplify =
           new RexSimplify(rexBuilder, RelOptPredicateList.EMPTY, executor)
               .withParanoid(true);
-      checker = new RexImplicationChecker(rexBuilder, executor, rowType);
     }
 
     public RexInputRef ref(int i, RelDataType type) {
@@ -241,13 +238,18 @@ public interface RexImplicationCheckerFixtures {
       return rexBuilder.makeCast(type, exp, true, false);
     }
 
+    // Paranoid mode cannot enumerate values of every type in this row
+    private boolean implies(RexNode node1, RexNode node2) {
+      return simplify.withParanoid(false).definitelyImplies(node1, node2);
+    }
+
     void checkImplies(RexNode node1, RexNode node2) {
-      assertTrue(checker.implies(node1, node2),
+      assertTrue(implies(node1, node2),
           () -> node1 + " does not imply " + node2 + " when it should");
     }
 
     void checkNotImplies(RexNode node1, RexNode node2) {
-      assertFalse(checker.implies(node1, node2),
+      assertFalse(implies(node1, node2),
           () -> node1 + " does implies " + node2 + " when it should not");
     }
   }
