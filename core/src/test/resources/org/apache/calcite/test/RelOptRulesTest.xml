@@ -6037,7 +6037,7 @@ LogicalProject(R_REGIONKEY=[$0])
       <![CDATA[
 EnumerableProject(R_REGIONKEY=[$0])
   EnumerableProject(R_REGIONKEY=[$0])
-    EnumerableFilter(condition=[OR(=($2, 0), AND(>($0, $1), <>($2, 0), IS NOT TRUE(OR(<=($0, $1), >($2, $3)))))])
+    EnumerableFilter(condition=[OR(=($2, 0), AND(<>($2, 0), IS NOT TRUE(OR(<=($0, $1), >($2, $3))), NOT(<=($0, $1))))])
       EnumerableNestedLoopJoin(condition=[true], joinType=[inner])
         EnumerableTableScan(table=[[CATALOG, SALES, CUSTOMER]])
         EnumerableAggregate(group=[{}], m=[MAX($0)], c=[COUNT()], d=[COUNT($0)])
@@ -6095,7 +6095,7 @@ LogicalProject(R_REGIONKEY=[$0])
     </Resource>
     <Resource name="planAfter">
       <![CDATA[
-EnumerableProject(EXPR$0=[OR(=($2, 0), AND(>($2, $3), null, IS NOT TRUE(<=($0, $1))), AND(>($0, $1), IS NOT TRUE(<=($0, $1)), <=($2, $3)))])
+EnumerableProject(EXPR$0=[OR(=($2, 0), AND(>($2, $3), null, IS NOT TRUE(<=($0, $1))), AND(IS NOT TRUE(<=($0, $1)), <=($2, $3), NOT(<=($0, $1))))])
   EnumerableNestedLoopJoin(condition=[true], joinType=[inner])
     EnumerableTableScan(table=[[CATALOG, SALES, CUSTOMER]])
     EnumerableAggregate(group=[{}], m=[MAX($0)], c=[COUNT()], d=[COUNT($0)])

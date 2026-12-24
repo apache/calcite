@@ -767,6 +767,14 @@ public class RexUtil {
       case FALSE:
         return rexBuilder.makeLiteral(false);
       case UNKNOWN:
+        if (RexSimplify.canContainApproximate(ref.getType())) {
+          // "UNKNOWN AND x IS NULL". "x <> x" is not correct for these types,
+          // because it can be TRUE if x is NaN.
+          return rexBuilder.makeCall(pos, SqlStdOperatorTable.AND,
+              rexBuilder.makeNullLiteral(
+                  rexBuilder.typeFactory.createSqlType(SqlTypeName.BOOLEAN)),
+              rexBuilder.makeCall(pos, SqlStdOperatorTable.IS_NULL, ref));
+        }
         // "CASE WHEN x IS NULL THEN UNKNOWN ELSE FALSE END", or "x <> x"
         return rexBuilder.makeCall(pos, SqlStdOperatorTable.NOT_EQUALS, ref, ref);
       }

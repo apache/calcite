@@ -481,7 +481,9 @@ public class RexSimplify {
 
   private RexNode simplifyPlus(RexCall e) {
     final int zeroIndex = findLiteralIndex(e.operands, BigDecimal.ZERO);
-    if (zeroIndex >= 0) {
+    // For floating-point values "x + 0" is not "x": -0.0 + 0 is 0.0.
+    // "x - 0", "x * 1" and "x / 1" are "x" for all values.
+    if (zeroIndex >= 0 && !SqlTypeUtil.isApproximateNumeric(e.getType())) {
       // return the other operand.
       RexNode other = e.getOperands().get((zeroIndex + 1) % 2);
       return other.getType().equals(e.getType())
@@ -706,24 +708,53 @@ public class RexSimplify {
     return false;
   }
 
-  /** Returns whether a type is FLOAT, REAL or DOUBLE, or has a field, an
-   * element, a key or a value of such a type. The values of such a type do
-   * not have a total order; for example, the runtime decides whether a NaN
-   * value equals itself. */
-  private static boolean containsApproximate(RelDataType type) {
+  /** Returns whether a value of a type can be, or can contain, a FLOAT, REAL or
+   * DOUBLE value. The values of such a type do not have a total order; for
+   * example, the runtime decides whether a NaN value equals itself. */
+  static boolean canContainApproximate(RelDataType type) {
     if (SqlTypeUtil.isApproximateNumeric(type)) {
       return true;
     }
     if (type.isStruct()) {
       return type.getFieldList().stream()
-          .anyMatch(field -> containsApproximate(field.getType()));
+          .anyMatch(field -> canContainApproximate(field.getType()));
+    }
+    switch (type.getSqlTypeName()) {
+    case ANY:
+    case DYNAMIC_STAR:
+    case OTHER:
+    case VARIANT:
+      // The type of the value is known only at runtime, and can be DOUBLE
+      return true;
+    default:
+      break;
     }
     final RelDataType componentType = type.getComponentType();
     final RelDataType keyType = type.getKeyType();
     final RelDataType valueType = type.getValueType();
-    return componentType != null && containsApproximate(componentType)
-        || keyType != null && containsApproximate(keyType)
-        || valueType != null && containsApproximate(valueType);
+    final RelDataType measureType = type.getMeasureElementType();
+    return componentType != null && canContainApproximate(componentType)
+        || keyType != null && canContainApproximate(keyType)
+        || valueType != null && canContainApproximate(valueType)
+        || measureType != null && canContainApproximate(measureType);
+  }
+
+  /** Returns whether a comparison with a literal tests only equality, as
+   * "x IN (1, 2)" and "x NOT IN (1, 2)" do. Such a comparison does not need a
+   * total order: for all values of x, including NaN, "x &lt;&gt; 1" is the
+   * negation of "x = 1". */
+  private static boolean isEqualityTest(SqlKind kind, RexLiteral literal) {
+    switch (kind) {
+    case EQUALS:
+    case NOT_EQUALS:
+      return true;
+    case SEARCH:
+      final Sarg<?> sarg =
+          requireNonNull(literal.getValueAs(Sarg.class), "sarg");
+      return sarg.isPoints() || sarg.isComplementedPoints();
+    default:
+      return false;
+    }
   }
 
   /** Returns the bounds of the ranges in a range set. */
@@ -911,7 +942,7 @@ public class RexSimplify {
     final boolean nullableStruct =
         o0.getType().isStruct() && SqlTypeUtil.containsNullable(o0.getType());
     if (o0.equals(o1) && RexUtil.isDeterministic(o0) && !nullableStruct
-        && !containsApproximate(o0.getType())) {
+        && !canContainApproximate(o0.getType())) {
       RexNode newExpr;
       switch (e.getKind()) {
       case EQUALS:
@@ -1196,8 +1227,9 @@ public class RexSimplify {
       final RexNode ref = call2.operands.get(0);
       final RexLiteral literal = (RexLiteral) call2.operands.get(1);
       final Sarg sarg = literal.getValueAs(Sarg.class);
-      if (containsApproximate(ref.getType())) {
-        // The complement of a Sarg contains all the values that the Sarg does
+      if (canContainApproximate(ref.getType())
+          && !isEqualityTest(SqlKind.SEARCH, literal)) {
+        // The complement of a range contains all the values that the range does
         // not contain only if the values have a total order. For example, if x
         // is NaN, NOT (x BETWEEN 1 AND 2) can be TRUE, but its complement
         // (x < 1 OR x > 2) FALSE.
@@ -1264,7 +1296,7 @@ public class RexSimplify {
     case GREATER_THAN:
     case GREATER_THAN_OR_EQUAL:
       if (((RexCall) a).getOperands().stream()
-          .anyMatch(operand -> containsApproximate(operand.getType()))) {
+          .anyMatch(operand -> canContainApproximate(operand.getType()))) {
         // NOT (x < y) ==> x >= y is correct only if the values have a total
         // order, so that one of x < y and x >= y is TRUE. For example, if x is
         // NaN, both can be FALSE; then NOT (x < y) is TRUE.
@@ -3823,7 +3855,7 @@ public class RexSimplify {
    * <p>This class checks only the constants. In "x &lt; 1 OR x &gt;= 1" the
    * constants can be ordered, but x can still be NaN, and then both
    * comparisons can be FALSE. Code that assumes that one of them is TRUE must
-   * also check the type of x with {@link #containsApproximate}. */
+   * also check the type of x with {@link #canContainApproximate}. */
   static class ComparableValues {
     private @Nullable Class<?> valueClass;
     private boolean positiveZero;
@@ -4037,7 +4069,8 @@ public class RexSimplify {
         // is better handled by other simplifications.
         return false;
       }
-      if (containsApproximate(e.getType())) {
+      if (canContainApproximate(e.getType())
+          && !isEqualityTest(kind, literal)) {
         // A Sarg is a set of ranges, which describes the values of e only if
         // they have a total order. For example, the ranges of "e < 1 OR e >= 1"
         // cover all values, so the Sarg is TRUE; but if e is NaN, both

@@ -2575,6 +2575,10 @@ class RexProgramTest extends RexProgramTestBase {
     checkSimplify(not(eq(x, y)), "<>($0, $1)");
     // NOT (x <> y)
     checkSimplify(not(ne(x, y)), "=($0, $1)");
+    // NOT (x IN (1E0, 2E0)), where IN is a SEARCH
+    checkSimplify(not(rexBuilder.makeIn(x, ImmutableList.of(one, two))),
+        "SEARCH($0, Sarg[(-\u221e..1.0E0:DOUBLE), (1.0E0:DOUBLE..2.0E0:DOUBLE), "
+            + "(2.0E0:DOUBLE..+\u221e)]:DOUBLE)");
 
     // If x is NaN, "x < 1" and "x >= 1" can both be FALSE, so these terms do
     // not cover all the values of x, and "x < 1 OR x > 1" is not "x <> 1".
@@ -2584,6 +2588,72 @@ class RexProgramTest extends RexProgramTestBase {
     checkSimplifyUnchanged(or(lt(x, one), gt(x, one)));
     // x > 0E0 AND x < 1E0
     checkSimplifyUnchanged(and(gt(x, zero), lt(x, one)));
+
+    // For all values of x, including NaN, "x = 1" is TRUE or "x <> 1" is TRUE,
+    // but not both. So "=" and "<>" can be combined, but not with ranges.
+    // x = 1E0 OR x = 2E0
+    checkSimplify(or(eq(x, one), eq(x, two)),
+        "SEARCH($0, Sarg[1.0E0:DOUBLE, 2.0E0:DOUBLE]:DOUBLE)");
+    // NOT (x = 1E0 OR x = 2E0)
+    checkSimplify(not(or(eq(x, one), eq(x, two))),
+        "SEARCH($0, Sarg[(-\u221e..1.0E0:DOUBLE), (1.0E0:DOUBLE..2.0E0:DOUBLE), "
+            + "(2.0E0:DOUBLE..+\u221e)]:DOUBLE)");
+    // x = 1E0 OR x <> 1E0
+    checkSimplifyFilter(or(eq(x, one), ne(x, one)), "IS NOT NULL($0)");
+    // x = 1E0 OR x = 2E0 OR x < 0E0
+    checkSimplify(or(eq(x, one), eq(x, two), lt(x, zero)),
+        "OR(SEARCH($0, Sarg[1.0E0:DOUBLE, 2.0E0:DOUBLE]:DOUBLE), <($0, 0.0E0))");
+    // The value is UNKNOWN if x is NULL, and FALSE otherwise. For other types
+    // this is simplified to "x <> x", but that can be TRUE if x is NaN.
+    // x <> 1E0 AND x IS NULL
+    checkSimplify3(and(ne(x, one), isNull(x)),
+        "AND(null, IS NULL($0))", "false", "IS NULL($0)");
+
+    // -0.0 + 0 is 0.0, so "x + 0" is not "x".
+    // x + 0
+    checkSimplifyUnchanged(plus(x, literal(0)));
+    // 0 + x
+    checkSimplifyUnchanged(plus(literal(0), x));
+    // "x - 0" is "x" for all values, including -0.0 and NaN.
+    // x - 0
+    checkSimplify(sub(x, literal(0)), "$0");
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8063">[CALCITE-8063]
+   * RexSimplify should not assume how the runtime treats special FP
+   * values</a>. At runtime, a value of type ANY or VARIANT can be a DOUBLE, so
+   * it can be NaN. */
+  @Test void testSimplifyKeepsComparisonsOfDynamicTypes() {
+    // Paranoid mode cannot enumerate the values of these types
+    simplify = this.simplify.withParanoid(false);
+    final RexNode one = literal(1);
+    final RexNode two = literal(2);
+    for (SqlTypeName typeName
+        : ImmutableList.of(SqlTypeName.ANY, SqlTypeName.VARIANT)) {
+      final RelDataType type =
+          typeFactory.createTypeWithNullability(
+              typeFactory.createSqlType(typeName), true);
+      final RexNode v = input(type, 0);
+      final RexNode array = input(tArray(type), 0);
+      // v = v
+      checkSimplifyUnchanged(eq(v, v));
+      // v <> v
+      checkSimplifyUnchanged(ne(v, v));
+      // array = array
+      checkSimplifyUnchanged(eq(array, array));
+      // NOT (v < 1)
+      checkSimplifyUnchanged(not(lt(v, one)));
+      // v < 1 OR v >= 1
+      checkSimplifyUnchanged(or(lt(v, one), ge(v, one)));
+      // v < 1 OR v > 1
+      checkSimplifyUnchanged(or(lt(v, one), gt(v, one)));
+      // v = 1 OR v = 2
+      checkSimplify(or(eq(v, one), eq(v, two)), "SEARCH($0, Sarg[1, 2])");
+      // NOT (v = 1 OR v = 2)
+      checkSimplify(not(or(eq(v, one), eq(v, two))),
+          "SEARCH($0, Sarg[(-\u221e..1), (1..2), (2..+\u221e)])");
+    }
   }
 
   /** Creates an ARRAY constructor. */
