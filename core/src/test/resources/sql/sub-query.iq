@@ -4123,6 +4123,23 @@ EnumerableCalc(expr#0..4=[{inputs}], expr#5=[IS NOT NULL($t3)], proj#0..2=[{expr
 !plan
 !}
 
+# [CALCITE-8077] RelMdColumnUniqueness can incorrectly infer uniqueness
+# for null-safe joins
+# Verified against HSQLDB 2.7.2 with SET DATABASE SQL SYNTAX PGS TRUE.
+select unique (
+  select v.id from (values (1, null), (2, 1)) v(id, k)
+  left join (select k from (values (null), (1)) t(k)
+             group by rollup(k)) g on v.k is not distinct from g.k
+) as u;
++-------+
+| U     |
++-------+
+| false |
++-------+
+(1 row)
+
+!ok
+
 # [CALCITE-4805] Calcite should convert a small IN-list as if the
 # user had written OR, even if the IN-list contains NULL.
 
