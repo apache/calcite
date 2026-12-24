@@ -24,6 +24,7 @@ import org.apache.calcite.plan.Strong;
 import org.apache.calcite.rel.core.Project;
 import org.apache.calcite.rel.metadata.NullSentinel;
 import org.apache.calcite.rel.type.RelDataType;
+import org.apache.calcite.runtime.FlatLists;
 import org.apache.calcite.sql.SqlAggFunction;
 import org.apache.calcite.sql.SqlKind;
 import org.apache.calcite.sql.SqlOperator;
@@ -48,6 +49,7 @@ import com.google.common.collect.ImmutableRangeSet;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Iterables;
 import com.google.common.collect.Multimap;
+import com.google.common.collect.Ordering;
 import com.google.common.collect.Range;
 import com.google.common.collect.RangeSet;
 import com.google.common.collect.Sets;
@@ -749,36 +751,138 @@ public class RexSimplify {
     return canCompare(Arrays.asList(values));
   }
 
-  /** Returns whether two constants of the same type are known to be different,
-   * so that no value can be equal to both.
+  /** Returns the fields of a ROW constant, or the elements of an ARRAY or
+   * MULTISET constant. Returns null for other constants. */
+  private static @Nullable List<RexNode> constantElements(RexNode node) {
+    switch (node.getKind()) {
+    case ROW:
+    case ARRAY_VALUE_CONSTRUCTOR:
+    case MULTISET_VALUE_CONSTRUCTOR:
+      return ((RexCall) node).getOperands();
+    case LITERAL:
+      final Object value = ((RexLiteral) node).getValue();
+      if (value instanceof List
+          && ((List<?>) value).stream().allMatch(e -> e instanceof RexNode)) {
+        return Util.transform((List<?>) value, e -> (RexNode) e);
+      }
+      return null;
+    default:
+      return null;
+    }
+  }
+
+  /** Adds the scalar values in a constant to {@code values}. Returns false if
+   * this is not possible, because a part of the constant is not a literal, or
+   * because {@code compareTo} cannot order the values. */
+  private static boolean addScalars(RexNode constant, ComparableValues values) {
+    if (RexLiteral.isNullLiteral(constant)) {
+      return true;
+    }
+    final List<RexNode> elements = constantElements(constant);
+    if (elements != null) {
+      return elements.stream().allMatch(e -> addScalars(e, values));
+    }
+    if (!(constant instanceof RexLiteral)) {
+      return false;
+    }
+    final Comparable<?> value = ((RexLiteral) constant).getValue();
+    return value != null && values.add(value);
+  }
+
+  /** Returns the value of a constant for which {@link #addScalars} returns
+   * true, or null if the constant is NULL. Sorts the elements of each MULTISET
+   * with {@code compareTo}, because their order has no meaning. So
+   * {@code compareTo} returns 0 for two such values if and only if the
+   * constants are equal.
+   *
+   * <p>This is also correct for floating-point values. {@code compareTo} can
+   * always sort them, but the runtime can treat -0.0 and 0.0 as equal, and NaN
+   * as different from itself. {@link #addScalars} rejects these values, and all
+   * runtimes agree about the order of the other values. */
+  private static @Nullable Comparable<?> sortedValue(RexNode constant) {
+    final List<RexNode> elements = constantElements(constant);
+    if (elements == null) {
+      return ((RexLiteral) constant).getValue();
+    }
+    final List<Comparable<?>> values = new ArrayList<>();
+    for (RexNode element : elements) {
+      // FlatLists allows null values, but its signature does not show this
+      values.add(castNonNull(sortedValue(element)));
+    }
+    if (constant.getType().getSqlTypeName() == SqlTypeName.MULTISET) {
+      values.sort(Ordering.<Comparable<?>>natural().nullsFirst());
+    }
+    return FlatLists.ofComparable(values);
+  }
+
+  /** Returns whether two constants are known to be different, so that no value
+   * can be equal to both.
    *
    * <p>A result of false does not mean that the constants are equal. It means
-   * that they are equal, or that RexSimplify does not know, because
-   * {@link #canCompare} rejects their values:
+   * that they are equal, or that it is not known whether they are equal. In
+   * particular, two constants that are different RexNodes can have the same
+   * value:
    *
    * <table>
    * <caption>Results for two constants</caption>
    * <tr><th>Constants</th><th>Result</th><th>Reason</th></tr>
    * <tr><td>1.0E0, 2.0E0</td><td>true</td><td>different</td></tr>
    * <tr><td>1.0E0, 1.0E0</td><td>false</td><td>equal</td></tr>
+   * <tr><td>1 (INTEGER), 1 (BIGINT)</td><td>false</td><td>equal</td></tr>
    * <tr><td>-0.0E0, 0.0E0</td><td>false</td>
    *   <td>not known: the runtime decides whether they are equal</td></tr>
    * <tr><td>1 (a BigDecimal), 2.0E0 (a Double)</td><td>false</td>
-   *   <td>not known: the values have different classes</td></tr>
+   *   <td>not known: {@link #canCompare} rejects the values</td></tr>
+   * <tr><td>ARRAY[1, 2], ARRAY[1, 3]</td><td>true</td>
+   *   <td>the elements 2 and 3 are different</td></tr>
+   * <tr><td>ARRAY[-0.0E0], ARRAY[0.0E0]</td><td>false</td>
+   *   <td>not known, because it is not known for the elements</td></tr>
+   * <tr><td>MULTISET[1, 2], MULTISET[2, 1]</td><td>false</td>
+   *   <td>equal: the order has no meaning</td></tr>
+   * <tr><td>MULTISET[1, 1, 2], MULTISET[1, 2, 2]</td><td>true</td>
+   *   <td>different numbers of equal elements</td></tr>
+   * <tr><td>ARRAY[1 + 1], ARRAY[2]</td><td>false</td>
+   *   <td>not known: 1 + 1 is not a literal</td></tr>
    * </table>
    *
    * <p>To check that two constants are equal, use
    * {@link #constantsEquivalent}. */
-  private static boolean constantsDiffer(RexNode node1, RexNode node2) {
-    if (constantsEquivalent(node1, node2)) {
-      return false;
+  static boolean constantsDiffer(RexNode node1, RexNode node2) {
+    final boolean isNull1 = RexLiteral.isNullLiteral(node1);
+    final boolean isNull2 = RexLiteral.isNullLiteral(node2);
+    if (isNull1 || isNull2) {
+      // Two NULL elements do not make their ARRAYs different
+      return isNull1 != isNull2;
+    }
+    final List<RexNode> elements1 = constantElements(node1);
+    final List<RexNode> elements2 = constantElements(node2);
+    if (elements1 != null && elements2 != null) {
+      if (elements1.size() != elements2.size()) {
+        return true;
+      }
+      if (node1.getType().getSqlTypeName() == SqlTypeName.MULTISET) {
+        // Any element of node1 can correspond to any element of node2. Sort the
+        // elements, to avoid a comparison of all the pairs. This is possible
+        // only if compareTo can order all the values.
+        final ComparableValues values = new ComparableValues();
+        return addScalars(node1, values)
+            && addScalars(node2, values)
+            && Ordering.<Comparable<?>>natural().nullsFirst()
+                .compare(sortedValue(node1), sortedValue(node2)) != 0;
+      }
+      return Pair.zip(elements1, elements2).stream()
+          .anyMatch(pair -> constantsDiffer(pair.left, pair.right));
     }
     if (node1 instanceof RexLiteral && node2 instanceof RexLiteral) {
-      final Comparable<?> value1 = ((RexLiteral) node1).getValue();
-      final Comparable<?> value2 = ((RexLiteral) node2).getValue();
-      return value1 == null || value2 == null || canCompare(value1, value2);
+      final Comparable value1 = ((RexLiteral) node1).getValue();
+      final Comparable value2 = ((RexLiteral) node2).getValue();
+      //noinspection unchecked
+      return value1 != null
+          && value2 != null
+          && canCompare(value1, value2)
+          && value1.compareTo(value2) != 0;
     }
-    return true;
+    return false;
   }
 
   /** Returns whether both operands of a comparison have type BOOLEAN. */
@@ -2364,6 +2468,11 @@ public class RexSimplify {
     if (v0 == null) {
       return e;
     }
+    if (!canCompare(v0)) {
+      // The value cannot be the bound of a Range, because a Range calls
+      // compareTo on its bounds, which throws for a ROW literal
+      return e;
+    }
     final RangeSet<C> rangeSet = rangeSet(comparison.kind, v0);
     final RangeSet<C> rangeSet2 =
         residue(comparison.ref, rangeSet, predicates.pulledUpPredicates,
@@ -3720,10 +3829,32 @@ public class RexSimplify {
     private boolean positiveZero;
     private boolean negativeZero;
 
+    /** Returns whether {@code compareTo} can order a composite value, such as a
+     * ROW, by this element.
+     *
+     * <p>A composite value is a List, which is Comparable even if its elements
+     * are not; then its {@code compareTo} throws. For example, the elements of
+     * a ROW literal are RexLiterals, which are not Comparable. For simplicity,
+     * this method rejects every floating-point element, not only NaN and
+     * zeros. */
+    private static boolean canCompareElement(@Nullable Object element) {
+      if (element instanceof List) {
+        return ((List<?>) element).stream()
+            .allMatch(ComparableValues::canCompareElement);
+      }
+      return element == null
+          || element instanceof Comparable
+          && !(element instanceof Double)
+          && !(element instanceof Float);
+    }
+
     /** Adds a value, if it can be ordered with the values added before.
      * Returns whether it added the value. */
     boolean add(Comparable<?> value) {
       if (valueClass != null && value.getClass() != valueClass) {
+        return false;
+      }
+      if (value instanceof List && !canCompareElement(value)) {
         return false;
       }
       boolean positiveZero = this.positiveZero;

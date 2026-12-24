@@ -2498,29 +2498,47 @@ class RexProgramTest extends RexProgramTestBase {
     final RexNode negZero = literal(-0d);
     final RexNode one = literal(1d);
 
-    // If x is NaN, "x = x" need not be TRUE, and "x <> x" need not be FALSE
+    // SQL has no literal for NaN. In the comments of this test, NaN means
+    // CAST('NaN' AS DOUBLE).
+
+    // If x is NaN, "x = x" need not be TRUE, and "x <> x" need not be FALSE.
+    // x = x
     checkSimplifyUnchanged(eq(x, x));
+    // x <> x
     checkSimplifyUnchanged(ne(x, x));
+    // x <= x
     checkSimplifyUnchanged(le(x, x));
+    // x < x
     checkSimplifyUnchanged(lt(x, x));
 
-    // Comparisons of two literals
+    // Comparisons of two literals.
+    // NaN = NaN
     checkSimplifyUnchanged(eq(nan, nan));
+    // NaN > 1E0
     checkSimplifyUnchanged(gt(nan, one));
+    // -0E0 = 0E0
     checkSimplifyUnchanged(eq(negZero, zero));
+    // -0E0 < 0E0
     checkSimplifyUnchanged(lt(negZero, zero));
 
-    // Comparisons of x with NaN, or with both -0.0 and 0.0
+    // Comparisons of x with NaN, or with both -0.0 and 0.0.
+    // x < NaN OR x >= NaN
     checkSimplifyUnchanged(or(lt(x, nan), ge(x, nan)));
+    // x = 0E0 AND x <> -0E0
     checkSimplifyUnchanged(and(eq(x, zero), ne(x, negZero)));
+    // x = 0E0 AND x = -0E0
     checkSimplifyUnchanged(and(eq(x, zero), eq(x, negZero)));
+    // x = -0E0 AND x < 0E0
     checkSimplifyUnchanged(and(eq(x, negZero), lt(x, zero)));
+    // x <> 0E0 OR x <> -0E0
     checkSimplifyUnchanged(or(ne(x, zero), ne(x, negZero)));
+    // x <> -0E0, with the predicate x = 0E0
     final RelOptPredicateList predicates =
         RelOptPredicateList.of(rexBuilder, ImmutableList.of(eq(x, zero)));
     checkSimplifyFilter(ne(x, negZero), predicates, "<>($0, -0.0E0)");
 
-    // Comparisons of other literals do not depend on the runtime
+    // Comparisons of other literals do not depend on the runtime.
+    // 0E0 < 1E0
     checkSimplify(lt(zero, one), "true");
 
     // "x = y" is redundant only if x and y are equal to the same constant. The
@@ -2530,28 +2548,168 @@ class RexProgramTest extends RexProgramTestBase {
     final RexNode two = literal(2d);
     final RexNode exactOne =
         rexBuilder.makeExactLiteral(BigDecimal.ONE, tDouble());
+    // x = CAST(1 AS DOUBLE) AND y = 2E0 AND x = y
     checkSimplifyUnchanged(and(eq(x, exactOne), eq(y, two), eq(x, y)));
+    // x = -0E0 AND y = 0E0 AND x = y
     checkSimplifyUnchanged(and(eq(x, negZero), eq(y, zero), eq(x, y)));
+    // x = 1E0 AND y = 1E0 AND x = y
     checkSimplifyFilter(and(eq(x, one), eq(y, one), eq(x, y)),
         "AND(=($0, 1.0E0), =($1, 1.0E0))");
+    // x = 1E0 AND y = 2E0 AND x = y
     checkSimplifyFilter(and(eq(x, one), eq(y, two), eq(x, y)), "false");
 
-    // If x is NaN, "NOT (x < y)" can be TRUE when "x >= y" is FALSE
+    // If x is NaN, "NOT (x < y)" can be TRUE when "x >= y" is FALSE.
+    // NOT (x < y)
     checkSimplifyUnchanged(not(lt(x, y)));
+    // NOT (x < x)
     checkSimplifyUnchanged(not(lt(x, x)));
+    // NOT (NaN < 1E0)
     checkSimplifyUnchanged(not(lt(nan, one)));
+    // NOT (x BETWEEN 1E0 AND 2E0)
     checkSimplifyUnchanged(not(rexBuilder.makeBetween(x, one, two)));
+    // NOT (x >= 1E0 AND x <= 2E0)
     checkSimplify(not(and(ge(x, one), le(x, two))),
         "OR(NOT(>=($0, 1.0E0)), NOT(<=($0, 2.0E0)))");
-    // "<>" is the negation of "=" for all values, including NaN
+    // "<>" is the negation of "=" for all values, including NaN.
+    // NOT (x = y)
     checkSimplify(not(eq(x, y)), "<>($0, $1)");
+    // NOT (x <> y)
     checkSimplify(not(ne(x, y)), "=($0, $1)");
 
     // If x is NaN, "x < 1" and "x >= 1" can both be FALSE, so these terms do
-    // not cover all the values of x, and "x < 1 OR x > 1" is not "x <> 1"
+    // not cover all the values of x, and "x < 1 OR x > 1" is not "x <> 1".
+    // x < 1E0 OR x >= 1E0
     checkSimplifyUnchanged(or(lt(x, one), ge(x, one)));
+    // x < 1E0 OR x > 1E0
     checkSimplifyUnchanged(or(lt(x, one), gt(x, one)));
+    // x > 0E0 AND x < 1E0
     checkSimplifyUnchanged(and(gt(x, zero), lt(x, one)));
+  }
+
+  /** Creates an ARRAY constructor. */
+  private RexNode array(RelDataType type, RexNode... elements) {
+    return rexBuilder.makeCall(type,
+        SqlStdOperatorTable.ARRAY_VALUE_CONSTRUCTOR,
+        ImmutableList.copyOf(elements));
+  }
+
+  /** Creates a MULTISET constructor. */
+  private RexNode multiset(RelDataType type, RexNode... elements) {
+    return rexBuilder.makeCall(type, SqlStdOperatorTable.MULTISET_VALUE,
+        ImmutableList.copyOf(elements));
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8063">[CALCITE-8063]
+   * RexSimplify should not assume how the runtime treats special FP
+   * values</a>. Two constants that are different RexNodes can have the same
+   * value. For example, the runtime can treat -0.0 and 0.0 as equal, so a value
+   * can be equal to both, also if they are elements of an ARRAY. */
+  @Test void testSimplifyConstantsThatCanBeEqual() {
+    // Paranoid mode cannot enumerate the values of a DOUBLE
+    simplify = this.simplify.withParanoid(false);
+    final RexNode zero = literal(0d);
+    final RexNode negZero = literal(-0d);
+    final RexNode one = literal(1d);
+    final RexNode two = literal(2d);
+
+    // Comparisons of ROW and MULTISET literals. Their elements are RexLiterals,
+    // which compareTo cannot compare.
+    final RelDataType rowType =
+        typeFactory.builder().add("A", tDouble()).build();
+    final RelDataType intRowType =
+        typeFactory.builder().add("A", tInt()).build();
+    final RelDataType multisetType =
+        typeFactory.createMultisetType(tDouble(), -1);
+    final RexNode rowLiteral =
+        rexBuilder.makeLiteral(ImmutableList.of(one), rowType, false);
+    final RexNode multisetLiteral =
+        rexBuilder.makeLiteral(ImmutableList.of(one), multisetType, false);
+    final RexNode intRow1 =
+        rexBuilder.makeLiteral(ImmutableList.of(literal(1)), intRowType, false);
+    final RexNode intRow2 =
+        rexBuilder.makeLiteral(ImmutableList.of(literal(2)), intRowType, false);
+    // ROW(1E0) = ROW(1E0)
+    checkSimplifyUnchanged(eq(rowLiteral, rowLiteral));
+    // MULTISET[1E0] = MULTISET[1E0]
+    checkSimplifyUnchanged(eq(multisetLiteral, multisetLiteral));
+    // ROW(1) = ROW(2)
+    checkSimplifyUnchanged(eq(intRow1, intRow2));
+
+    // "a = c1 AND a = c2" is FALSE only if c1 and c2 are known to be different
+    final RelDataType arrayType = tArray(tDouble());
+    final RexNode a = input(arrayType, 0);
+    final RexNode m = input(multisetType, 0);
+    final RexNode r = input(intRowType, 0);
+    // a = ARRAY[0E0] AND a = ARRAY[-0E0]
+    checkSimplifyUnchanged(
+        and(eq(a, array(arrayType, zero)), eq(a, array(arrayType, negZero))));
+    // m = MULTISET[0E0, 1E0] AND m = MULTISET[1E0, -0E0]
+    checkSimplifyUnchanged(
+        and(eq(m, multiset(multisetType, zero, one)),
+            eq(m, multiset(multisetType, one, negZero))));
+    // a = ARRAY[0E0, 1E0] AND a = ARRAY[-0E0, 2E0]
+    checkSimplifyFilter(
+        and(eq(a, array(arrayType, zero, one)),
+            eq(a, array(arrayType, negZero, two))), "false");
+    // a = ARRAY[0E0] AND a = ARRAY[-0E0, 1E0]
+    checkSimplifyFilter(
+        and(eq(a, array(arrayType, zero)),
+            eq(a, array(arrayType, negZero, one))), "false");
+    // a = ARRAY[NULL, 0E0] AND a = ARRAY[NULL, -0E0]
+    checkSimplifyUnchanged(
+        and(eq(a, array(arrayType, nullDouble, zero)),
+            eq(a, array(arrayType, nullDouble, negZero))));
+    // The order of the elements of a multiset has no meaning, but the number of
+    // equal elements has.
+    // m = MULTISET[1E0, 1E0, 2E0] AND m = MULTISET[1E0, 2E0, 2E0]
+    checkSimplifyFilter(
+        and(eq(m, multiset(multisetType, one, one, two)),
+            eq(m, multiset(multisetType, one, two, two))), "false");
+    // m = MULTISET[1E0, NULL] AND m = MULTISET[NULL, 2E0]
+    checkSimplifyFilter(
+        and(eq(m, multiset(multisetType, one, nullDouble)),
+            eq(m, multiset(multisetType, nullDouble, two))), "false");
+    // m = MULTISET[1E0, NULL, 2E0] AND m = MULTISET[2E0, 1E0, NULL]
+    checkSimplifyUnchanged(
+        and(eq(m, multiset(multisetType, one, nullDouble, two)),
+            eq(m, multiset(multisetType, two, one, nullDouble))));
+    // Here each multiset is a literal and not a constructor call.
+    // m = MULTISET[1E0, 2E0] AND m = MULTISET[2E0, 1E0]
+    checkSimplifyUnchanged(
+        and(eq(m, rexBuilder.makeLiteral(ImmutableList.of(one, two), multisetType, false)),
+            eq(m, rexBuilder.makeLiteral(ImmutableList.of(two, one), multisetType, false))));
+    // r = ROW(1) AND r = ROW(2)
+    checkSimplifyFilter(and(eq(r, intRow1), eq(r, intRow2)), "false");
+    // It is not known whether the constants 1 + 1 and 2 are different.
+    // i = ARRAY[1 + 1] AND i = ARRAY[2]
+    final RelDataType intArrayType = tArray(tInt());
+    final RexNode i = input(intArrayType, 0);
+    checkSimplifyUnchanged(
+        and(eq(i, array(intArrayType, plus(literal(1), literal(1)))),
+            eq(i, array(intArrayType, literal(2)))));
+
+    // The condition of the first WHEN can be TRUE when the condition of the
+    // second WHEN is TRUE, so it must stay.
+    // CASE WHEN x = -0E0 THEN FALSE WHEN x = 0E0 THEN TRUE ELSE FALSE END
+    final RexNode x = input(tDouble(), 0);
+    checkSimplify(
+        case_(eq(x, negZero), falseLiteral, eq(x, zero), trueLiteral,
+            falseLiteral),
+        "AND(=($0, 0.0E0), <>($0, -0.0E0))");
+    // CASE WHEN x = 1E0 THEN FALSE WHEN x = 2E0 THEN TRUE ELSE FALSE END
+    checkSimplify(
+        case_(eq(x, one), falseLiteral, eq(x, two), trueLiteral, falseLiteral),
+        "=($0, 2.0E0)");
+    // An INTEGER 1 and a BIGINT 1 are different RexNodes with the same value.
+    // CASE WHEN y = 1 THEN FALSE WHEN y = CAST(1 AS BIGINT) THEN TRUE
+    //   ELSE FALSE END
+    final RexNode y = input(tBigInt(), 0);
+    final RexNode bigintOne = literal(BigDecimal.ONE, tBigInt());
+    checkSimplifyFilter(
+        case_(eq(y, literal(1)), falseLiteral, eq(y, bigintOne), trueLiteral,
+            falseLiteral),
+        "false");
   }
 
   /** Test case for

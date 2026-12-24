@@ -2556,7 +2556,11 @@ public class RexUtil {
   public static RexNode andNot(final RexBuilder rexBuilder, RexNode e,
       Iterable<? extends RexNode> notTerms) {
     // If "e" is of the form "x = literal", remove all "x = otherLiteral"
-    // terms from notTerms.
+    // terms from notTerms. This is correct only if the literals are known to be
+    // different; then "x = literal" implies "NOT (x = otherLiteral)". Two
+    // literals that are different RexNodes can have the same value, for
+    // example an INTEGER 1 and a BIGINT 1. Also, the runtime can treat -0.0 and
+    // 0.0 as equal.
     switch (e.getKind()) {
     case EQUALS:
       final RexCall call = (RexCall) e;
@@ -2568,8 +2572,8 @@ public class RexUtil {
                 RexCall call2 = (RexCall) e2;
                 if (call2.getOperands().get(0).equals(call.getOperands().get(0))
                     && call2.getOperands().get(1) instanceof RexLiteral
-                    && !call.getOperands().get(1)
-                          .equals(call2.getOperands().get(1))) {
+                    && RexSimplify.constantsDiffer(call.getOperands().get(1),
+                        call2.getOperands().get(1))) {
                   return false;
                 }
                 break;
