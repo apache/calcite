@@ -1757,6 +1757,22 @@ having count(*) > 1;
 
 !ok
 
+# [CALCITE-8082] ProjectOverSumToSum0Rule incorrectly converts nullable
+# windowed SUM calls to SUM0
+# Verified on Postgres and DuckDB.
+select x, sum(x) over (partition by x) is null as is_null
+from (values (5)) as t(x)
+group by rollup(x);
++---+---------+
+| X | IS_NULL |
++---+---------+
+| 5 | false   |
+|   | true    |
++---+---------+
+(2 rows)
+
+!ok
+
 !set planner-rules original
 
 !set hep-rules "

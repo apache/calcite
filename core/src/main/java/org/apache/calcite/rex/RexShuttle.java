@@ -41,7 +41,7 @@ public class RexShuttle implements RexVisitor<RexNode> {
   @Override public RexNode visitOver(RexOver over) {
     boolean[] update = {false};
     List<RexNode> clonedOperands = visitList(over.operands, update);
-    SqlAggFunction overAggregator = visitOverAggFunction(over.getAggOperator());
+    SqlAggFunction overAggregator = visitOverAggFunction(over);
     RexWindow window = visitWindow(over.getWindow());
     if (update[0] || (window != over.getWindow()) || overAggregator != over.getAggOperator()) {
       // REVIEW jvs 8-Mar-2005:  This doesn't take into account
@@ -60,6 +60,12 @@ public class RexShuttle implements RexVisitor<RexNode> {
     } else {
       return over;
     }
+  }
+
+  /** Visits the aggregate function of a window call, allowing a rewrite
+   * to depend on the call's result type or frame. */
+  protected SqlAggFunction visitOverAggFunction(RexOver over) {
+    return visitOverAggFunction(over.getAggOperator());
   }
 
   public SqlAggFunction visitOverAggFunction(SqlAggFunction op) {

@@ -59,6 +59,7 @@ import org.apache.calcite.rex.RexInputRef;
 import org.apache.calcite.rex.RexLiteral;
 import org.apache.calcite.rex.RexNode;
 import org.apache.calcite.rex.RexSubQuery;
+import org.apache.calcite.rex.RexWindowExclusion;
 import org.apache.calcite.runtime.FlatLists;
 import org.apache.calcite.runtime.Hook;
 import org.apache.calcite.schema.SchemaPlus;
@@ -2201,6 +2202,33 @@ class RelToSqlConverterTest {
         RuleSets.ofList(CoreRules.PROJECT_OVER_SUM_TO_SUM0_RULE);
 
     sql(query).withPostgresql().optimize(rules, hepPlanner).ok(expectedPostgresql);
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8082">[CALCITE-8082]
+   * ProjectOverSumToSum0Rule incorrectly converts nullable windowed SUM
+   * calls to SUM0</a>.
+   *
+   * <p>Only the last SUM is guaranteed to see a non-null value.
+   * The first may see a null, and the second has an empty frame. */
+  @Test void testNullableWindowedSum() {
+    final Function<RelBuilder, RelNode> relFn = b -> {
+      b.values(new String[]{"x"}, null, 5);
+      final RelBuilder.OverCall sumOne =
+          b.sum(b.literal(1)).over().rowsBetween(b.currentRow(), b.currentRow());
+      return b.project(
+          b.sum(b.field("x")).over().rowsBetween(b.currentRow(), b.currentRow()).as("s"),
+          sumOne.exclude(RexWindowExclusion.EXCLUDE_CURRENT_ROW).as("e"),
+          sumOne.as("n")).build();
+    };
+    final String expected =
+        "SELECT SUM(\"x\") OVER (ROWS BETWEEN CURRENT ROW AND CURRENT ROW) AS \"s\", "
+        + "SUM(1) OVER (ROWS BETWEEN CURRENT ROW AND CURRENT ROW EXCLUDE CURRENT ROW) AS \"e\", "
+        + "COALESCE(SUM(1) OVER (ROWS BETWEEN CURRENT ROW AND CURRENT ROW), 0) AS \"n\"\n"
+        + "FROM (VALUES (NULL),\n(5)) AS \"t\" (\"x\")";
+    relFn(relFn).withPostgresql()
+        .optimize(RuleSets.ofList(CoreRules.PROJECT_OVER_SUM_TO_SUM0_RULE), null)
+        .ok(expected);
   }
 
   /** Test case for
