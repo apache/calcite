@@ -64,6 +64,26 @@ public interface SqlNameMatcher {
    */
   @Nullable RelDataTypeField field(RelDataType rowType, String fieldName);
 
+  /** Returns declared fields whose names match, in field order.
+   *
+   * <p>Duplicate matches are retained. The returned list is immutable and is
+   * empty if no declared field has a matching name. The default implementation
+   * uses {@link #matches}.
+   *
+   * @param rowType Row type whose declared fields are inspected
+   * @param fieldName Name to match
+   * @return All matching declared fields
+   */
+  default List<RelDataTypeField> fields(RelDataType rowType, String fieldName) {
+    final ImmutableList.Builder<RelDataTypeField> fields = ImmutableList.builder();
+    for (RelDataTypeField field : rowType.getFieldList()) {
+      if (matches(field.getName(), fieldName)) {
+        fields.add(field);
+      }
+    }
+    return fields.build();
+  }
+
   /** Returns how many times a string occurs in a collection.
    *
    * <p>Similar to {@link java.util.Collections#frequency}. */
