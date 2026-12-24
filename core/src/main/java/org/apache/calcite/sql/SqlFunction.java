@@ -33,6 +33,7 @@ import org.apache.calcite.util.Util;
 import org.jspecify.annotations.Nullable;
 
 import java.util.List;
+import java.util.Objects;
 
 import static org.apache.calcite.linq4j.Nullness.castNonNull;
 import static org.apache.calcite.util.Static.RESOURCE;
@@ -154,6 +155,23 @@ public class SqlFunction extends SqlOperator {
       return sqlIdentifier;
     }
     return super.getNameAsId();
+  }
+
+  @Override public boolean equals(@Nullable Object obj) {
+    if (!(obj instanceof SqlFunction)) {
+      return false;
+    }
+    final SqlFunction that = (SqlFunction) obj;
+    return super.equals(that)
+        && Objects.equals(identifierNames(), that.identifierNames());
+  }
+
+  @Override public int hashCode() {
+    return Objects.hash(super.hashCode(), identifierNames());
+  }
+
+  private @Nullable List<String> identifierNames() {
+    return sqlIdentifier == null ? null : sqlIdentifier.names;
   }
 
   /** Use {@link SqlOperandMetadata#paramTypes(RelDataTypeFactory)} on the
