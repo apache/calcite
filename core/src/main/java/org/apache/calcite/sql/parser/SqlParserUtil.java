@@ -84,6 +84,7 @@ import static com.google.common.base.Preconditions.checkArgument;
 import static org.apache.calcite.util.Static.RESOURCE;
 
 import static java.lang.Integer.parseInt;
+import static java.lang.Long.parseLong;
 import static java.util.Objects.requireNonNull;
 
 /**
@@ -248,6 +249,106 @@ public final class SqlParserUtil {
       }
     }
     return builder.toString();
+  }
+
+  /**
+   * Converts a BigQuery quoted string literal into the corresponding Java
+   * string, removing the enclosing quotes (single or double) and decoding
+   * backslash escape sequences.
+   *
+   * <p>The sequences are those of
+   * <a href="https://cloud.google.com/bigquery/docs/reference/standard-sql/lexical#escape_sequences">
+   * GoogleSQL</a>. Unlike in {@link #replaceEscapedChars(String)}, numeric
+   * escapes have a fixed number of digits, and any other sequence is an error.
+   *
+   * @param s Literal, including quotes
+   * @param pos Position of the literal, for error reporting
+   */
+  public static String parseBigQueryString(String s, SqlParserPos pos) {
+    final int end = s.length() - 1; // position of closing quote
+    final StringBuilder b = new StringBuilder(end);
+    for (int i = 1; i < end; i++) {
+      final char c = s.charAt(i);
+      if (c != '\\') {
+        b.append(c);
+        continue;
+      }
+      final int escapeStart = i++;
+      switch (s.charAt(i)) {
+      case 'a':
+        b.append('\u0007');
+        break;
+      case 'b':
+        b.append('\b');
+        break;
+      case 'f':
+        b.append('\f');
+        break;
+      case 'n':
+        b.append('\n');
+        break;
+      case 'r':
+        b.append('\r');
+        break;
+      case 't':
+        b.append('\t');
+        break;
+      case 'v':
+        b.append('\u000B');
+        break;
+      case '\\':
+      case '?':
+      case '"':
+      case '\'':
+      case '`':
+        b.append(s.charAt(i));
+        break;
+      case '0':
+      case '1':
+      case '2':
+      case '3':
+        i = appendCodePoint(b, s, escapeStart, i, 3, 8, pos);
+        break;
+      case 'x':
+      case 'X':
+        i = appendCodePoint(b, s, escapeStart, i + 1, 2, 16, pos);
+        break;
+      case 'u':
+        i = appendCodePoint(b, s, escapeStart, i + 1, 4, 16, pos);
+        break;
+      case 'U':
+        i = appendCodePoint(b, s, escapeStart, i + 1, 8, 16, pos);
+        break;
+      default:
+        throw illegalEscape(s, escapeStart, s.offsetByCodePoints(i, 1), pos);
+      }
+    }
+    return b.toString();
+  }
+
+  /** Appends the code point whose number has exactly {@code digitCount} digits
+   * starting at {@code start}, and returns the index of the last digit. */
+  private static int appendCodePoint(StringBuilder b, String s, int escapeStart,
+      int start, int digitCount, int radix, SqlParserPos pos) {
+    final int end =
+        calculateMaxCharsInSequence(s, start, digitCount,
+            radix == 8 ? SqlParserUtil::isOctalDigit : SqlParserUtil::isHexDigit);
+    if (end == start + digitCount) {
+      final long codePoint = parseLong(s.substring(start, end), radix);
+      if (codePoint <= Character.MAX_CODE_POINT
+          && (codePoint < Character.MIN_SURROGATE
+              || codePoint > Character.MAX_SURROGATE)) {
+        b.appendCodePoint((int) codePoint);
+        return end - 1;
+      }
+    }
+    throw illegalEscape(s, escapeStart, end, pos);
+  }
+
+  private static CalciteContextException illegalEscape(String s, int start,
+      int end, SqlParserPos pos) {
+    return SqlUtil.newContextException(pos,
+        RESOURCE.illegalEscapeSequence(s.substring(start, end)));
   }
 
   /**

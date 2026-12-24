@@ -6843,16 +6843,17 @@ public class SqlOperatorTest {
     final SqlOperatorFixture f = fixture().setFor(SqlLibraryOperators.REGEXP_REPLACE_BIG_QUERY_3)
         .withLibrary(SqlLibrary.BIG_QUERY);
 
-    // Tests for double-backslash indexed capturing groups for regexp_replace in BQ
-    f.checkString("regexp_replace('abc16', 'b(.*)(\\d)', '\\\\2\\\\1X')", "a6c1X",
+    // Tests for backslash-indexed capturing groups for regexp_replace in BQ.
+    // Validated with execute_query 2026.12.3, GoogleSQL's reference implementation.
+    f.checkString("regexp_replace('abc16', 'b(.*)(\\d)', '\\2\\1X')", "a6c1X",
         "VARCHAR NOT NULL");
-    f.checkString("regexp_replace('a\\bc56a\\bc37', 'b(.)(\\d)', '\\\\2\\\\0X')",
+    f.checkString("regexp_replace('a\\bc56a\\bc37', 'b(.)(\\d)', '\\2\\0X')",
         "a\\5bc5X6a\\3bc3X7", "VARCHAR NOT NULL");
-    f.checkString("regexp_replace('abcdefghijabc', 'abc(.)', '\\\\\\\\123xyz')",
+    f.checkString("regexp_replace('abcdefghijabc', 'abc(.)', '\\\\123xyz')",
         "\\123xyzefghijabc", "VARCHAR NOT NULL");
     f.checkString("regexp_replace('abcdefghijabc', 'abc(.)', '$1xy')",
         "$1xyefghijabc", "VARCHAR NOT NULL");
-    f.checkString("regexp_replace('abc123', 'b(.*)(\\d)', '\\\\\\\\$ $\\\\\\\\')",
+    f.checkString("regexp_replace('abc123', 'b(.*)(\\d)', '\\\\$ $\\\\')",
         "a\\$ $\\", "VARCHAR NOT NULL");
 
     f.checkQuery("select regexp_replace('a b c', 'b', 'X')");
@@ -11974,6 +11975,9 @@ public class SqlOperatorTest {
         true);
     f.checkBoolean("CONTAINS_SUBSTR('{\"foo\":\"bar\"}', 'BAR')",
         true);
+    f.checkBoolean("CONTAINS_SUBSTR('{\"foo\":\"\\u0042AR\"}', 'bar')",
+        true);
+    f.checkBoolean("CONTAINS_SUBSTR('C:\\temp', 'TEMP')", true);
     f.checkBoolean("CONTAINS_SUBSTR('{\"foo\":\"bar\"}', 'bar', json_scope=>'JSON_KEYS')",
         false);
     f.checkBoolean("CONTAINS_SUBSTR('{\"foo\":\"bar\"}', 'bar', "

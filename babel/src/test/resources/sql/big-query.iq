@@ -1084,9 +1084,10 @@ SELECT (19 % 19) as result;
 # Uses java.util.regex as a standard for regex processing
 # in Calcite instead of RE2 used by BigQuery/GoogleSQL.
 
+# Validated with execute_query 2026.12.3, GoogleSQL's reference implementation.
 SELECT
   email,
-  REGEXP_CONTAINS(email, '@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+') AS is_valid
+  REGEXP_CONTAINS(email, '@[a-zA-Z0-9-]+\\.[a-zA-Z0-9-.]+') AS is_valid
 FROM
   (SELECT
     ARRAY['foo@example.com', 'bar@example.org', 'www.example.net']
@@ -1103,11 +1104,12 @@ FROM
 
 !ok
 
+# Validated with execute_query 2026.12.3, GoogleSQL's reference implementation.
 SELECT
   email,
-  REGEXP_CONTAINS(email, '^([\w.+-]+@foo\.com|[\w.+-]+@bar\.org)\s*$')
+  REGEXP_CONTAINS(email, '^([\\w.+-]+@foo\\.com|[\\w.+-]+@bar\\.org)\\s*$')
     AS valid_email_address,
-  REGEXP_CONTAINS(email, '^[\w.+-]+@foo\.com|[\w.+-]+@bar\.org\s*$')
+  REGEXP_CONTAINS(email, '^[\\w.+-]+@foo\\.com|[\\w.+-]+@bar\\.org\\s*$')
     AS without_parentheses
 FROM
   (SELECT
@@ -1187,6 +1189,8 @@ SELECT value, regex, REGEXP_EXTRACT(value, regex) AS result FROM characters;
 
 !ok
 
+# The rows with '\\w+&' were validated with execute_query 2026.12.3, GoogleSQL's
+# reference implementation.
 WITH example AS
 (SELECT 'Hello Helloo and Hellooo' AS value, 'H?ello+' AS regex, 1 as position,
 1 AS occurrence UNION ALL
@@ -1215,8 +1219,8 @@ position, occurrence) AS regexp_value FROM example;
 | Hello Helloo and Hellooo | H?ello+ |        3 |          1 | Helloo       |
 | Hello Helloo and Hellooo | H?ello+ |        3 |          2 | Hellooo      |
 | Hello Helloo and Hellooo | H?ello+ |        3 |          3 |              |
-| cats&dogs&rabbits        | \\w+&   |        1 |          2 |              |
-| cats&dogs&rabbits        | \\w+&   |        2 |          3 |              |
+| cats&dogs&rabbits        | \w+&    |        1 |          2 | dogs&        |
+| cats&dogs&rabbits        | \w+&    |        2 |          3 |              |
 +--------------------------+---------+----------+------------+--------------+
 (11 rows)
 
@@ -1535,6 +1539,19 @@ SELECT REGEXP_REPLACE("# Heading", "^# ([a-zA-Z0-9\\s]+$)", "<h1>\\1</h1>");
 +------------------+
 | <h1>Heading</h1> |
 +------------------+
+(1 row)
+
+!ok
+
+# An escaped backslash in the replacement is a literal backslash.
+# Validated with execute_query 2026.12.3, GoogleSQL's reference implementation.
+SELECT REGEXP_REPLACE('abc', '(b)', '\\\\') AS a,
+  REGEXP_REPLACE('abc', '(b)', '\\\\1') AS b;
++-----+------+
+| a   | b    |
++-----+------+
+| a\c | a\1c |
++-----+------+
 (1 row)
 
 !ok
@@ -2157,12 +2174,33 @@ SELECT CONTAINS_SUBSTR('the red house', 'blue') AS result;
 
 !ok
 
-SELECT '\u2168 day' AS a, 'IX' AS b, CONTAINS_SUBSTR('\u2168', 'IX') AS result;
-+------------+----+--------+
-| a          | b  | result |
-+------------+----+--------+
-| \u2168 day | IX | true   |
-+------------+----+--------+
+# BigQuery's documentation has this example, and its result is true. Calcite
+# fails to encode the character, Roman numeral nine, because it does not exist
+# in ISO-8859-1, the default character set.
+SELECT CONTAINS_SUBSTR('\u2168', 'IX') AS result;
+while converting CONTAINS_SUBSTR('Ⅸ', 'IX')
+!error
+
+# The same with a character that exists in it. Not validated with BigQuery.
+SELECT '\u00b2 day' AS a, '2' AS b, CONTAINS_SUBSTR('\u00b2', '2') AS result;
++-------+---+--------+
+| a     | b | result |
++-------+---+--------+
+| ² day | 2 | true   |
++-------+---+--------+
+(1 row)
+
+!ok
+
+# A backslash in a value does not start an escape sequence.
+# Not validated with BigQuery.
+SELECT CONTAINS_SUBSTR('C:\\temp', 'TEMP') AS a,
+  CONTAINS_SUBSTR('C:\\users', '\\Users') AS b;
++------+------+
+| a    | b    |
++------+------+
+| true | true |
++------+------+
 (1 row)
 
 !ok

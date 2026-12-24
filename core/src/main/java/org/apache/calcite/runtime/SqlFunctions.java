@@ -64,7 +64,6 @@ import org.apache.commons.codec.binary.Hex;
 import org.apache.commons.codec.digest.DigestUtils;
 import org.apache.commons.codec.language.Soundex;
 import org.apache.commons.math3.util.CombinatoricsUtils;
-import org.apache.commons.text.StringEscapeUtils;
 import org.apache.commons.text.similarity.LevenshteinDistance;
 
 import com.google.common.base.Splitter;
@@ -577,7 +576,7 @@ public class SqlFunctions {
     private final LoadingCache<String, String> replacementStrCache =
         CacheBuilder.newBuilder()
             .maximumSize(FUNCTION_LEVEL_CACHE_MAX_SIZE.value())
-            .build(CacheLoader.from(RegexFunction::replaceNonDollarIndexedString));
+            .build(CacheLoader.from(s -> replaceBackslashIndexedString(s, s)));
 
     /** Validate regex arguments in REGEXP_* fns, throws an exception
      * for invalid regex patterns, else returns a Pattern object. */
@@ -637,13 +636,22 @@ public class SqlFunctions {
     }
 
     /** Preprocesses double-backslash-based indexing for capturing groups into
-     * $-based indices recognized by java regex, throws an error for invalid escapes. */
+     * $-based indices recognized by java regex, throws an error for invalid escapes.
+     *
+     * @deprecated No longer used, because BigQuery string literals are now
+     * decoded by the parser. */
+    @Deprecated // to be removed before 2.0
     public static String replaceNonDollarIndexedString(String replacement) {
+      return replaceBackslashIndexedString(replacement.replace("\\\\", "\\"), replacement);
+    }
+
+    /** Preprocesses backslash-based indexing for capturing groups into
+     * $-based indices recognized by java regex, throws an error that quotes
+     * {@code original} for invalid escapes. */
+    private static String replaceBackslashIndexedString(String replacement, String original) {
       // Explicitly escaping any $ symbols coming from input
       // to ignore them from being considered as capturing group index
-      String indexedReplacement =
-          replacement.replace("\\\\", "\\")
-              .replace("$", "\\$");
+      String indexedReplacement = replacement.replace("$", "\\$");
 
       // Check each occurrence of escaped chars, convert '\<n>' integers into '$<n>' indices,
       // keep occurrences of '\\' and '\$', throw an error for any other invalid escapes
@@ -657,7 +665,7 @@ public class SqlFunctions {
           indexedReplacement = indexedReplacement.replaceFirst("\\\\(\\d)", "\\$$1");
         } else if (escapedChar != '\\' && escapedChar != '$') {
           // Throw an error if escaped char is not an escaped '\' or an escaped '$'
-          throw RESOURCE.invalidReplacePatternForRegexpReplace(replacement).ex();
+          throw RESOURCE.invalidReplacePatternForRegexpReplace(original).ex();
         }
         // Fetch next occurrence index after current escaped char
         lastOccIdx = indexedReplacement.indexOf("\\", lastOccIdx + 2);
@@ -873,7 +881,7 @@ public class SqlFunctions {
 
     private String regexpReplaceNonDollarIndexed(String s, String regex,
         String replacement, int pos, int occurrence, @Nullable String matchType) {
-      // Modify double-backslash capturing group indices in replacement argument,
+      // Modify backslash capturing group indices in replacement argument,
       // retrieved from cache when available.
       String indexedReplacement;
       try {
@@ -1206,12 +1214,19 @@ public class SqlFunctions {
 
   /** SQL <code>CONTAINS_SUBSTR(expr, substr)</code> operator. */
   public static boolean containsSubstr(Object expr, String substr) {
-    expr = normalize(expr.toString());
+    final String s = expr.toString();
     substr = normalize(substr);
-    if (Boolean.TRUE.equals(JsonFunctions.isJsonObject(expr.toString()))) {
-      return containsSubstr(expr.toString(), substr, "JSON_VALUES");
+    if (Boolean.TRUE.equals(JsonFunctions.isJsonObject(s))) {
+      // Normalize the values, not the JSON text, which may contain escapes
+      final Map<?, ?> map = (Map<?, ?>) requireNonNull(JsonFunctions.dejsonize(s));
+      for (Object value : map.values()) {
+        if (value instanceof String && normalize((String) value).equals(substr)) {
+          return true;
+        }
+      }
+      return false;
     }
-    return ((String) expr).contains(substr);
+    return normalize(s).contains(substr);
   }
 
   /** SQL <code>CONTAINS_SUBSTR(boolean, substr)</code> operator. */
@@ -1232,7 +1247,6 @@ public class SqlFunctions {
   /** Helper for CONTAINS_SUBSTR. */
   private static String normalize(String s) {
     // Before values are compared, should be case folded and normalized using NFKC normalization
-    s = StringEscapeUtils.unescapeJava(s);
     s = Normalizer.normalize(s, Normalizer.Form.NFKC);
     s = lower(s);
     return s;

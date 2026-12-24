@@ -18,13 +18,19 @@ package org.apache.calcite.sql.parser;
 
 import org.apache.calcite.avatica.util.TimeUnit;
 import org.apache.calcite.runtime.CalciteContextException;
+import org.apache.calcite.sql.SqlCall;
 import org.apache.calcite.sql.SqlIntervalQualifier;
+import org.apache.calcite.sql.SqlLiteral;
+import org.apache.calcite.sql.SqlNode;
 import org.apache.calcite.sql.SqlTimeTzLiteral;
 import org.apache.calcite.sql.SqlTimestampTzLiteral;
 
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 
 import static org.hamcrest.CoreMatchers.equalTo;
 import static org.hamcrest.CoreMatchers.is;
@@ -235,5 +241,17 @@ public class SqlParserUtilTest {
     final SqlIntervalQualifier qualifier =
         new SqlIntervalQualifier(TimeUnit.YEAR, TimeUnit.MONTH, POSITION);
     assertThat(SqlParserUtil.intervalToMonths("2-3", qualifier), equalTo(27L));
+  }
+
+  /** Tests that the elements of an array string, which has PostgreSQL's
+   * format, are not decoded as BigQuery literals. */
+  @Test void testArrayStringWithBackslash() throws SqlParseException {
+    final SqlCall array =
+        (SqlCall) SqlParserUtil.parseArrayLiteral("{\"C:\\temp\", \"a\\qb\", \"\\\"c\\\"\"}");
+    final List<String> values = new ArrayList<>();
+    for (SqlNode operand : array.getOperandList()) {
+      values.add(((SqlLiteral) operand).getValueAs(String.class));
+    }
+    assertThat(values, is(Arrays.asList("C:\\temp", "a\\qb", "\"c\"")));
   }
 }
