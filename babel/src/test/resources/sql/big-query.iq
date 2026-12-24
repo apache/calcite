@@ -1084,6 +1084,7 @@ SELECT (19 % 19) as result;
 # Uses java.util.regex as a standard for regex processing
 # in Calcite instead of RE2 used by BigQuery/GoogleSQL.
 
+# Validated with execute_query 2026.12.3, GoogleSQL's reference implementation.
 SELECT
   email,
   REGEXP_CONTAINS(email, '@[a-zA-Z0-9-]+\\.[a-zA-Z0-9-.]+') AS is_valid
@@ -1103,6 +1104,7 @@ FROM
 
 !ok
 
+# Validated with execute_query 2026.12.3, GoogleSQL's reference implementation.
 SELECT
   email,
   REGEXP_CONTAINS(email, '^([\\w.+-]+@foo\\.com|[\\w.+-]+@bar\\.org)\\s*$')
@@ -1187,6 +1189,8 @@ SELECT value, regex, REGEXP_EXTRACT(value, regex) AS result FROM characters;
 
 !ok
 
+# The rows with '\\w+&' were validated with execute_query 2026.12.3, GoogleSQL's
+# reference implementation.
 WITH example AS
 (SELECT 'Hello Helloo and Hellooo' AS value, 'H?ello+' AS regex, 1 as position,
 1 AS occurrence UNION ALL
@@ -1539,7 +1543,8 @@ SELECT REGEXP_REPLACE("# Heading", "^# ([a-zA-Z0-9\\s]+$)", "<h1>\\1</h1>");
 
 !ok
 
-# An escaped backslash in the replacement is a literal backslash
+# An escaped backslash in the replacement is a literal backslash.
+# Validated with execute_query 2026.12.3, GoogleSQL's reference implementation.
 SELECT REGEXP_REPLACE('abc', '(b)', '\\\\') AS a,
   REGEXP_REPLACE('abc', '(b)', '\\\\1') AS b;
 +-----+------+
@@ -2169,12 +2174,14 @@ SELECT CONTAINS_SUBSTR('the red house', 'blue') AS result;
 
 !ok
 
-# BigQuery's example uses Roman numeral nine, but that character does not exist
-# in Calcite's default character set.
+# BigQuery's documentation has this example, and its result is true. Calcite
+# fails to encode the character, Roman numeral nine, because it does not exist
+# in ISO-8859-1, the default character set.
 SELECT CONTAINS_SUBSTR('\u2168', 'IX') AS result;
-Failed to encode 'Ⅸ' in character set 'ISO-8859-1'
+while converting CONTAINS_SUBSTR('Ⅸ', 'IX')
 !error
 
+# The same with a character that exists in it. Not validated with BigQuery.
 SELECT '\u00b2 day' AS a, '2' AS b, CONTAINS_SUBSTR('\u00b2', '2') AS result;
 +-------+---+--------+
 | a     | b | result |
@@ -2185,7 +2192,8 @@ SELECT '\u00b2 day' AS a, '2' AS b, CONTAINS_SUBSTR('\u00b2', '2') AS result;
 
 !ok
 
-# A backslash in a value does not start an escape sequence
+# A backslash in a value does not start an escape sequence.
+# Not validated with BigQuery.
 SELECT CONTAINS_SUBSTR('C:\\temp', 'TEMP') AS a,
   CONTAINS_SUBSTR('C:\\users', '\\Users') AS b;
 +------+------+

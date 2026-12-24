@@ -576,7 +576,7 @@ public class SqlFunctions {
     private final LoadingCache<String, String> replacementStrCache =
         CacheBuilder.newBuilder()
             .maximumSize(FUNCTION_LEVEL_CACHE_MAX_SIZE.value())
-            .build(CacheLoader.from(RegexFunction::replaceNonDollarIndexedString));
+            .build(CacheLoader.from(s -> replaceBackslashIndexedString(s, s)));
 
     /** Validate regex arguments in REGEXP_* fns, throws an exception
      * for invalid regex patterns, else returns a Pattern object. */
@@ -635,9 +635,20 @@ public class SqlFunctions {
       return position <= value.length();
     }
 
-    /** Preprocesses backslash-based indexing for capturing groups into
-     * $-based indices recognized by java regex, throws an error for invalid escapes. */
+    /** Preprocesses double-backslash-based indexing for capturing groups into
+     * $-based indices recognized by java regex, throws an error for invalid escapes.
+     *
+     * @deprecated No longer used, because BigQuery string literals are now
+     * decoded by the parser. */
+    @Deprecated // to be removed before 2.0
     public static String replaceNonDollarIndexedString(String replacement) {
+      return replaceBackslashIndexedString(replacement.replace("\\\\", "\\"), replacement);
+    }
+
+    /** Preprocesses backslash-based indexing for capturing groups into
+     * $-based indices recognized by java regex, throws an error that quotes
+     * {@code original} for invalid escapes. */
+    private static String replaceBackslashIndexedString(String replacement, String original) {
       // Explicitly escaping any $ symbols coming from input
       // to ignore them from being considered as capturing group index
       String indexedReplacement = replacement.replace("$", "\\$");
@@ -654,7 +665,7 @@ public class SqlFunctions {
           indexedReplacement = indexedReplacement.replaceFirst("\\\\(\\d)", "\\$$1");
         } else if (escapedChar != '\\' && escapedChar != '$') {
           // Throw an error if escaped char is not an escaped '\' or an escaped '$'
-          throw RESOURCE.invalidReplacePatternForRegexpReplace(replacement).ex();
+          throw RESOURCE.invalidReplacePatternForRegexpReplace(original).ex();
         }
         // Fetch next occurrence index after current escaped char
         lastOccIdx = indexedReplacement.indexOf("\\", lastOccIdx + 2);
@@ -870,7 +881,7 @@ public class SqlFunctions {
 
     private String regexpReplaceNonDollarIndexed(String s, String regex,
         String replacement, int pos, int occurrence, @Nullable String matchType) {
-      // Modify double-backslash capturing group indices in replacement argument,
+      // Modify backslash capturing group indices in replacement argument,
       // retrieved from cache when available.
       String indexedReplacement;
       try {

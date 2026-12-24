@@ -6843,7 +6843,8 @@ public class SqlOperatorTest {
     final SqlOperatorFixture f = fixture().setFor(SqlLibraryOperators.REGEXP_REPLACE_BIG_QUERY_3)
         .withLibrary(SqlLibrary.BIG_QUERY);
 
-    // Tests for backslash-indexed capturing groups for regexp_replace in BQ
+    // Tests for backslash-indexed capturing groups for regexp_replace in BQ.
+    // Validated with execute_query 2026.12.3, GoogleSQL's reference implementation.
     f.checkString("regexp_replace('abc16', 'b(.*)(\\d)', '\\2\\1X')", "a6c1X",
         "VARCHAR NOT NULL");
     f.checkString("regexp_replace('a\\bc56a\\bc37', 'b(.)(\\d)', '\\2\\0X')",

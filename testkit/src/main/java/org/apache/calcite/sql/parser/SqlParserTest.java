@@ -6238,7 +6238,13 @@ public class SqlParserTest {
 
   /** Test case for
    * <a href="https://issues.apache.org/jira/browse/CALCITE-7921">[CALCITE-7921]
-   * BigQuery string literals should decode backslash escape sequences</a>. */
+   * BigQuery string literals should decode backslash escape sequences</a>.
+   *
+   * <p>The values, and which literals are illegal, were validated with
+   * {@code execute_query} 2026.12.3, the reference implementation of GoogleSQL
+   * (https://github.com/google/googlesql/releases). For example,
+   * {@code SELECT TO_CODE_POINTS('\x41\X4a1')} returns [65, 74, 49], and
+   * {@code SELECT 'a\qb'} fails with "Illegal escape sequence: \q". */
   @Test void testBigQueryStringEscapes() {
     checkBigQueryString("a\\nb", "a\nb");
     checkBigQueryString("a\\\\b", "a\\b");
