@@ -484,4 +484,35 @@ from (values (1), (1), (3)) as t(x);
 !ok
 !set hep-rules original
 
+# [CALCITE-8060] FilterAggregateTransposeRule keeps the row of the empty grouping set when the filter references no columns
+!set hep-rules "
++CoreRules.FILTER_AGGREGATE_TRANSPOSE"
+
+# Result validated with Postgres 14.13 and DuckDB 2.0.0.
+select count(*) as c
+from dept
+group by rollup (loc)
+having char_length('a') = 2;
++---+
+| C |
++---+
++---+
+(0 rows)
+
+!ok
+
+# Result validated with Postgres 14.13 and DuckDB 2.0.0.
+select count(*) as c
+from dept
+group by grouping sets ((dname, loc), (loc), ())
+having char_length('a') = 2;
++---+
+| C |
++---+
++---+
+(0 rows)
+
+!ok
+!set hep-rules original
+
 # End hep.iq

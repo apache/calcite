@@ -4008,6 +4008,31 @@ public class RelMetadataTest {
   }
 
   /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8060">[CALCITE-8060]
+   * FilterAggregateTransposeRule keeps the row of the empty grouping set when
+   * the filter references no columns</a>.
+   *
+   * <p>An empty grouping set produces a row even if no input row satisfies the
+   * predicate, so the predicate does not hold on the output. */
+  @Test void testPullUpConstantPredicateFromAggregation() {
+    final String predicate = "[=(CHAR_LENGTH('a'), 2)]";
+    checkPullUpConstantPredicate("deptno", predicate);
+    checkPullUpConstantPredicate("grouping sets ((deptno), (deptno, job))", predicate);
+    checkPullUpConstantPredicate("rollup (deptno)", "[]");
+    checkPullUpConstantPredicate("grouping sets ((deptno, job), ())", "[]");
+  }
+
+  private void checkPullUpConstantPredicate(String groupBy, String expected) {
+    final String sql = "select deptno, count(*)\n"
+        + "from (select * from emp where char_length('a') = 2)\n"
+        + "group by " + groupBy;
+    final RelNode rel = sql(sql).toRel();
+    final RelMetadataQuery mq = rel.getCluster().getMetadataQuery();
+    assertThat(groupBy, mq.getPulledUpPredicates(rel).pulledUpPredicates,
+        sortsAs(expected));
+  }
+
+  /** Test case for
    * <a href="https://issues.apache.org/jira/browse/CALCITE-1960">[CALCITE-1960]
    * RelMdPredicates.getPredicates is slow if there are many equivalent
    * columns</a>. There are much less duplicates after

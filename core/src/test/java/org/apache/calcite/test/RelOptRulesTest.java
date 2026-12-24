@@ -1663,6 +1663,28 @@ class RelOptRulesTest extends RelOptTestBase {
   }
 
   /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8060">[CALCITE-8060]
+   * FilterAggregateTransposeRule keeps the row of the empty grouping set when
+   * the filter references no columns</a>. */
+  @Test void testDoNotPushConstantFilterPastAggWithEmptyGroupingSet() {
+    final String sql = "select count(*) as c\n"
+        + "from dept\n"
+        + "group by rollup (name)\n"
+        + "having char_length('a') = 2";
+    sql(sql).withRule(CoreRules.FILTER_AGGREGATE_TRANSPOSE).checkUnchanged();
+  }
+
+  /** As {@link #testDoNotPushConstantFilterPastAggWithEmptyGroupingSet()}, but
+   * no grouping set is empty, so the rule can push the filter. */
+  @Test void testPushConstantFilterPastAggWithoutEmptyGroupingSet() {
+    final String sql = "select count(*) as c\n"
+        + "from dept\n"
+        + "group by grouping sets ((name), (name, deptno))\n"
+        + "having char_length('a') = 2";
+    sql(sql).withRule(CoreRules.FILTER_AGGREGATE_TRANSPOSE).check();
+  }
+
+  /** Test case for
    * <a href="https://issues.apache.org/jira/browse/CALCITE-448">[CALCITE-448]
    * FilterIntoJoinRule creates filters containing invalid RexInputRef</a>. */
   @Test void testPushFilterPastProject() {
