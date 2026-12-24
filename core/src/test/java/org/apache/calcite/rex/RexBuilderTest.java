@@ -1275,6 +1275,96 @@ class RexBuilderTest {
     assertThat(rexBuilder.makeZeroRexNode(type), is(equalTo(expected)));
   }
 
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8079">[CALCITE-8079]
+   * RexBuilder.makeLiteral throws for an empty ARRAY, MAP or MULTISET</a>. */
+  @Test void testMakeLiteralForEmptyCollection() {
+    final RelDataTypeFactory typeFactory =
+        new SqlTypeFactoryImpl(RelDataTypeSystem.DEFAULT);
+    final RexBuilder builder = new RexBuilder(typeFactory);
+    final RelDataType intType = typeFactory.createSqlType(SqlTypeName.INTEGER);
+    final RelDataType nullableIntType =
+        typeFactory.createTypeWithNullability(intType, true);
+    for (RelDataType type : ImmutableList.of(intType, nullableIntType)) {
+      checkEmptyCollection(builder, ImmutableList.of(),
+          typeFactory.createArrayType(type, -1), "ARRAY()");
+      checkEmptyCollection(builder, ImmutableMap.of(),
+          typeFactory.createMapType(type, type), "MAP()");
+      checkEmptyCollection(builder, ImmutableList.of(),
+          typeFactory.createMultisetType(type, -1), "MULTISET()");
+    }
+
+    // If there are elements, the type is still derived from them
+    final RexNode array =
+        builder.makeLiteral(ImmutableList.of(1),
+            typeFactory.createArrayType(nullableIntType, -1), false);
+    assertThat(array.getType().getFullTypeString(),
+        is("INTEGER NOT NULL ARRAY NOT NULL"));
+  }
+
+  private static void checkEmptyCollection(RexBuilder builder, Object value,
+      RelDataType type, String expected) {
+    final RexNode literal = builder.makeLiteral(value, type, true);
+    assertThat(literal, hasToString(expected));
+    assertThat(literal.getType(), is(type));
+
+    final RelDataType nullableType =
+        builder.getTypeFactory().createTypeWithNullability(type, true);
+    final RexNode nullableLiteral =
+        builder.makeLiteral(value, nullableType, true);
+    assertThat(nullableLiteral,
+        hasToString("CAST(" + expected + "):"
+            + nullableType.getFullTypeString()));
+    assertThat(nullableLiteral.getType(), is(nullableType));
+
+    // Without a cast, the type of the literal is not nullable
+    assertThat(builder.makeLiteral(value, type, false).getType(), is(type));
+    assertThat(builder.makeLiteral(value, nullableType, false).getType(),
+        is(type));
+  }
+
+  /** As {@link #testMakeLiteralForEmptyCollection()}, but the empty
+   * collections are inside another ARRAY, MAP, MULTISET or ROW. */
+  @Test void testMakeLiteralForNestedEmptyCollection() {
+    final RelDataTypeFactory typeFactory =
+        new SqlTypeFactoryImpl(RelDataTypeSystem.DEFAULT);
+    final RexBuilder builder = new RexBuilder(typeFactory);
+    final RelDataType intType = typeFactory.createSqlType(SqlTypeName.INTEGER);
+    final RelDataType arrayType = typeFactory.createArrayType(intType, -1);
+    final RelDataType mapType = typeFactory.createMapType(intType, arrayType);
+    final List<Object> empty = ImmutableList.of();
+    final List<Object> one = ImmutableList.of(1);
+
+    final RelDataType arrayArrayType =
+        typeFactory.createArrayType(arrayType, -1);
+    final RexNode array =
+        builder.makeLiteral(ImmutableList.of(empty, one), arrayArrayType, true);
+    assertThat(array, hasToString("ARRAY(ARRAY(), ARRAY(1))"));
+    assertThat(array.getType(), is(arrayArrayType));
+
+    final RexNode map =
+        builder.makeLiteral(ImmutableMap.of(1, empty, 2, one), mapType, true);
+    assertThat(map, hasToString("MAP(1, ARRAY(), 2, ARRAY(1))"));
+    assertThat(map.getType(), is(mapType));
+
+    final RelDataType multisetType =
+        typeFactory.createMultisetType(arrayType, -1);
+    final RexNode multiset =
+        builder.makeLiteral(ImmutableList.of(empty, one), multisetType, true);
+    assertThat(multiset, hasToString("MULTISET(ARRAY(), ARRAY(1))"));
+    assertThat(multiset.getType(), is(multisetType));
+
+    final RelDataType rowType = typeFactory.builder()
+        .add("a", arrayType)
+        .add("m", mapType)
+        .build();
+    final RexNode row =
+        builder.makeLiteral(ImmutableList.of(empty, ImmutableMap.of()),
+            rowType, true);
+    assertThat(row, hasToString("ROW(ARRAY(), MAP())"));
+    assertThat(row.getType(), is(rowType));
+  }
+
   @Test void testCreateCoalesce() {
     RelDataTypeFactory typeFactory = new SqlTypeFactoryImpl(RelDataTypeSystem.DEFAULT);
     RexBuilder b = new RexBuilder(typeFactory);
