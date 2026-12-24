@@ -754,15 +754,12 @@ public class RelJson {
         case MINUS:
         case CAST:
         case SAFE_CAST:
-          map.put("type", toJson(node.getType()));
-          break;
         case ARRAY_VALUE_CONSTRUCTOR:
         case MAP_VALUE_CONSTRUCTOR:
         case MULTISET_VALUE_CONSTRUCTOR:
-          if (call.getOperands().isEmpty()) {
-            // There are no operands to derive the type from
-            map.put("type", toJson(node.getType()));
-          }
+          // The type cannot always be derived from the operands. For example,
+          // an empty ARRAY has no operands.
+          map.put("type", toJson(node.getType()));
           break;
         default:
           break;
