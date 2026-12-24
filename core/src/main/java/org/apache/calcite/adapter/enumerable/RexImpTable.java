@@ -99,6 +99,7 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.Type;
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -2253,6 +2254,26 @@ public class RexImpTable implements RexImplementorTable {
 
   /** Implementor for the {@code GROUPING} aggregate function. */
   static class GroupingImplementor implements AggImplementor {
+    /** Checks that the value of a call to {@code GROUPING} or
+     * {@code GROUPING_ID} fits in the type of the call.
+     *
+     * <p>The value has one bit for each argument. Compute it with unbounded
+     * integers, because a shift of a {@code long} wraps around.
+     *
+     * @param name Name of the function, for the error message
+     * @param argCount Number of arguments of the call
+     * @param type Type of the call
+     * @throws IllegalArgumentException if the value does not fit */
+    static void checkFits(String name, int argCount, RelDataType type) {
+      final BigInteger allBits =
+          BigInteger.ONE.shiftLeft(argCount).subtract(BigInteger.ONE);
+      final BigInteger max = SqlTypeUtil.integerBound(type, true);
+      if (max == null || allBits.compareTo(max) > 0) {
+        throw new IllegalArgumentException(name + " with " + argCount
+            + " arguments does not fit in " + type);
+      }
+    }
+
     @Override public List<Type> getStateType(AggContext info) {
       return ImmutableList.of();
     }
@@ -2273,6 +2294,10 @@ public class RexImpTable implements RexImplementorTable {
       default:
         throw new AssertionError();
       }
+      // The validator rejects a call with too many keys, but a plan built by
+      // RelBuilder is not validated.
+      checkFits(info.aggregation().getName(), keys.size(),
+          result.call().getType());
       Expression e = null;
       if (info.groupSets().size() > 1) {
         final List<Integer> keyOrdinals = info.keyOrdinals();

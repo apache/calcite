@@ -71,6 +71,7 @@ import org.apache.calcite.schema.TableFunction;
 import org.apache.calcite.schema.impl.TableFunctionImpl;
 import org.apache.calcite.schema.impl.ViewTable;
 import org.apache.calcite.schema.impl.ViewTableMacro;
+import org.apache.calcite.sql.SqlAggFunction;
 import org.apache.calcite.sql.SqlIdentifier;
 import org.apache.calcite.sql.SqlKind;
 import org.apache.calcite.sql.SqlMatchRecognize;
@@ -106,6 +107,7 @@ import org.apache.calcite.util.TimestampString;
 import org.apache.calcite.util.Util;
 import org.apache.calcite.util.mapping.Mappings;
 
+import com.google.common.base.Throwables;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
@@ -119,6 +121,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import java.lang.reflect.Method;
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
@@ -2618,6 +2621,62 @@ public class RelBuilderTest {
         + "LogicalAggregate(group=[{6, 7}], g=[GROUPING($7)])\n"
         + "  LogicalTableScan(table=[[scott, EMP]])\n";
     assertThat(root, hasTree(expected));
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8084">[CALCITE-8084]
+   * GROUPING and GROUPING_ID with more than 63 arguments are accepted but
+   * return wrong results</a>.
+   *
+   * <p>A plan built by {@link RelBuilder} is not validated, so the
+   * implementation of GROUPING must reject a call whose value does not fit in
+   * a BIGINT. */
+  @Test void testRunGroupingWithTooManyArguments() throws Exception {
+    // Equivalent SQL:
+    //   SELECT GROUPING(deptno, ..., deptno) AS g
+    //   FROM emp GROUP BY ROLLUP(deptno)
+    // where GROUPING has a given number of arguments.
+    for (SqlAggFunction f
+        : ImmutableList.of(SqlStdOperatorTable.GROUPING,
+            SqlStdOperatorTable.GROUPING_ID)) {
+      for (int argCount : new int[] {63, 64, 65}) {
+        final RelBuilder b = RelBuilder.create(config().build());
+        final ImmutableBitSet deptno = ImmutableBitSet.of(7);
+        final RelNode root =
+            b.scan("EMP")
+                .aggregate(
+                    b.groupKey(deptno,
+                        ImmutableList.of(deptno, ImmutableBitSet.of())),
+                    b.aggregateCall(f,
+                        Collections.nCopies(argCount, b.field("DEPTNO")))
+                        .as("g"))
+                .project(b.field("g"))
+                .build();
+        if (argCount <= 63) {
+          // The largest value is the grand total, which has all bits set.
+          final BigInteger max =
+              BigInteger.ONE.shiftLeft(argCount).subtract(BigInteger.ONE);
+          try (PreparedStatement preparedStatement = RelRunners.run(root)) {
+            final String s =
+                CalciteAssert.toString(preparedStatement.executeQuery());
+            assertThat(s, containsString("g=" + max + "\n"));
+          }
+        } else {
+          // EnumerableRelImplementor wraps the error and keeps it as
+          // suppressed, so look for the message in the whole stack trace.
+          final Throwable e =
+              assertThrows(Throwable.class, () -> {
+                try (PreparedStatement preparedStatement =
+                         RelRunners.run(root)) {
+                  preparedStatement.executeQuery();
+                }
+              });
+          assertThat(Throwables.getStackTraceAsString(e),
+              containsString(f.getName() + " with " + argCount
+                  + " arguments does not fit in BIGINT"));
+        }
+      }
+    }
   }
 
   @Test void testAggregateGroupingWithDistinctFails() {

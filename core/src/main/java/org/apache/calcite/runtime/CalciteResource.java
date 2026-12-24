@@ -427,6 +427,9 @@ public interface CalciteResource {
   @BaseMessage("Argument to {0} operator must be a grouped expression")
   ExInst<SqlValidatorException> groupingArgument(String a0);
 
+  @BaseMessage("{0} operator may have at most {1,number,#} arguments")
+  ExInst<SqlValidatorException> groupingTooManyArguments(String a0, int a1);
+
   @BaseMessage("{0} operator may only occur in an aggregate query")
   ExInst<SqlValidatorException> groupingInAggregate(String a0);
 
