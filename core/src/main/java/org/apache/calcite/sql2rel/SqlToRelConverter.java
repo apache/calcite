@@ -903,6 +903,27 @@ public class SqlToRelConverter {
     } else {
       bb.setRoot(bb.root(), true);
     }
+
+    convertOutputCasts(bb, select);
+  }
+
+  /** Applies the casts of {@link SelectScope#getOutputCasts} above the Sort. */
+  private void convertOutputCasts(Blackboard bb, SqlSelect select) {
+    final PairList<Integer, RelDataType> outputCasts =
+        requireNonNull(validator().getRawSelectScope(select), "selectScope")
+            .getOutputCasts();
+    if (outputCasts.isEmpty()) {
+      return;
+    }
+    relBuilder.push(bb.root());
+    final List<RexNode> exprs = new ArrayList<>(relBuilder.fields());
+    outputCasts.forEach((ordinal, type) ->
+        exprs.set(ordinal,
+            rexBuilder.makeCast(type, exprs.get(ordinal), true, false)));
+    bb.setRoot(
+        relBuilder.projectNamed(exprs, bb.root().getRowType().getFieldNames(), true)
+            .build(),
+        true);
   }
 
   /**

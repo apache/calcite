@@ -16,8 +16,10 @@
  */
 package org.apache.calcite.sql.validate.implicit;
 
+import org.apache.calcite.adapter.java.JavaTypeFactory;
 import org.apache.calcite.rel.type.RelDataType;
 import org.apache.calcite.rel.type.RelDataTypeFactory;
+import org.apache.calcite.rel.type.RelDataTypeFactoryImpl;
 import org.apache.calcite.rel.type.RelDataTypeField;
 import org.apache.calcite.rex.RexUtil;
 import org.apache.calcite.sql.SqlCall;
@@ -41,6 +43,7 @@ import org.apache.calcite.sql.type.SqlTypeFamily;
 import org.apache.calcite.sql.type.SqlTypeMappingRule;
 import org.apache.calcite.sql.type.SqlTypeUtil;
 import org.apache.calcite.sql.validate.PipeNamespace;
+import org.apache.calcite.sql.validate.SelectScope;
 import org.apache.calcite.sql.validate.SqlValidator;
 import org.apache.calcite.sql.validate.SqlValidatorScope;
 import org.apache.calcite.util.Util;
@@ -74,6 +77,35 @@ public class TypeCoercionImpl extends AbstractTypeCoercion {
     super(typeFactory, validator);
   }
 
+  /** Casts a column of a SELECT that has an ORDER BY. The cast applies to the
+   * sorted rows, see {@link SelectScope#getOutputCasts}. */
+  private boolean coerceSortedColumn(SqlSelect select, int columnIndex,
+      RelDataType targetType) {
+    final SelectScope scope =
+        requireNonNull(validator.getRawSelectScope(select), "scope");
+    final SqlNode selectItem =
+        requireNonNull(scope.getExpandedSelectList(), "expandedSelectList")
+            .get(columnIndex);
+    if (!isCoercible(selectItem)) {
+      return false;
+    }
+    if (RelDataTypeFactoryImpl.isJavaType(targetType)) {
+      targetType = ((JavaTypeFactory) factory).toSql(targetType);
+    }
+    // The type of the column, not of the select item: they are different if
+    // this column was cast before.
+    final RelDataType columnType =
+        validator.deriveType(scope, select).getFieldList().get(columnIndex)
+            .getType();
+    if (!needToCast(columnType, targetType, validator.getTypeMappingRule())) {
+      return false;
+    }
+    final RelDataType castType = syncAttributes(columnType, targetType);
+    scope.addOutputCast(columnIndex, castType);
+    updateInferredColumnType(scope, select, columnIndex, castType);
+    return true;
+  }
+
   /**
    * Widen a SqlNode's field type to common type,
    * mainly used for set operations like UNION, INTERSECT and EXCEPT.
@@ -105,6 +137,9 @@ public class TypeCoercionImpl extends AbstractTypeCoercion {
     switch (kind) {
     case SELECT:
       SqlSelect selectNode = (SqlSelect) query;
+      if (selectNode.hasOrderBy()) {
+        return coerceSortedColumn(selectNode, columnIndex, targetType);
+      }
       SqlValidatorScope scope1 = validator.getSelectScope(selectNode);
       if (!coerceColumnType(scope1, getSelectList(selectNode), columnIndex, targetType)) {
         return false;
