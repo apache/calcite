@@ -311,8 +311,10 @@ public class ${parser.class} extends SqlAbstractParserImpl
     }
 
     /** Returns the value of a string that uses backslash as the escape
-     * character. In a PostgreSQL-style array string, whose elements also use
-     * these tokens, only the enclosing quote can be escaped. */
+     * character. The tokens exist only in the lexical states BQID and BQHID,
+     * so other lexical policies never get here from a SQL literal. In a
+     * PostgreSQL-style array string, whose elements also use these tokens,
+     * only the enclosing quote can be escaped. */
     private String parseBackslashString(Token token) {
         if (parsingArrayString) {
             final String quote = token.image.substring(0, 1);

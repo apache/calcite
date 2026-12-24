@@ -16,6 +16,7 @@
  */
 package org.apache.calcite.sql.parser;
 import org.apache.calcite.avatica.util.Quoting;
+import org.apache.calcite.config.Lex;
 import org.apache.calcite.sql.JoinType;
 import org.apache.calcite.sql.SqlCall;
 import org.apache.calcite.sql.SqlDelete;
@@ -6279,10 +6280,14 @@ public class SqlParserTest {
         .withDialect(BIG_QUERY)
         .fails("Illegal escape sequence '\\\\q' in string literal");
 
-    // Other dialects are not affected
-    sql("select 'a\\nb'")
-        .withDialect(MYSQL)
-        .node(isCharLiteral("a\\nb"));
+    // No other lexical policy decodes escapes, or rejects what BigQuery rejects
+    for (Lex lex : Lex.values()) {
+      if (lex != Lex.BIG_QUERY) {
+        sql("select 'a\\n\\q\\x4'")
+            .withConfig(c -> c.withLex(lex))
+            .node(isCharLiteral("a\\n\\q\\x4"));
+      }
+    }
   }
 
   /** Checks the value of a BigQuery literal with a given body, in single and
