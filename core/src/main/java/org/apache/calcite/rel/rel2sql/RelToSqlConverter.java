@@ -408,30 +408,18 @@ public class RelToSqlConverter extends SqlImplementor
     final Result rightResult = visitInput(e, 1).resetAlias();
     final SqlSelect sqlSelect = leftResult.asSelect();
     final SqlNode leftFrom = sqlSelect.getFrom();
-    final boolean isSelectStar =
-        sqlSelect.getSelectList().equals(SqlNodeList.SINGLETON_STAR);
-    final Context leftContext;
-    final String outerAliasToReplace;
-    final String targetAlias;
-    if (leftFrom != null && leftFrom.getKind() == SqlKind.JOIN && isSelectStar) {
-      leftContext = rawLeftResult.qualifiedContext();
-      outerAliasToReplace = null;
-      targetAlias = null;
-    } else {
-      leftContext = leftResult.qualifiedContext();
-      outerAliasToReplace = leftResult.neededAlias;
-      if (leftFrom != null && leftFrom.getKind() == SqlKind.AS) {
-        final SqlNode existingAlias = ((SqlCall) leftFrom).operand(1);
-        targetAlias = ((SqlIdentifier) existingAlias).getSimple();
-      } else {
-        targetAlias = leftResult.neededAlias;
-      }
-    }
+    final boolean keepJoinContext = isSelectStarOverJoin(sqlSelect);
+    final Context leftContext =
+        (keepJoinContext ? rawLeftResult : leftResult).qualifiedContext();
+    final String outerAliasToReplace =
+        keepJoinContext ? null : leftResult.neededAlias;
     final Context rightContext = rightResult.qualifiedContext();
 
     SqlNode sqlCondition =
         convertConditionToSqlNode(e.getCondition(), leftContext, rightContext);
-    if (outerAliasToReplace != null && targetAlias != null) {
+    if (outerAliasToReplace != null) {
+      final String targetAlias =
+          outerTargetAlias(leftFrom, outerAliasToReplace);
       SqlShuttle visitor =
           new AliasReplacementShuttle(outerAliasToReplace, targetAlias,
               e.getLeft().getRowType(), sqlSelect.getSelectList());
@@ -475,6 +463,22 @@ public class RelToSqlConverter extends SqlImplementor
       sqlSelect.setFrom(as(leftFrom, outerAliasToReplace));
     }
     return result(sqlSelect, ImmutableList.of(Clause.FROM), e, null);
+  }
+
+  private static boolean isSelectStarOverJoin(SqlSelect sqlSelect) {
+    final SqlNode from = sqlSelect.getFrom();
+    return from != null
+        && from.getKind() == SqlKind.JOIN
+        && sqlSelect.getSelectList().equals(SqlNodeList.SINGLETON_STAR);
+  }
+
+  private static String outerTargetAlias(@Nullable SqlNode from,
+      String fallbackAlias) {
+    if (from != null && from.getKind() == SqlKind.AS) {
+      final SqlNode existingAlias = ((SqlCall) from).operand(1);
+      return ((SqlIdentifier) existingAlias).getSimple();
+    }
+    return fallbackAlias;
   }
 
   /** Returns whether this join should be unparsed as a {@link JoinType#COMMA}.
