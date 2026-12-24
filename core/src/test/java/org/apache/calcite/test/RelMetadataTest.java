@@ -2281,6 +2281,29 @@ public class RelMetadataTest {
         .assertThatAreColumnsUnique(bitSetOf(0, 1), is(true));
   }
 
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8077">[CALCITE-8077]
+   * RelMdColumnUniqueness can incorrectly infer uniqueness for null-safe joins</a>. */
+  @Test void testNullSafeJoinKeys() {
+    sql("select v.id from (select k from (values (null), (1)) t(k) group by rollup(k)) g\n"
+        + "right join (values (1, null), (2, 1)) v(id, k) on g.k is not distinct from v.k")
+        .assertRowsUnique(true, nullValue(Boolean.class), "Two null keys match id 1")
+        .assertThatUniqueKeysAre(true);
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8077">[CALCITE-8077]
+   * RelMdColumnUniqueness can incorrectly infer uniqueness for null-safe joins</a>. */
+  @Test void testNullSafeJoinWithCompositeKey() {
+    // An independent null-safe comparison can still match two groups.
+    sql("select v.id from (values (1, 1, null), (2, null, 1), (3, 1, 1)) v(id, a, b)\n"
+        + "left join (select a, b from (values (1, null), (1, 1)) t(a, b)\n"
+        + "  group by rollup(a, b)) g\n"
+        + "on g.a = v.a and g.b is not distinct from v.b")
+        .assertRowsUnique(true, nullValue(Boolean.class), "The b columns can both be null")
+        .assertThatUniqueKeysAre(true);
+  }
+
   @Test void testColumnUniquenessForConstantKey() {
     final String sql = ""
         + "select *\n"

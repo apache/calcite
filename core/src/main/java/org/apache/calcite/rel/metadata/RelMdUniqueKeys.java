@@ -42,6 +42,7 @@ import org.apache.calcite.rex.RexNode;
 import org.apache.calcite.rex.RexProgram;
 import org.apache.calcite.util.ImmutableBitSet;
 import org.apache.calcite.util.ImmutableIntList;
+import org.apache.calcite.util.Pair;
 import org.apache.calcite.util.Util;
 
 import com.google.common.collect.ImmutableList;
@@ -64,6 +65,7 @@ import static org.apache.calcite.rel.metadata.RelMdColumnUniqueness.PASSTHROUGH_
 import static org.apache.calcite.rel.metadata.RelMdColumnUniqueness.canCombineFullJoinKeys;
 import static org.apache.calcite.rel.metadata.RelMdColumnUniqueness.canPassThroughKey;
 import static org.apache.calcite.rel.metadata.RelMdColumnUniqueness.getConstantColumnSet;
+import static org.apache.calcite.rel.metadata.RelMdColumnUniqueness.getNullMatchingKeys;
 
 /**
  * RelMdUniqueKeys supplies a default implementation of
@@ -263,21 +265,15 @@ public class RelMdUniqueKeys
 
     // locate the columns that participate in equijoins
     final JoinInfo joinInfo = rel.analyzeCondition();
-
-    // determine if either or both the LHS and RHS are unique on the
-    // equijoin columns
-    final Boolean leftUnique =
-        mq.areColumnsUnique(left, joinInfo.leftSet(), ignoreNulls);
-    final Boolean rightUnique =
-        mq.areColumnsUnique(right, joinInfo.rightSet(), ignoreNulls);
+    final Pair<ImmutableBitSet, ImmutableBitSet> nullMatches =
+        getNullMatchingKeys(rel, joinInfo, ignoreNulls);
+    final boolean ignoreKeyNulls = ignoreNulls && nullMatches.left.isEmpty();
 
     // if the right hand side is unique on its equijoin columns, then we can
     // add the unique keys from left if the left hand side is not null
     // generating
-    if ((rightUnique != null)
-        && rightUnique
-        && (leftSet != null)
-        && !rel.getJoinType().generatesNullsOnLeft()) {
+    if (leftSet != null && !rel.getJoinType().generatesNullsOnLeft()
+        && Boolean.TRUE.equals(mq.areColumnsUnique(right, joinInfo.rightSet(), ignoreKeyNulls))) {
       // For unmatched rows, the join column can differ from the constant in the other input.
       ImmutableBitSet leftConstants = rel.getJoinType().isOuterJoin()
           ? ImmutableBitSet.of()
@@ -288,10 +284,8 @@ public class RelMdUniqueKeys
     }
 
     // same as above except left and right are reversed
-    if ((leftUnique != null)
-        && leftUnique
-        && !rightSet.isEmpty()
-        && !rel.getJoinType().generatesNullsOnRight()) {
+    if (!rightSet.isEmpty() && !rel.getJoinType().generatesNullsOnRight()
+        && Boolean.TRUE.equals(mq.areColumnsUnique(left, joinInfo.leftSet(), ignoreKeyNulls))) {
       // rightSet uses join output positions, where the left input columns come first.
       ImmutableBitSet rightConstants = rel.getJoinType().isOuterJoin()
           ? ImmutableBitSet.of()

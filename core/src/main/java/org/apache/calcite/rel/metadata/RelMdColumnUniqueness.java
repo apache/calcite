@@ -85,6 +85,9 @@ public class RelMdColumnUniqueness
   static final Set<SqlKind> PASSTHROUGH_AGGREGATIONS =
       ImmutableSet.of(SqlKind.MIN, SqlKind.MAX, SqlKind.ANY_VALUE);
 
+  private static final Pair<ImmutableBitSet, ImmutableBitSet> NO_NULL_MATCHES =
+      Pair.of(ImmutableBitSet.of(), ImmutableBitSet.of());
+
   //~ Constructors -----------------------------------------------------------
 
   private RelMdColumnUniqueness() {}
@@ -317,6 +320,9 @@ public class RelMdColumnUniqueness
     }
 
     final JoinInfo joinInfo = rel.analyzeCondition();
+    final Pair<ImmutableBitSet, ImmutableBitSet> nullMatches =
+        getNullMatchingKeys(rel, joinInfo, ignoreNulls);
+    final boolean ignoreKeyNulls = ignoreNulls && nullMatches.left.isEmpty();
     if (rel.getJoinType() == JoinRelType.INNER) {
       // Joining with a singleton constrains the keys on the other table
       final Double rightMaxRowCount = mq.getMaxRowCount(right);
@@ -352,13 +358,7 @@ public class RelMdColumnUniqueness
         return null;
       }
       if (leftUnique) {
-        Boolean joinRightKeyUnique = mq.areColumnsUnique(right, joinInfo.rightSet(), ignoreNulls);
-        if (joinRightKeyUnique == null) {
-          return null;
-        }
-        if (joinRightKeyUnique) {
-          return true;
-        }
+        return mq.areColumnsUnique(right, joinInfo.rightSet(), ignoreKeyNulls);
       }
     }
     // Similarly, if the columns originate from the right input
@@ -370,17 +370,49 @@ public class RelMdColumnUniqueness
         return null;
       }
       if (rightUnique) {
-        Boolean joinLeftKeyUnique = mq.areColumnsUnique(left, joinInfo.leftSet(), ignoreNulls);
-        if (joinLeftKeyUnique == null) {
-          return null;
-        }
-        if (joinLeftKeyUnique) {
-          return true;
-        }
+        return mq.areColumnsUnique(left, joinInfo.leftSet(), ignoreKeyNulls);
       }
     }
 
     return false;
+  }
+
+  /** Returns the join keys that may match nulls, in each input's ordinals.
+   * Only needed when the output uniqueness check ignores nulls. */
+  static Pair<ImmutableBitSet, ImmutableBitSet> getNullMatchingKeys(Join rel,
+      JoinInfo joinInfo, boolean ignoreNulls) {
+    if (!ignoreNulls || !joinInfo.nullExclusionFlags.contains(false)) {
+      return NO_NULL_MATCHES;
+    }
+    final ImmutableBitSet.Builder left = joinInfo.leftSet().rebuild();
+    final ImmutableBitSet.Builder right = joinInfo.rightSet().rebuild();
+    // The sets track which join keys can still be null in a match.
+    // '=' rejects nulls. IS NOT DISTINCT FROM can match a null only with
+    // another null, so if either key is known to be non-null, remove both.
+    //
+    // A later comparison can constrain an earlier one. For example, in
+    // l.a IS NOT DISTINCT FROM r.b AND l.a = r.c, the first pass removes
+    // l.a and r.c. The next pass removes r.b.
+    //
+    // Each pass can only remove keys. If the sum of the two cardinalities
+    // stays the same, neither set has changed and another pass would
+    // remove nothing.
+    int count;
+    do {
+      count = left.cardinality() + right.cardinality();
+      for (int i = 0; i < joinInfo.leftKeys.size(); i++) {
+        final int leftKey = joinInfo.leftKeys.get(i);
+        final int rightKey = joinInfo.rightKeys.get(i);
+        if (joinInfo.nullExclusionFlags.get(i)
+            || !rel.getLeft().fieldIsNullable(leftKey)
+            || !rel.getRight().fieldIsNullable(rightKey)
+            || !left.get(leftKey) || !right.get(rightKey)) {
+          left.clear(leftKey);
+          right.clear(rightKey);
+        }
+      }
+    } while (count != left.cardinality() + right.cardinality());
+    return Pair.of(left.build(), right.build());
   }
 
   /** Returns whether two input keys can form a key of a full join.
