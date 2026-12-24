@@ -33,6 +33,9 @@ import com.google.common.collect.ImmutableList;
 
 import org.jspecify.annotations.Nullable;
 
+import java.util.Arrays;
+import java.util.Objects;
+
 /** Pig user-defined function. */
 public class PigUserDefinedFunction extends SqlUserDefinedFunction {
   public final @Nullable FuncSpec funcSpec;
@@ -61,5 +64,55 @@ public class PigUserDefinedFunction extends SqlUserDefinedFunction {
       SqlReturnTypeInference returnTypeInference,
       SqlOperandMetadata operandMetadata, Function function) {
     this(name, returnTypeInference, operandMetadata, function, null);
+  }
+
+  /** {@inheritDoc}
+   *
+   * <p>Piglet creates a new {@link Function} each time it converts a call to a
+   * Pig UDF, so, unlike other user-defined function operators, two Pig UDF
+   * operators are equal when they have the same name, {@link SqlKind kind},
+   * and {@link FuncSpec}. They are not required to wrap the same
+   * {@code Function} instance.
+   *
+   * <p>{@code FuncSpec} does not implement {@code equals}. Equality uses its
+   * class name and constructor arguments, which identify the UDF. Operators
+   * without a {@code FuncSpec}, such as {@code PIG_TUPLE} and {@code PIG_BAG},
+   * are equal when their names match. */
+  @Override public boolean equals(@Nullable Object obj) {
+    if (this == obj) {
+      return true;
+    }
+    if (!(obj instanceof PigUserDefinedFunction)) {
+      return false;
+    }
+    final PigUserDefinedFunction that = (PigUserDefinedFunction) obj;
+    return getName().equals(that.getName())
+        && getKind() == that.getKind()
+        && equalSpec(funcSpec, that.funcSpec);
+  }
+
+  @Override public int hashCode() {
+    return Objects.hash(getName(), getKind(), specHash(funcSpec));
+  }
+
+  /** {@code FuncSpec} has no {@code equals}, so compare the fields that
+   * identify the UDF. */
+  private static boolean equalSpec(@Nullable FuncSpec a, @Nullable FuncSpec b) {
+    if (a == b) {
+      return true;
+    }
+    if (a == null || b == null) {
+      return false;
+    }
+    return Objects.equals(a.getClassName(), b.getClassName())
+        && Arrays.equals(a.getCtorArgs(), b.getCtorArgs());
+  }
+
+  private static int specHash(@Nullable FuncSpec funcSpec) {
+    if (funcSpec == null) {
+      return 0;
+    }
+    return Objects.hash(funcSpec.getClassName(),
+        Arrays.hashCode(funcSpec.getCtorArgs()));
   }
 }
