@@ -806,6 +806,60 @@ public class SqlValidatorTest extends SqlValidatorTestCase {
         .fails("Illegal mixing of types in CASE or COALESCE statement");
   }
 
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8055">[CALCITE-8055]
+   * SqlTypeFactoryImpl.leastRestrictive assumes some casts that do not
+   * exist</a>. */
+  @Test void testLeastRestrictiveDatetime() {
+    expr("^cast(cast(1 as bigint) as time)^")
+        .fails("Cast function cannot convert value of type BIGINT NOT NULL "
+            + "to type TIME\\(0\\) NOT NULL");
+    wholeExpr("case when true then time '23:59:59' "
+        + "else cast(1.5 as decimal(10, 2)) end")
+        .fails("Illegal mixing of types in CASE or COALESCE statement");
+    wholeExpr("case when true then cast(1.5 as decimal(10, 2)) "
+        + "else time '23:59:59' end")
+        .fails("Illegal mixing of types in CASE or COALESCE statement");
+    wholeExpr("case when true then 1 else date '2020-01-01' end")
+        .fails("Illegal mixing of types in CASE or COALESCE statement");
+    sql("select ^time '23:59:59'^ union all select cast(1 as bigint)")
+        .fails("Type mismatch in column 1 of UNION ALL");
+    sql("select ^cast(1 as bigint)^ union all select time '23:59:59'")
+        .fails("Type mismatch in column 1 of UNION ALL");
+
+    // A number can be cast to TIMESTAMP, so these keep the TIMESTAMP type
+    sql("select timestamp '2020-01-01 00:00:00' union all select 1")
+        .columnType("TIMESTAMP(0) NOT NULL");
+    sql("select 1 union all select timestamp '2020-01-01 00:00:00'")
+        .columnType("TIMESTAMP(0) NOT NULL");
+    // but a BOOLEAN cannot be cast to TIMESTAMP
+    wholeExpr("coalesce(timestamp '2020-01-01 00:00:00', 1, true)")
+        .fails("Illegal mixing of types in CASE or COALESCE statement");
+
+    // An interval cannot be cast to a datetime type either
+    expr("^cast(interval '1' hour as time)^")
+        .fails("Cast function cannot convert value of type INTERVAL HOUR NOT NULL "
+            + "to type TIME\\(0\\) NOT NULL");
+    wholeExpr("case when true then time '23:59:59' "
+        + "else interval '1' hour end")
+        .fails("Illegal mixing of types in CASE or COALESCE statement");
+    wholeExpr("case when true then interval '1' hour "
+        + "else time '23:59:59' end")
+        .fails("Illegal mixing of types in CASE or COALESCE statement");
+    sql("select ^time '23:59:59'^ union all select interval '1' hour")
+        .fails("Type mismatch in column 1 of UNION ALL");
+    sql("select ^interval '1' hour^ union all select time '23:59:59'")
+        .fails("Type mismatch in column 1 of UNION ALL");
+
+    // Adding an interval to a datetime gives the datetime type, in both orders
+    expr("time '23:59:59' + interval '1' hour")
+        .columnType("TIME(0) NOT NULL");
+    expr("interval '1' hour + time '23:59:59'")
+        .columnType("TIME(0) NOT NULL");
+    expr("timestamp '2020-01-01 00:00:00' - interval '1.123' second(1, 3)")
+        .columnType("TIMESTAMP(3) NOT NULL");
+  }
+
   @Test void testNullIf() {
     expr("nullif(1,2)").ok();
     expr("nullif(1,2)")
