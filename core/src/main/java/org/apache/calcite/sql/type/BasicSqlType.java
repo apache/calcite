@@ -223,6 +223,12 @@ public class BasicSqlType extends AbstractSqlType {
     if (!withDetail) {
       return;
     }
+    // A default precision comes from the type system. Print it if it is not the
+    // standard one, so that it is part of the digest.
+    if (!printPrecision
+        && getPrecision() != RelDataTypeSystem.DEFAULT.getDefaultPrecision(typeName)) {
+      sb.append(" PRECISION ").append(getPrecision());
+    }
     if (wrappedCharset != null
         && !SqlCollation.IMPLICIT.getCharset().equals(wrappedCharset.getCharset())) {
       sb.append(" CHARACTER SET \"");
