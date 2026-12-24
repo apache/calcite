@@ -23,13 +23,16 @@ import org.apache.calcite.plan.RelOptCluster;
 import org.apache.calcite.plan.RelTraitDef;
 import org.apache.calcite.plan.hep.HepProgram;
 import org.apache.calcite.prepare.CalciteCatalogReader;
+import org.apache.calcite.rel.RelCollations;
 import org.apache.calcite.rel.RelNode;
 import org.apache.calcite.rel.RelRoot;
+import org.apache.calcite.rel.core.AggregateCall;
 import org.apache.calcite.rel.core.Filter;
 import org.apache.calcite.rel.core.JoinRelType;
 import org.apache.calcite.rel.core.Project;
 import org.apache.calcite.rel.core.RelFactories;
 import org.apache.calcite.rel.rules.CoreRules;
+import org.apache.calcite.rel.type.RelDataType;
 import org.apache.calcite.rex.RexCorrelVariable;
 import org.apache.calcite.rex.RexNode;
 import org.apache.calcite.schema.SchemaPlus;
@@ -38,6 +41,7 @@ import org.apache.calcite.sql.fun.SqlStdOperatorTable;
 import org.apache.calcite.sql.parser.SqlParseException;
 import org.apache.calcite.sql.parser.SqlParser;
 import org.apache.calcite.sql.test.SqlTestFactory;
+import org.apache.calcite.sql.type.SqlTypeName;
 import org.apache.calcite.test.CalciteAssert;
 import org.apache.calcite.tools.FrameworkConfig;
 import org.apache.calcite.tools.Frameworks;
@@ -54,6 +58,7 @@ import com.google.common.collect.ImmutableList;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Properties;
@@ -61,7 +66,10 @@ import java.util.Properties;
 import static org.apache.calcite.test.Matchers.hasTree;
 
 import static org.hamcrest.CoreMatchers.containsString;
+import static org.hamcrest.CoreMatchers.is;
+import static org.hamcrest.CoreMatchers.notNullValue;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.hasToString;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import static java.util.Objects.requireNonNull;
@@ -502,6 +510,260 @@ public class RelDecorrelatorTest {
         + "            LogicalFilter(condition=[IS NOT NULL($7)])\n"
         + "              LogicalTableScan(table=[[scott, EMP]])\n";
     assertThat(after, hasTree(planAfter));
+  }
+
+  /** Test case for <a href="https://issues.apache.org/jira/browse/CALCITE-8074">[CALCITE-8074]
+   * RelDecorrelator loses the value of GROUPING in the grand-total row of a
+   * correlated ROLLUP for an outer row with no matches</a>.
+   *
+   * <p>The () group of a ROLLUP gives one row even for empty input, and in
+   * it GROUPING has every bit set. Decorrelation groups the aggregate on the
+   * correlation key, which gives no row for an outer row with no matches, so
+   * it must restore the row with GROUPING's value rather than NULL, keeping
+   * its NOT NULL type. */
+  @Test void testDecorrelateGroupingOverEmptyGroup() {
+    final FrameworkConfig frameworkConfig = config().build();
+    final RelBuilder builder = RelBuilder.create(frameworkConfig);
+    final String sql = "SELECT d.deptno, t.job, t.g\n"
+        + "FROM dept AS d,\n"
+        + "  LATERAL (SELECT e.job, GROUPING(e.job) AS g\n"
+        + "    FROM emp AS e\n"
+        + "    WHERE e.deptno = d.deptno\n"
+        + "    GROUP BY ROLLUP(e.job)) AS t";
+    final RelNode before = convertSql(sql);
+    final String planBefore = ""
+        + "LogicalProject(DEPTNO=[$0], JOB=[$3], G=[$4])\n"
+        + "  LogicalCorrelate(correlation=[$cor0], joinType=[inner], requiredColumns=[{0}])\n"
+        + "    LogicalTableScan(table=[[scott, DEPT]])\n"
+        + "    LogicalAggregate(group=[{0}], groups=[[{0}, {}]], G=[GROUPING($0)])\n"
+        + "      LogicalProject(JOB=[$2])\n"
+        + "        LogicalFilter(condition=[=($7, $cor0.DEPTNO)])\n"
+        + "          LogicalTableScan(table=[[scott, EMP]])\n";
+    assertThat(before, hasTree(planBefore));
+
+    final RelNode after =
+        RelDecorrelator.decorrelateQuery(before, builder, RuleSets.ofList(Collections.emptyList()),
+            RuleSets.ofList(Collections.emptyList()));
+
+    final String planAfter = ""
+        + "LogicalProject(DEPTNO=[$0], JOB=[$4], G=[$5])\n"
+        + "  LogicalJoin(condition=[=($0, $3)], joinType=[inner])\n"
+        + "    LogicalTableScan(table=[[scott, DEPT]])\n"
+        + "    LogicalProject(DEPTNO=[$0], JOB=[$1], G=[CASE(IS NOT NULL($3), $3, 1:BIGINT)])\n"
+        + "      LogicalJoin(condition=[IS NOT DISTINCT FROM($0, $2)], joinType=[left])\n"
+        + "        LogicalProject(DEPTNO=[$0])\n"
+        + "          LogicalTableScan(table=[[scott, DEPT]])\n"
+        + "        LogicalAggregate(group=[{0, 1}], groups=[[{0, 1}, {1}]], G=[GROUPING($0)])\n"
+        + "          LogicalProject(JOB=[$2], DEPTNO=[$7])\n"
+        + "            LogicalFilter(condition=[IS NOT NULL($7)])\n"
+        + "              LogicalTableScan(table=[[scott, EMP]])\n";
+    assertThat(after, hasTree(planAfter));
+    assertThat(after.getRowType().getFieldList().get(2).getType().isNullable(), is(false));
+  }
+
+  /** Decorrelates {@code sql} without any rules, using the top-down
+   * decorrelator or {@link RelDecorrelator}. */
+  private static RelNode decorrelate(String sql, boolean topDown) {
+    final RelBuilder builder = RelBuilder.create(config().build());
+    final RelNode before = convertSql(sql);
+    return topDown
+        ? TopDownGeneralDecorrelator.decorrelateQuery(before, builder)
+        : RelDecorrelator.decorrelateQuery(before, builder,
+            RuleSets.ofList(Collections.emptyList()),
+            RuleSets.ofList(Collections.emptyList()));
+  }
+
+  private static final String GROUPING_LEFT_LATERAL = "SELECT d.deptno, t.job, t.g\n"
+      + "FROM dept AS d\n"
+      + "LEFT JOIN LATERAL (SELECT e.job, GROUPING(e.job) AS g\n"
+      + "    FROM emp AS e\n"
+      + "    WHERE e.deptno = d.deptno\n"
+      + "    GROUP BY ROLLUP(e.job)) AS t ON TRUE";
+
+  private static final String GROUPING_INNER_LATERAL = "SELECT d.deptno, t.job, t.g\n"
+      + "FROM dept AS d,\n"
+      + "  LATERAL (SELECT e.job, GROUPING(e.job) AS g\n"
+      + "    FROM emp AS e\n"
+      + "    WHERE e.deptno = d.deptno\n"
+      + "    GROUP BY ROLLUP(e.job)) AS t";
+
+  private static final String GROUPING_ID_TWO_ARGS = "SELECT d.deptno, t.g, t.gid\n"
+      + "FROM dept AS d,\n"
+      + "  LATERAL (SELECT GROUPING(e.job, e.mgr) AS g,\n"
+      + "      GROUPING_ID(e.job, e.mgr) AS gid\n"
+      + "    FROM emp AS e\n"
+      + "    WHERE e.deptno = d.deptno\n"
+      + "    GROUP BY ROLLUP(e.job, e.mgr)) AS t";
+
+  /** Test case for <a href="https://issues.apache.org/jira/browse/CALCITE-8074">[CALCITE-8074]
+   * RelDecorrelator loses the value of GROUPING in the grand-total row of a
+   * correlated ROLLUP for an outer row with no matches</a>.
+   *
+   * <p>With no COUNT in the aggregate, GROUPING alone must still cause the
+   * outer keys to be joined back, and its value in the () group is restored. */
+  @Test void testDecorrelateGroupingLeftLateral() {
+    final RelNode after = decorrelate(GROUPING_LEFT_LATERAL, false);
+    final String plan = ""
+        + "LogicalProject(DEPTNO=[$0], JOB=[$4], G=[$5])\n"
+        + "  LogicalJoin(condition=[=($0, $3)], joinType=[left])\n"
+        + "    LogicalTableScan(table=[[scott, DEPT]])\n"
+        + "    LogicalProject(DEPTNO=[$0], JOB=[$1], G=[CASE(IS NOT NULL($3), $3, 1:BIGINT)])\n"
+        + "      LogicalJoin(condition=[IS NOT DISTINCT FROM($0, $2)], joinType=[left])\n"
+        + "        LogicalProject(DEPTNO=[$0])\n"
+        + "          LogicalTableScan(table=[[scott, DEPT]])\n"
+        + "        LogicalAggregate(group=[{0, 1}], groups=[[{0, 1}, {1}]], G=[GROUPING($0)])\n"
+        + "          LogicalProject(JOB=[$2], DEPTNO=[$7])\n"
+        + "            LogicalFilter(condition=[IS NOT NULL($7)])\n"
+        + "              LogicalTableScan(table=[[scott, EMP]])\n";
+    assertThat(after, hasTree(plan));
+  }
+
+  /** Test case for <a href="https://issues.apache.org/jira/browse/CALCITE-8074">[CALCITE-8074]</a>.
+   *
+   * <p>As {@link #testDecorrelateGroupingLeftLateral()}, but with the
+   * top-down decorrelator. */
+  @Test void testTopDownDecorrelateGroupingLeftLateral() {
+    final RelNode after = decorrelate(GROUPING_LEFT_LATERAL, true);
+    final String plan = ""
+        + "LogicalProject(DEPTNO=[$0], JOB=[$4], G=[$6])\n"
+        + "  LogicalJoin(condition=[IS NOT DISTINCT FROM($0, $3)], joinType=[left])\n"
+        + "    LogicalTableScan(table=[[scott, DEPT]])\n"
+        + "    LogicalProject(DEPTNO=[$0], JOB=[$1], DEPTNO0=[$2], $f3=[CASE(IS NOT NULL($3), $3, 1:BIGINT)])\n"
+        + "      LogicalJoin(condition=[IS NOT DISTINCT FROM($0, $2)], joinType=[left])\n"
+        + "        LogicalProject(DEPTNO=[$0])\n"
+        + "          LogicalTableScan(table=[[scott, DEPT]])\n"
+        + "        LogicalAggregate(group=[{0, 1}], groups=[[{0, 1}, {1}]], G=[GROUPING($0)])\n"
+        + "          LogicalProject(JOB=[$2], DEPTNO=[$7])\n"
+        + "            LogicalFilter(condition=[IS NOT NULL($7)])\n"
+        + "              LogicalTableScan(table=[[scott, EMP]])\n";
+    assertThat(after, hasTree(plan));
+  }
+
+  /** Test case for <a href="https://issues.apache.org/jira/browse/CALCITE-8074">[CALCITE-8074]</a>.
+   *
+   * <p>As {@link #testDecorrelateGroupingOverEmptyGroup()}, but with the
+   * top-down decorrelator, which failed with a type mismatch because GROUPING
+   * became nullable. */
+  @Test void testTopDownDecorrelateGroupingInnerLateral() {
+    final RelNode after = decorrelate(GROUPING_INNER_LATERAL, true);
+    final String plan = ""
+        + "LogicalProject(DEPTNO=[$0], JOB=[$4], G=[$6])\n"
+        + "  LogicalJoin(condition=[IS NOT DISTINCT FROM($0, $3)], joinType=[inner])\n"
+        + "    LogicalTableScan(table=[[scott, DEPT]])\n"
+        + "    LogicalProject(DEPTNO=[$0], JOB=[$1], DEPTNO0=[$2], $f3=[CASE(IS NOT NULL($3), $3, 1:BIGINT)])\n"
+        + "      LogicalJoin(condition=[IS NOT DISTINCT FROM($0, $2)], joinType=[left])\n"
+        + "        LogicalProject(DEPTNO=[$0])\n"
+        + "          LogicalTableScan(table=[[scott, DEPT]])\n"
+        + "        LogicalAggregate(group=[{0, 1}], groups=[[{0, 1}, {1}]], G=[GROUPING($0)])\n"
+        + "          LogicalProject(JOB=[$2], DEPTNO=[$7])\n"
+        + "            LogicalFilter(condition=[IS NOT NULL($7)])\n"
+        + "              LogicalTableScan(table=[[scott, EMP]])\n";
+    assertThat(after, hasTree(plan));
+    assertThat(after.getRowType().getFieldList().get(2).getType().isNullable(), is(false));
+  }
+
+  /** Test case for <a href="https://issues.apache.org/jira/browse/CALCITE-8074">[CALCITE-8074]
+   * RelDecorrelator loses the value of GROUPING in the grand-total row of a
+   * correlated ROLLUP for an outer row with no matches</a>.
+   *
+   * <p>GROUPING and GROUPING_ID with two arguments have two bits, so both are
+   * 3 in the () group. */
+  @Test void testDecorrelateGroupingIdTwoArguments() {
+    final RelNode after = decorrelate(GROUPING_ID_TWO_ARGS, false);
+    final String plan = ""
+        + "LogicalProject(DEPTNO=[$0], G=[$3], GID=[$4])\n"
+        + "  LogicalJoin(condition=[=($0, $5)], joinType=[inner])\n"
+        + "    LogicalTableScan(table=[[scott, DEPT]])\n"
+        + "    LogicalProject(G=[CASE(IS NOT NULL($4), $4, 3:BIGINT)], GID=[CASE(IS NOT NULL($5), $5, 3:BIGINT)], DEPTNO=[$0])\n"
+        + "      LogicalJoin(condition=[IS NOT DISTINCT FROM($0, $3)], joinType=[left])\n"
+        + "        LogicalProject(DEPTNO=[$0])\n"
+        + "          LogicalTableScan(table=[[scott, DEPT]])\n"
+        + "        LogicalAggregate(group=[{0, 1, 2}], groups=[[{0, 1, 2}, {0, 2}, {2}]], G=[GROUPING($0, $1)], GID=[GROUPING_ID($0, $1)])\n"
+        + "          LogicalProject(JOB=[$2], MGR=[$3], DEPTNO=[$7])\n"
+        + "            LogicalFilter(condition=[IS NOT NULL($7)])\n"
+        + "              LogicalTableScan(table=[[scott, EMP]])\n";
+    assertThat(after, hasTree(plan));
+  }
+
+  /** Test case for <a href="https://issues.apache.org/jira/browse/CALCITE-8074">[CALCITE-8074]</a>.
+   *
+   * <p>As {@link #testDecorrelateGroupingIdTwoArguments()}, but with the
+   * top-down decorrelator. */
+  @Test void testTopDownDecorrelateGroupingIdTwoArguments() {
+    final RelNode after = decorrelate(GROUPING_ID_TWO_ARGS, true);
+    final String plan = ""
+        + "LogicalProject(DEPTNO=[$0], G=[$3], GID=[$4])\n"
+        + "  LogicalJoin(condition=[IS NOT DISTINCT FROM($0, $5)], joinType=[inner])\n"
+        + "    LogicalTableScan(table=[[scott, DEPT]])\n"
+        + "    LogicalProject($f4=[CASE(IS NOT NULL($4), $4, 3:BIGINT)], $f5=[CASE(IS NOT NULL($5), $5, 3:BIGINT)], DEPTNO=[$0])\n"
+        + "      LogicalJoin(condition=[IS NOT DISTINCT FROM($0, $3)], joinType=[left])\n"
+        + "        LogicalProject(DEPTNO=[$0])\n"
+        + "          LogicalTableScan(table=[[scott, DEPT]])\n"
+        + "        LogicalAggregate(group=[{0, 1, 2}], groups=[[{0, 1, 2}, {0, 2}, {2}]], G=[GROUPING($0, $1)], GID=[GROUPING_ID($0, $1)])\n"
+        + "          LogicalProject(JOB=[$2], MGR=[$3], DEPTNO=[$7])\n"
+        + "            LogicalFilter(condition=[IS NOT NULL($7)])\n"
+        + "              LogicalTableScan(table=[[scott, EMP]])\n";
+    assertThat(after, hasTree(plan));
+  }
+
+  /** Returns a {@code GROUPING} call over the first {@code argCount}
+   * fields. */
+  private static AggregateCall groupingCall(int argCount, RelDataType type) {
+    final List<Integer> args = new ArrayList<>();
+    for (int i = 0; i < argCount; i++) {
+      args.add(i);
+    }
+    return AggregateCall.create(SqlStdOperatorTable.GROUPING, false, false,
+        false, ImmutableList.of(), args, -1, null, RelCollations.EMPTY, type,
+        "g");
+  }
+
+  /** Test case for <a href="https://issues.apache.org/jira/browse/CALCITE-8074">[CALCITE-8074]
+   * RelDecorrelator loses the value of GROUPING in the grand-total row of a
+   * correlated ROLLUP for an outer row with no matches</a>.
+   *
+   * <p>The value of GROUPING for an empty group has one bit for each argument.
+   * It is computed with unbounded integers, so it must not wrap around for
+   * 64 arguments, and it is checked against the range of the type of the
+   * call, which is not necessarily BIGINT. */
+  @Test void testEmptyGroupValueOfGroupingWithManyArguments() {
+    final RelBuilder builder = RelBuilder.create(config().build());
+    final RelDataType bigint =
+        builder.getTypeFactory().createSqlType(SqlTypeName.BIGINT);
+
+    // 63 bits is the most that BIGINT holds: 2^63 - 1
+    final RexNode max =
+        RelDecorrelator.emptyGroupValue(groupingCall(63, bigint),
+            builder.getRexBuilder());
+    assertThat(max, notNullValue());
+    assertThat(max, hasToString("9223372036854775807:BIGINT"));
+
+    // 64 bits would have wrapped around to 0
+    final IllegalArgumentException e =
+        assertThrows(IllegalArgumentException.class, () ->
+            RelDecorrelator.emptyGroupValue(groupingCall(64, bigint),
+                builder.getRexBuilder()));
+    assertThat(e.getMessage(), containsString("GROUPING with 64 arguments"));
+
+    // The limit is that of the type of the call: 2^31 - 1 for INTEGER
+    final RelDataType integer =
+        builder.getTypeFactory().createSqlType(SqlTypeName.INTEGER);
+    final RexNode intMax =
+        RelDecorrelator.emptyGroupValue(groupingCall(31, integer),
+            builder.getRexBuilder());
+    assertThat(intMax, hasToString("2147483647"));
+    final IllegalArgumentException e2 =
+        assertThrows(IllegalArgumentException.class, () ->
+            RelDecorrelator.emptyGroupValue(groupingCall(32, integer),
+                builder.getRexBuilder()));
+    assertThat(e2.getMessage(), containsString("GROUPING with 32 arguments"));
+
+    // A type that is not an exact integer has no bound, so it is rejected too
+    final RelDataType real =
+        builder.getTypeFactory().createSqlType(SqlTypeName.DOUBLE);
+    assertThrows(IllegalArgumentException.class, () ->
+        RelDecorrelator.emptyGroupValue(groupingCall(2, real),
+            builder.getRexBuilder()));
   }
 
   /** Test case for <a href="https://issues.apache.org/jira/browse/CALCITE-7303">[CALCITE-7303]
