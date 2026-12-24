@@ -2346,7 +2346,8 @@ public class RexBuilder {
         operands.add(
             makeLiteral(entry.getValue(), mapType.getValueType(), allowCast));
       }
-      return makeCall(SqlStdOperatorTable.MAP_VALUE_CONSTRUCTOR, operands);
+      return makeValueConstructor(type,
+          SqlStdOperatorTable.MAP_VALUE_CONSTRUCTOR, operands);
     case ARRAY:
       final ArraySqlType arrayType = (ArraySqlType) type;
       @SuppressWarnings("unchecked")
@@ -2356,7 +2357,8 @@ public class RexBuilder {
         operands.add(
             makeLiteral(entry, arrayType.getComponentType(), allowCast));
       }
-      return makeCall(SqlStdOperatorTable.ARRAY_VALUE_CONSTRUCTOR, operands);
+      return makeValueConstructor(type,
+          SqlStdOperatorTable.ARRAY_VALUE_CONSTRUCTOR, operands);
     case MULTISET:
       final MultisetSqlType multisetType = (MultisetSqlType) type;
       operands = new ArrayList<>();
@@ -2367,7 +2369,8 @@ public class RexBuilder {
         operands.add(e);
       }
       if (allowCast) {
-        return makeCall(SqlStdOperatorTable.MULTISET_VALUE, operands);
+        return makeValueConstructor(type, SqlStdOperatorTable.MULTISET_VALUE,
+            operands);
       } else {
         return new RexLiteral((Comparable) FlatLists.of(operands), type,
             sqlTypeName);
@@ -2402,6 +2405,17 @@ public class RexBuilder {
       throw new IllegalArgumentException(
           "Cannot create literal for type '" + sqlTypeName + "'");
     }
+  }
+
+  /** Creates a call to the constructor of an ARRAY, MAP or MULTISET value.
+   *
+   * <p>The type of the call is derived from the operands. If there are no
+   * operands to derive it from, it is {@code type}. */
+  private RexNode makeValueConstructor(RelDataType type, SqlOperator op,
+      List<RexNode> operands) {
+    return operands.isEmpty()
+        ? makeCall(type, op, operands)
+        : makeCall(op, operands);
   }
 
   /**

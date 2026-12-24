@@ -29,6 +29,7 @@ import org.apache.calcite.rel.type.RelDataTypeFactory;
 import org.apache.calcite.rel.type.RelDataTypeField;
 import org.apache.calcite.rel.type.RelDataTypeFieldImpl;
 import org.apache.calcite.rel.type.RelDataTypeSystem;
+import org.apache.calcite.rex.RexBuilder;
 import org.apache.calcite.rex.RexLiteral;
 import org.apache.calcite.rex.RexNode;
 import org.apache.calcite.schema.SchemaPlus;
@@ -56,6 +57,8 @@ import org.apache.calcite.tools.ValidationException;
 import org.apache.calcite.util.JsonBuilder;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableMap;
 
 import org.junit.jupiter.api.Test;
 
@@ -314,6 +317,42 @@ public class RelJsonTest {
     assertThat(plan, containsString("\"name\": \"INDEX\""));
     assertThat(plan, containsString("\"options\": ["));
     assertThat(plan, containsString("\"NAME\""));
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8079">[CALCITE-8079]
+   * RexBuilder.makeLiteral throws for an empty ARRAY, MAP or MULTISET</a>.
+   * The type of the literal cannot be derived when it is read back, because it
+   * has no operands. */
+  @Test void testEmptyCollection() {
+    Frameworks.withPlanner((cluster, relOptSchema, rootSchema) -> {
+      final RexBuilder rexBuilder = cluster.getRexBuilder();
+      final RelDataTypeFactory typeFactory = cluster.getTypeFactory();
+      final RelDataType intType =
+          typeFactory.createSqlType(SqlTypeName.INTEGER);
+      final RelDataType varcharType =
+          typeFactory.createTypeWithNullability(
+              typeFactory.createSqlType(SqlTypeName.VARCHAR, 20), true);
+      final RelDataType arrayType =
+          typeFactory.createArrayType(varcharType, -1);
+      for (RexNode node
+          : ImmutableList.of(
+              rexBuilder.makeLiteral(ImmutableList.of(), arrayType, true),
+              rexBuilder.makeLiteral(ImmutableMap.of(),
+                  typeFactory.createMapType(intType, arrayType), true),
+              rexBuilder.makeLiteral(ImmutableList.of(),
+                  typeFactory.createMultisetType(arrayType, -1), true))) {
+        final JsonBuilder jsonBuilder = new JsonBuilder();
+        final RelJson relJson = RelJson.create().withJsonBuilder(jsonBuilder);
+        final String json = jsonBuilder.toJsonString(relJson.toJson(node));
+        try {
+          assertThat(RelJsonReader.readRex(cluster, json), is(node));
+        } catch (IOException e) {
+          throw new RuntimeException(e);
+        }
+      }
+      return null;
+    });
   }
 
   /** Returns the {@link TableScan} of this plan. */

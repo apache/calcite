@@ -756,6 +756,14 @@ public class RelJson {
         case SAFE_CAST:
           map.put("type", toJson(node.getType()));
           break;
+        case ARRAY_VALUE_CONSTRUCTOR:
+        case MAP_VALUE_CONSTRUCTOR:
+        case MULTISET_VALUE_CONSTRUCTOR:
+          if (call.getOperands().isEmpty()) {
+            // There are no operands to derive the type from
+            map.put("type", toJson(node.getType()));
+          }
+          break;
         default:
           break;
         }
