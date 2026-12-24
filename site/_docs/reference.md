@@ -2497,7 +2497,7 @@ Not implemented:
 
 | Operator syntax      | Description
 |:-------------------- |:-----------
-| GROUPING(expression [, expression ]*) | Returns a bit vector of the given grouping expressions
+| GROUPING(expression [, expression ]*) | Returns a bit vector of the given grouping expressions; there may be at most 63 expressions
 | GROUP_ID()           | Returns an integer that uniquely identifies the combination of grouping keys
 | GROUPING_ID(expression [, expression ]*) | Synonym for `GROUPING`
 

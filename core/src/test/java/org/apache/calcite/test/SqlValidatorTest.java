@@ -113,6 +113,7 @@ import java.io.StringReader;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
@@ -6386,6 +6387,36 @@ public class SqlValidatorTest extends SqlValidatorTestCase {
     sql("select deptno from emp\n"
         + "group by rollup(empno, ^grouping_id(deptno)^)")
         .fails("GROUPING_ID operator may only occur in SELECT, HAVING or ORDER BY clause");
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8084">[CALCITE-8084]
+   * GROUPING and GROUPING_ID with more than 63 arguments are accepted but
+   * return wrong results</a>. */
+  @Test void testGroupingTooManyArguments() {
+    // The result of GROUPING has one bit for each argument, and it is a BIGINT.
+    for (String f : new String[] {"grouping", "grouping_id"}) {
+      final String name = f.toUpperCase(Locale.ROOT);
+      sql(groupingCall(f, 63)).ok();
+      final String message = name + " operator may have at most 63 arguments";
+      sql(groupingCall(f, 64, "^", "^")).fails(message);
+      sql(groupingCall(f, 65, "^", "^")).fails(message);
+      sql(groupingCall(f, 1000, "^", "^")).fails(message);
+    }
+  }
+
+  private static String groupingCall(String function, int argCount) {
+    return groupingCall(function, argCount, "", "");
+  }
+
+  /** Returns a query that calls GROUPING or GROUPING_ID with a given number of
+   * arguments, optionally surrounded by markers. */
+  private static String groupingCall(String function, int argCount,
+      String start, String end) {
+    final String args =
+        String.join(", ", Collections.nCopies(argCount, "deptno"));
+    return "select deptno, " + start + function + "(" + args + ")" + end
+        + " from emp group by deptno";
   }
 
   @Test void testGroupId() {
