@@ -1476,27 +1476,25 @@ public abstract class SqlImplementor {
         operandList = ImmutableList.of(SqlIdentifier.STAR);
       }
       final SqlCall call0 =
-          op.createCall(qualifier, POS, operandList);
-      final SqlCall call = distinctKeys == null
+          distinct && approximate && dialect.supportsApproxCountDistinct()
+              ? SqlStdOperatorTable.APPROX_COUNT_DISTINCT.createCall(POS, operandList)
+              : op.createCall(qualifier, POS, operandList);
+      final SqlCall call1 = distinctKeys == null
           ? call0
           : SqlStdOperatorTable.WITHIN_DISTINCT.createCall(POS, call0,
               new SqlNodeList(Util.transform(distinctKeys.asList(), this::field),
                   POS));
 
-      // Handle filter by generating FILTER (WHERE ...)
-      final SqlCall call2;
-      if (distinct && approximate && dialect.supportsApproxCountDistinct()) {
-        call2 = SqlStdOperatorTable.APPROX_COUNT_DISTINCT.createCall(POS, operandList);
-      } else if (filterArg < 0) {
-        call2 = call;
-      } else {
-        assert dialect.supportsAggregateFunctionFilter(); // we checked above
-        call2 =
-            SqlStdOperatorTable.FILTER.createCall(POS, call, field(filterArg));
-      }
+      // Handle collation by generating WITHIN GROUP (ORDER BY ...)
+      final SqlCall call2 = withOrder(call1, collation);
 
-      // Handle collation
-      return withOrder(call2, collation);
+      // Handle filter by generating FILTER (WHERE ...)
+      if (filterArg < 0) {
+        return call2;
+      }
+      assert dialect.supportsAggregateFunctionFilter(); // we checked above
+      return SqlStdOperatorTable.FILTER.createCall(POS, call2,
+          field(filterArg));
     }
 
     /** Wraps a call in a {@link SqlKind#WITHIN_GROUP} call, if
