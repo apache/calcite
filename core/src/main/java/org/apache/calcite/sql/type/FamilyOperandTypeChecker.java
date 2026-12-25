@@ -69,6 +69,10 @@ public class FamilyOperandTypeChecker implements SqlSingleOperandTypeChecker,
     return optional.test(i);
   }
 
+  @Override public boolean allowsLambda(int i) {
+    return i < families.size() && families.get(i) == SqlTypeFamily.FUNCTION;
+  }
+
   @Override public boolean checkSingleOperandType(
       SqlCallBinding callBinding,
       SqlNode node,
