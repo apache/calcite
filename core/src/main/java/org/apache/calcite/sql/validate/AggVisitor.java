@@ -73,12 +73,15 @@ abstract class AggVisitor extends SqlBasicVisitor<@Nullable Void> {
     final SqlOperator operator = call.getOperator();
     // If nested aggregates disallowed or found an aggregate at invalid level
     if (operator.isAggregator()
-        && !(operator instanceof SqlAbstractGroupFunction)
-        && !operator.requiresOver()) {
-      if (delegate != null) {
+        && !(operator instanceof SqlAbstractGroupFunction)) {
+      // Look for aggregates in the arguments, except if we are looking for OVER
+      // and the function requires OVER: such a call lacks its OVER clause, and
+      // the validator will report that.
+      if (delegate != null && !(over && operator.requiresOver())) {
         return operator.acceptCall(delegate, call);
       }
-      if (aggregate) {
+      // A function that requires OVER, such as LAG, is not a regular aggregate
+      if (aggregate && !operator.requiresOver()) {
         return found(call);
       }
     }
