@@ -1348,4 +1348,66 @@ SELECT SUBSTRING(x'123456' FROM CAST(-3 AS BIGINT) FOR -1) AS c;
 Substring error: negative substring length not allowed
 !error
 
+# [CALCITE-8094] Collection constructors crash for NULL arguments
+# The argument has type NULL but is not a NULL literal.
+!use scott
+select cardinality(m) as c, element(m) as e
+from (select null as m) as t;
++---+---+
+| C | E |
++---+---+
+|   |   |
++---+---+
+(1 row)
+
+!ok
+
+select cardinality(nullif(null, 1)) as c;
++---+
+| C |
++---+
+|   |
++---+
+(1 row)
+
+!ok
+
+!use sparkfunc
+select map_keys(m) as k, map_values(m) as v, map_entries(m) as e,
+  map_from_arrays(m, array[1]) as a
+from (values (null), (null)) as t(m);
++---+---+---+---+
+| K | V | E | A |
++---+---+---+---+
+|   |   |   |   |
+|   |   |   |   |
++---+---+---+---+
+(2 rows)
+
+!ok
+
+select array_distinct(m) as d, array_size(m) as s, array_max(m) as x,
+  array_compact(m) as c, sort_array(m) as o
+from (select null as m) as t;
++---+---+---+---+---+
+| D | S | X | C | O |
++---+---+---+---+---+
+|   |   |   |   |   |
++---+---+---+---+---+
+(1 row)
+
+!ok
+
+# A cast of an expression of type NULL to a MAP
+select cast(m as map<integer, integer>) as c
+from (select null as m) as t;
++---+
+| C |
++---+
+|   |
++---+
+(1 row)
+
+!ok
+
 # End functions.iq
