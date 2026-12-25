@@ -5365,3 +5365,118 @@ group by x1, x2, x3, x4, x5, x6, a;
 (2 rows)
 
 !ok
+
+# [CALCITE-8087] GROUP BY returns wrong results or fails with "out of bounds"
+# when two items are aliases of equal sub-queries
+!use scott-lenient
+select (select max(deptno) from emp) as e,
+  (select max(deptno) from emp) as f,
+  sum(deptno) as s
+from dept
+group by e, f;
++----+----+-----+
+| E  | F  | S   |
++----+----+-----+
+| 30 | 30 | 100 |
++----+----+-----+
+(1 row)
+
+!ok
+
+select (select max(deptno) from emp) as e,
+  (select max(deptno) from emp) as f,
+  count(*) as c
+from dept
+group by e, f;
++----+----+---+
+| E  | F  | C |
++----+----+---+
+| 30 | 30 | 4 |
++----+----+---+
+(1 row)
+
+!ok
+
+# As previous, but the items are ordinals
+select (select max(deptno) from emp) as e,
+  (select max(deptno) from emp) as f,
+  count(*) as c
+from dept
+group by 1, 2;
++----+----+---+
+| E  | F  | C |
++----+----+---+
+| 30 | 30 | 4 |
++----+----+---+
+(1 row)
+
+!ok
+
+# The equal sub-queries are correlated, and another key is between them
+select (select max(sal) from emp where emp.deptno = dept.deptno) as e,
+  deptno > 20 as b,
+  (select max(sal) from emp where emp.deptno = dept.deptno) as f,
+  count(*) as c
+from dept
+group by e, b, f
+order by b, e;
++---------+-------+---------+---+
+| E       | B     | F       | C |
++---------+-------+---------+---+
+| 3000.00 | false | 3000.00 | 1 |
+| 5000.00 | false | 5000.00 | 1 |
+| 2850.00 | true  | 2850.00 | 1 |
+|         | true  |         | 1 |
++---------+-------+---------+---+
+(4 rows)
+
+!ok
+
+# The equal sub-queries are operands of expressions
+select deptno in (select deptno from emp) as e,
+  deptno in (select deptno from emp) as f,
+  sum(deptno) as s
+from dept
+group by e, f
+order by s;
++-------+-------+----+
+| E     | F     | S  |
++-------+-------+----+
+| false | false | 40 |
+| true  | true  | 60 |
++-------+-------+----+
+(2 rows)
+
+!ok
+
+# HAVING and ORDER BY use the keys
+select (select max(deptno) from emp) as e,
+  (select max(deptno) from emp) as f,
+  sum(deptno) as s
+from dept
+group by e, f
+having f > 5
+order by f, e;
++----+----+-----+
+| E  | F  | S   |
++----+----+-----+
+| 30 | 30 | 100 |
++----+----+-----+
+(1 row)
+
+!ok
+
+# The sub-queries are not equal
+select (select max(deptno) from emp) as e,
+  (select min(deptno) from emp) as f,
+  sum(deptno) as s
+from dept
+group by e, f;
++----+----+-----+
+| E  | F  | S   |
++----+----+-----+
+| 30 | 10 | 100 |
++----+----+-----+
+(1 row)
+
+!ok
