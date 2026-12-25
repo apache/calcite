@@ -30,10 +30,10 @@ Downloads are available on the
 
 <!--
 
-## <a href="https://github.com/apache/calcite/releases/tag/calcite-1.43.0">1.43.0</a> / YYYY-MM-DD
-{: #v1-43-0}
+## <a href="https://github.com/apache/calcite/releases/tag/calcite-1.44.0">1.44.0</a> / YYYY-MM-DD
+{: #v1-44-0}
 
-This release comes x months after [1.42.0](#v1-42-0),
+This release comes x months after [1.43.0](#v1-43-0),
 contains contributions from x contributors, and resolves x issues.
 
 Contributors to this release:
@@ -45,6 +45,135 @@ Compatibility: This release is tested on Linux, macOS, Microsoft Windows;
 using JDK/OpenJDK versions 8 to 24;
 Guava versions 21.0 to 33.4.8-jre;
 other software versions as specified in gradle.properties.
+
+#### Breaking Changes
+{: #breaking-1-44-0}
+
+#### New features
+{: #new-features-1-44-0}
+
+Below some rough guidelines on what to put into this section.
+
+1. Changes that introduce new:
+rules, SQL functions, data types, SQL syntax extensions, simplifications,
+metadata APIs (BuiltInMetadata), SQL dialects.
+
+2. Big performance improvements.
+
+#### Dependency version upgrade
+{: #dependency-1-44-0}
+
+#### Bug-fixes, API changes and minor enhancements
+{: #fixes-1-44-0}
+
+#### Build and test suite
+{: #build-1-44-0}
+
+#### Web site and documentation
+{: #site-1-44-0}
+-->
+
+## <a href="https://github.com/apache/calcite/releases/tag/calcite-1.43.0">1.43.0</a> / Unreleased
+{: #v1-43-0}
+
+Since [1.42.0](#v1-42-0), 87 contributors have worked on this release.
+The [517 commits](https://github.com/apache/calcite/compare/calcite-1.42.0...a276fefc854b116929a9a4904e01a0f02e60e09d)
+address 455 issues.
+
+Contributors to this release:
+1fanwang,
+Akash Kumar,
+Akshay Kumar Sharma,
+Alan Jin,
+Aleksandr Efimov,
+Alessandro Solimando,
+Alexis Cubilla,
+Alhuda Khan,
+amalsaidov,
+Anas Khan,
+Andrey Minogin,
+Atharv Rastogi,
+bibi samina,
+Bruno Volpato,
+Cancai Cai,
+Chris Dennis,
+Clay Johnson,
+Darpan Lunagariya,
+darpan-14,
+David Kensche,
+Diveyam Mishra,
+Dmitry Sysolyatin,
+Dongsheng He,
+dylanhz,
+Francis Chuang,
+Frank Chen,
+Garik Kalashyan,
+Georgii Zemlianyi,
+Gian Merlino,
+Goncalo Santos,
+Greg Knox,
+Guanyu Chen,
+Ian Bertolacci,
+Ilia Korol,
+Iurii Gerzhedovich,
+Jarek Potiuk,
+Jasmin Trada,
+Jeremy Schoemaker,
+Jerome Haltom,
+Jialiang Liang,
+Julian Hyde,
+karma,
+Keshav Katkar,
+Kirill Tkalenko,
+Krisztian Kasa,
+krooswu,
+leishp,
+Letian Jiang,
+linzch3,
+liuzhengri,
+Lorand Bendig,
+Matthew Bayer,
+Michael Braun,
+microbluey,
+Mihai Budiu,
+Niels Pardon,
+npaincomplet,
+OldTruckDriver,
+Rodrigo Setti,
+Ruben Quesada Lopez,
+Ruikai Shi,
+Sai Harsha Vinay Kudikala,
+Sean Broeder,
+Sergey Nuyanzin,
+SeungTaek Lim,
+siddiqueirshad,
+Silun Dong,
+Stamatis Zampetakis,
+Steven Phillips,
+Suraj Rajan,
+Takaaki Nakama,
+Terran,
+Thomas Rebele,
+Tisya Bhatia,
+Vadim Lazuk,
+Venkata krishnan Sowrirajan,
+Vladimir Sitnikov,
+Vladislav Pyatkov,
+Weihua Zhang,
+Weiqing Zhou,
+xgbtxy,
+Xiaojun Wu,
+Yash Limbad,
+Yu Xu,
+Zhe Hu,
+Zhen Chen,
+雷书鹏.
+
+Compatibility: The CI test matrix covers Linux (Ubuntu), macOS 15 and Microsoft Windows,
+JDK/OpenJDK versions 8, 11, 17, 21 and 24, and
+Guava versions 21.0, 27.1-jre, 31.1-jre and 33.4.8-jre.
+The build uses JDK 25 to compile for Java 8.
+See `gradle.properties` for other software versions.
 
 #### Breaking Changes
 {: #breaking-1-43-0}
@@ -191,26 +320,511 @@ Erased method descriptors are unchanged, so code compiled against 1.42.0 still l
 #### New features
 {: #new-features-1-43-0}
 
-Below some rough guidelines on what to put into this section.
-
-1. Changes that introduce new:
-rules, SQL functions, data types, SQL syntax extensions, simplifications,
-metadata APIs (BuiltInMetadata), SQL dialects.
-
-2. Big performance improvements.
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-739">CALCITE-739</a>] Recognize more common factors in `RexUtil.pullFactors`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-4597">CALCITE-4597</a>] Allow relational expressions with zero output fields
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-5168">CALCITE-5168</a>] Allow `AS` after a parenthesized `JOIN`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-5345">CALCITE-5345</a>] Pull up constants that require a cast in `UnionPullUpConstantsRule`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-5406">CALCITE-5406</a>] Support PostgreSQL's `SELECT DISTINCT ON`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-5696">CALCITE-5696</a>] Allow a trailing comma in the `SELECT` list in the Babel parser
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-6036">CALCITE-6036</a>] Support `WITHIN GROUP (ORDER BY x) OVER (PARTITION BY y)`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-6242">CALCITE-6242</a>] Extend support for capturing variables in lambda expressions
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-6512">CALCITE-6512</a>] Support the `List` type in the Arrow adapter
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-6537">CALCITE-6537</a>] Allow `GROUPING SETS` to include unaggregated rows
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-6767">CALCITE-6767</a>] Implement `PERCENTILE_CONT` and `PERCENTILE_DISC` in the enumerable convention
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-6787">CALCITE-6787</a>] Remove redundant `IS NOT NULL` predicates during simplification
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7028">CALCITE-7028</a>] Implement SQL pipe syntax
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7124">CALCITE-7124</a>] Push aggregate `FILTER` clauses down to the underlying database in the JDBC adapter
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7242">CALCITE-7242</a>] Add a rule to eliminate `LITERAL_AGG` for databases that do not support it
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7304">CALCITE-7304</a>] Simplify `FLOOR` and `CEIL` with the `WEEK` time unit
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7341">CALCITE-7341</a>] Trim fields in scalar sub-queries in `RelFieldTrimmer`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7364">CALCITE-7364</a>] Support `ROW(T.* EXCLUDE cols)` for nested `ROW` values
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7493">CALCITE-7493</a>] Simplify aggregates such as `STDDEV_POP` and `STDDEV` over grouping keys
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7510">CALCITE-7510</a>] Extend support for `UPDATE`, `DELETE` and `INSERT` in `EnumerableTableModify`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7541">CALCITE-7541</a>] Support binary types in the Arrow adapter
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7592">CALCITE-7592</a>] Allow expressions in `FETCH`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7594">CALCITE-7594</a>] Support `GROUP BY ALL`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7595">CALCITE-7595</a>] Support `FILTER` with window functions
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7597">CALCITE-7597</a>] Support `ORDER BY ALL`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7599">CALCITE-7599</a>] Allow numeric literals as values in key-value hints
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7603">CALCITE-7603</a>] Allow `ROW` constructors to name fields
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7604">CALCITE-7604</a>] Add a rule to pull `GROUP BY` above a `JOIN`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7608">CALCITE-7608</a>] Support pass-through fields in `Uncollect`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7618">CALCITE-7618</a>] Push filters down to CSV tables in the file adapter
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7623">CALCITE-7623</a>] Support anti joins in `SemiJoinProjectTransposeRule`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7631">CALCITE-7631</a>] Introduce a composable `RexImplementorTable` SPI for operator code generation
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7639">CALCITE-7639</a>] Add the bitwise right shift operator `>>` and the `RIGHTSHIFT` function
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7647">CALCITE-7647</a>] Support `SELECT *` with `GROUP BY ALL` and `ORDER BY ALL`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7657">CALCITE-7657</a>] Apply the absorption law to simplify boolean expressions
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7662">CALCITE-7662</a>] Allow expressions in `OFFSET`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7669">CALCITE-7669</a>] Support Trino's `UNNEST` semantics in `Uncollect`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7670">CALCITE-7670</a>] Support `LEFT JOIN UNNEST` in `Uncollect`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7672">CALCITE-7672</a>] Extend `PruneEmptyRules` to prune an empty `Calc`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7673">CALCITE-7673</a>] Support `LIKE` in the MongoDB adapter
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7688">CALCITE-7688</a>] Allow scalar sub-queries in table function arguments
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7697">CALCITE-7697</a>] Simplify window `PARTITION BY` and `ORDER BY` keys in `RelBuilder`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7701">CALCITE-7701</a>] Support `IGNORE NULLS` for `FIRST_VALUE` and `LAST_VALUE` in the enumerable convention
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7711">CALCITE-7711</a>] Add a rule to convert a left or right outer join with `IS NULL` to an anti join
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7722">CALCITE-7722</a>] Simplify `IS [NOT] NULL` on safe operators with unsafe operands in `RexSimplify`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7732">CALCITE-7732</a>] Make `TABLE` optional for `LATERAL` table function calls
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7747">CALCITE-7747</a>] Simplify `SEARCH` on literals with multiple search points in `RexSimplify`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7755">CALCITE-7755</a>] Implement IEJoin for inequality joins in the enumerable convention
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7758">CALCITE-7758</a>] Remove redundant `IS NOT NULL` checks on expressions in conjunctions
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7782">CALCITE-7782</a>] Avoid quadratic validation time for large arrays of strings
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7783">CALCITE-7783</a>] Speed up `deepEquals` and `deepHashCode` for `LogicalUnion`, `LogicalIntersect` and `LogicalMinus`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7794">CALCITE-7794</a>] Reduce the work `HepPlanner` performs on each rule application attempt
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7814">CALCITE-7814</a>] Support the SQL-standard `CYCLE` clause in recursive common table expressions
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7815">CALCITE-7815</a>] Support the SQL-standard `SEARCH` clause in recursive common table expressions
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7835">CALCITE-7835</a>] Simplify `LEAD` and `LAG` with a zero offset
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7843">CALCITE-7843</a>] Support `Window` in `RelMdExpressionLineage`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7867">CALCITE-7867</a>] Avoid cubic simplification time for long `IN` and `NOT IN` lists in `RexSimplify`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7912">CALCITE-7912</a>] Prune `UNION ALL` branches that cannot affect an enclosing aggregate
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7916">CALCITE-7916</a>] Preserve input predicates through `Window`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7946">CALCITE-7946</a>] Add the `GEOGRAPHY` type and structural accessors
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7953">CALCITE-7953</a>] Speed up `RelBuilder.fields` when resolving many fields by name
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-8022">CALCITE-8022</a>] Add `WindowToAggregateJoinRule` to rewrite window aggregates over whole partitions as aggregates and joins
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-8066">CALCITE-8066</a>] Avoid quadratic growth when simplifying a boolean `CASE` with many equality tests on a nullable operand
+* Allow top-level explicit table references such as `TABLE emp`
 
 #### Dependency version upgrade
 {: #dependency-1-43-0}
 
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-4949">CALCITE-4949</a>] Remove the test-only Elasticsearch Painless dependency from the BOM
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7539">CALCITE-7539</a>] Upgrade the Arrow adapter dependencies to 16.0.0
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7577">CALCITE-7577</a>] Upgrade Log4j from 2.17.1 to 2.25.4
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7580">CALCITE-7580</a>] Remove the Gandiva dependency from the Arrow adapter
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7738">CALCITE-7738</a>] Upgrade Jackson from 2.18.6 to 2.22.2
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7804">CALCITE-7804</a>] Upgrade Avatica to 1.29.0
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-8025">CALCITE-8025</a>] Upgrade Avatica to 1.30.0
+
 #### Bug-fixes, API changes and minor enhancements
 {: #fixes-1-43-0}
+
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-2136">CALCITE-2136</a>] Fix incorrect plans generated by `SubQueryRemoveRule.Project`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-2659">CALCITE-2659</a>] Improve plans for natural left and right joins
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-3767">CALCITE-3767</a>] Prevent `AssertionError` for `SqlBinaryStringLiteral` in `TABLESAMPLE SUBSTITUTE`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-4353">CALCITE-4353</a>] Expand `ORDER BY` expressions that use the dot operator
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-4498">CALCITE-4498</a>] Infer the correct field types for `CASE` with a `NULL` branch and `ROW` branches
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-4542">CALCITE-4542</a>] Improve plan selection with `TopDownRuleDriver` enabled
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-4543">CALCITE-4543</a>] Preserve fractional seconds in interval literals with scale greater than 3
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-4581">CALCITE-4581</a>] Include table hints in the digest of `TableScan`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-4592">CALCITE-4592</a>] Populate the correlation context in `RelToSqlConverter.visit(Join)`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-4596">CALCITE-4596</a>] Handle empty record types in `RelFieldTrimmer.trimFields`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-4611">CALCITE-4611</a>] Resolve ambiguous columns when a table function has the same column name in its input and output
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-4693">CALCITE-4693</a>] Preserve rows when decorrelating an inner `LATERAL` join over an aggregate without `GROUP BY`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-4922">CALCITE-4922</a>] Resolve unqualified common columns in `ORDER BY` after `JOIN ... USING` or `NATURAL JOIN`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-4985">CALCITE-4985</a>] Support prepared statements with bind variables in the Elasticsearch adapter
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-5101">CALCITE-5101</a>] Fix `LISTAGG` with `DISTINCT` and `ORDER BY`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-5121">CALCITE-5121</a>] Rethrow `RuntimeException` as `SQLException` in `Driver.onConnectionInit`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-5261">CALCITE-5261</a>] Validate `UNION` and `UNION ALL` inside `CURSOR`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-5285">CALCITE-5285</a>] Avoid redundant transformations in `CalcReduceExpressionsRule`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-5589">CALCITE-5589</a>] Allow `ElasticsearchFilterRule` to filter aggregate queries
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-5845">CALCITE-5845</a>] Avoid stack overflow when converting very large predicates to relational expressions
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-5847">CALCITE-5847</a>] Decorrelate `CROSS JOIN UNNEST` in `RelDecorrelator`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-5907">CALCITE-5907</a>] Preserve the boolean result type when simplifying comparisons with boolean literals
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-5929">CALCITE-5929</a>] Include constant values in `LogicalWindow` plans
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-5973">CALCITE-5973</a>] Improve DDL parser error messages
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-5987">CALCITE-5987</a>] Preserve literal type information in `SqlImplementor`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-5998">CALCITE-5998</a>] Prevent out-of-bounds access in `SAFE_OFFSET`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-6002">CALCITE-6002</a>] Fix unparsing of `CONTAINS_SUBSTR`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-6059">CALCITE-6059</a>] Handle negative zero correctly in the optimizer
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-6068">CALCITE-6068</a>] Preserve whitespace in filter values
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-6087">CALCITE-6087</a>] Fix `EnumerableSortedAggregate` results for empty inputs
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-6089">CALCITE-6089</a>] Prevent `ClassCastException` when `EnumerableSortedAggregate` casts keys to `FlatLists.ComparableList`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-6091">CALCITE-6091</a>] Avoid truncating `CHAR` values in arrays or maps when `CASE` contains `NULL`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-6104">CALCITE-6104</a>] Evaluate aggregate functions that reference outer columns in the outer query
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-6126">CALCITE-6126</a>] Fix return type validation for `OVER`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-6245">CALCITE-6245</a>] Support named arguments for scalar and aggregate functions
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-6284">CALCITE-6284</a>] Prevent `ClassCastException` during invalid conversions
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-6344">CALCITE-6344</a>] Correct quoting for arrays and the item operator in the ANSI SQL dialect
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-6393">CALCITE-6393</a>] Fix invalid bytecode in `SqlFunctions`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-6451">CALCITE-6451</a>] Improve nullability inference for `Intersect` and `Minus`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-6648">CALCITE-6648</a>] Fix type validation for `IGNORE NULLS` and `RESPECT NULLS` in window functions
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-6743">CALCITE-6743</a>] Make type inference for `ARRAY_INSERT` consistent
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-6753">CALCITE-6753</a>] Keep method calls inside `try` blocks in `DeterministicCodeOptimizer`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-6792">CALCITE-6792</a>] Read `NaN` and infinity values written by `RelJsonWriter`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-6823">CALCITE-6823</a>] Fix `CHAR` to integer conversion in `SubstitutionVisitor`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7063">CALCITE-7063</a>] Infer the correct type for `CONCAT_FUNCTION` with `BINARY` arguments
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7084">CALCITE-7084</a>] Validate `JOIN ... USING` when identifier expansion is disabled
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7206">CALCITE-7206</a>] Avoid duplicate `compare(Object, Object)` bridge methods in the enumerable merge join comparator
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7263">CALCITE-7263</a>] Combine `RexSimplify.simplifyIsNull` and `simplifyIsNotNull`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7269">CALCITE-7269</a>] Validate lambda parameters with struct types
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7334">CALCITE-7334</a>] Fix Java code generation for scalar sub-queries in the `SELECT` list
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7340">CALCITE-7340</a>] Check correlation ID invariants in relational plans
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7405">CALCITE-7405</a>] Process correlations before building projections in `SqlToRelConverter`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7439">CALCITE-7439</a>] Avoid ambiguous `GROUP BY` clauses after rewriting `LEFT JOIN ... USING` as a semi join
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7440">CALCITE-7440</a>] Resolve correlation variables in projections after semi-join rewrites in `RelToSqlConverter`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7451">CALCITE-7451</a>] Avoid `REINTERPRET` in logical plans
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7487">CALCITE-7487</a>] Handle zero-column join inputs in `ProjectJoinTransposeRule`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7488">CALCITE-7488</a>] Preserve row types when pushing expressions with nullability-narrowing casts through outer joins
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7505">CALCITE-7505</a>] Alias the outer relation for correlated sub-queries in `Filter` in `RelToSqlConverter`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7529">CALCITE-7529</a>] Preserve sub-millisecond precision when casting between literals and `TIME` or `TIMESTAMP`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7540">CALCITE-7540</a>] Resolve correlated outer references in `HAVING` in grouped sub-queries
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7542">CALCITE-7542</a>] Fix `RexCall.isAlwaysTrue` and `isAlwaysFalse` for casts from boolean to non-boolean types
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7543">CALCITE-7543</a>] Preserve `variablesSet` for right and full joins in `RelBuilder.join`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7546">CALCITE-7546</a>] Avoid `NullPointerException` on aliased `UNNEST` when `allowAliasUnnestItems` is enabled
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7547">CALCITE-7547</a>] Allow field access through an `UNNEST` alias in `BIG_QUERY` conformance
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7548">CALCITE-7548</a>] Make `ConditionalExpression.expressionList` public
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7550">CALCITE-7550</a>] Parenthesize `EXISTS` sub-queries when unparsing `UPDATE` and `DELETE`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7554">CALCITE-7554</a>] Make `NlsString.compareTo` consistent with `equals` and `hashCode`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7555">CALCITE-7555</a>] Distinguish search arguments with different `nullAs` values in `Sarg.compareTo`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7556">CALCITE-7556</a>] Remove empty key buckets in `NameMultimap.remove`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7557">CALCITE-7557</a>] Handle negative counts consistently in `ListEnumerable.take` and `skip`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7558">CALCITE-7558</a>] Distinguish aggregates with the same name in `Lattice.Measure.compareTo`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7559">CALCITE-7559</a>] Reject unknown time zones in `SqlParserUtil.parseTimeTzLiteral`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7560">CALCITE-7560</a>] Reject unknown time zones in `SqlFunctions.DateParseFunction.parseTimestamp`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7562">CALCITE-7562</a>] Preserve `CAST` in `IN` expressions when type coercion is disabled
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7563">CALCITE-7563</a>] Fix casts to `VARCHAR` without a precision in the Oracle dialect
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7565">CALCITE-7565</a>] Parse `TRIM` without `FROM`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7567">CALCITE-7567</a>] Preserve precision when inferring a common type for `TIMESTAMP` and `TIMESTAMP_LTZ`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7574">CALCITE-7574</a>] Avoid invalid field indexes when decorrelating scalar sub-queries with aggregates
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7575">CALCITE-7575</a>] Parse unparsed polymorphic table functions with multiple table arguments
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7578">CALCITE-7578</a>] Handle an empty `ESCAPE` string in `LIKE`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7581">CALCITE-7581</a>] Allow subclasses to override `RelDataTypeFactoryImpl.createStructType(List)`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7582">CALCITE-7582</a>] Use SQL type names in validation errors
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7583">CALCITE-7583</a>] Correct `UNNEST` results for multiple array arguments
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7584">CALCITE-7584</a>] Fix decorrelation of `LATERAL` sub-queries with window functions
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7585">CALCITE-7585</a>] Parenthesize `EXISTS` predicates in the `ON` clause when unparsing `MERGE`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7587">CALCITE-7587</a>] Preserve `RexOver` nullability when decorrelating scalar sub-queries with `ROW_NUMBER`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7588">CALCITE-7588</a>] Handle wildcard characters in `LIKE` escape strings
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7589">CALCITE-7589</a>] Fix `JOIN ... USING` with type coercion disabled
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7590">CALCITE-7590</a>] Include the window function name in errors for missing `OVER` clauses
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7596">CALCITE-7596</a>] Rewrite window `ORDER BY` clauses in correlated sub-queries in `TopDownGeneralDecorrelator`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7598">CALCITE-7598</a>] Handle `HAVING empno BETWEEN NULL AND NULL` without a compiler crash
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7600">CALCITE-7600</a>] Quote the `PARSE_URL` key before building the query pattern
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7601">CALCITE-7601</a>] Prevent external entity expansion in `ST_GeomFromGML`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7602">CALCITE-7602</a>] Preserve column names in `ROW(*)`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7606">CALCITE-7606</a>] Infer column names from `ROW` field names
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7607">CALCITE-7607</a>] Fix implicit narrowing casts in DML target column assignments
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7614">CALCITE-7614</a>] Resolve unqualified array paths rooted in structs in `UNNEST`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7615">CALCITE-7615</a>] Accept `NULL` arguments in `MAP_CONCAT`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7616">CALCITE-7616</a>] Match only logical projects in `ProjectToLogicalProjectAndWindowRule`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7617">CALCITE-7617</a>] Improve type safety in `RelJson` using generics
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7619">CALCITE-7619</a>] Fix simplification of `IS FALSE` for nullable operands
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7620">CALCITE-7620</a>] Correct the results of `FILTER` in window functions
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7622">CALCITE-7622</a>] Skip anti, semi and left mark joins in `JoinProjectTransposeRule`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7624">CALCITE-7624</a>] Support `BigDecimal` values for `FETCH` and `OFFSET` in the enumerable convention
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7626">CALCITE-7626</a>] Pass user-specified `JAVA_OPTS` to `sqlline` and `sqlsh`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7628">CALCITE-7628</a>] Fix `MINUS` and `INTERSECT` with three or more inputs in the interpreter
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7630">CALCITE-7630</a>] Parenthesize nested `BETWEEN` expressions on the left of `BETWEEN`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7632">CALCITE-7632</a>] Replace `Stack` with `ArrayDeque` in `Pattern` and `TopDownRuleDriver`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7634">CALCITE-7634</a>] Fix `JoinExpandOrToUnionRule` for non-equi predicates referencing both join inputs
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7635">CALCITE-7635</a>] Make simplification of conjunctions of comparisons independent of term order
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7636">CALCITE-7636</a>] Preserve rows when a materialized view filter accepts nulls during union rewriting
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7638">CALCITE-7638</a>] Preserve rows when a right-side filter in `MINUS` evaluates to `UNKNOWN` in `SetOpToFilterRule`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7640">CALCITE-7640</a>] Execute aggregate functions from a custom `RexImplementorTable` in the enumerable convention
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7641">CALCITE-7641</a>] Handle `UnionRewritingPullProgram` in materialized view rules with `HepPlanner`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7642">CALCITE-7642</a>] Avoid duplicate aliases for derived relations in case-insensitive SQL dialects
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7643">CALCITE-7643</a>] Preserve `FILTER` on `MIN` and `MAX` in `AggregateMinMaxToLimitRule`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7644">CALCITE-7644</a>] Preserve expressions in window `ORDER BY` clauses when unparsing
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7645">CALCITE-7645</a>] Preserve `FILTER` on child aggregates in `AggregateUnionTransposeRule`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7646">CALCITE-7646</a>] Handle nested field access in `CorrelateProjectExtractor`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7652">CALCITE-7652</a>] Unparse casts to `TIMESTAMP` as casts to `DATETIME2` in the SQL Server dialect
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7653">CALCITE-7653</a>] Fix Java code generation for `ARRAY[NULL]`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7654">CALCITE-7654</a>] Fix field access in lambda expressions
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7655">CALCITE-7655</a>] Preserve sub-queries when grouping by window function results in `RelToSqlConverter`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7656">CALCITE-7656</a>] Fix the inferred result type of `VAR_SAMP`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7658">CALCITE-7658</a>] Accept `CAST(ARRAY() AS ROW(x INT) ARRAY)` during type checking
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7659">CALCITE-7659</a>] Add `AggregateCall.withFunction`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7660">CALCITE-7660</a>] Fix unparsing of `SqlSetSemanticsTableOperator`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7661">CALCITE-7661</a>] Preserve shared correlation constraints across inner join inputs in `RelDecorrelator`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7663">CALCITE-7663</a>] Disambiguate columns in `RelToSqlConverter` when expanding `SELECT *` over a join
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7665">CALCITE-7665</a>] Convert multi-value `NOT IN` to a conjunction of inequalities in `SqlToRelConverter`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7666">CALCITE-7666</a>] Reuse regular expression caches in `RexInterpreter`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7667">CALCITE-7667</a>] Improve string literal encoding in pushdown translators
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7668">CALCITE-7668</a>] Escape quotes in MongoDB field references
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7671">CALCITE-7671</a>] Fix type checking of nested lambdas in `EXISTS`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7677">CALCITE-7677</a>] Fix runtime casts between `ROW` types
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7678">CALCITE-7678</a>] Correct runtime equality comparisons for `ROW` values
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7679">CALCITE-7679</a>] Avoid unsupported `GROUP BY` literals hidden by nested projections in `RelToSqlConverter`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7681">CALCITE-7681</a>] Preserve parentheses around compound interval expressions in `SqlDatetimeSubtractionOperator`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7682">CALCITE-7682</a>] Allow `SESSION` without the optional key descriptor at runtime
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7683">CALCITE-7683</a>] Correct `SESSION` results in `SessionizationEnumerator`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7684">CALCITE-7684</a>] Handle null timestamps in hopping and tumbling windows
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7686">CALCITE-7686</a>] Keep named arguments distinct from column references
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7687">CALCITE-7687</a>] Correct column references in aggregate selectivity estimates
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7689">CALCITE-7689</a>] Make `MAP` equality independent of insertion order
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7691">CALCITE-7691</a>] Handle null timestamps in the `SESSION` table function
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7692">CALCITE-7692</a>] Fix `FLOOR` and `CEIL` on intervals
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7693">CALCITE-7693</a>] Move MongoDB's `LIKE` pattern conversion into `runtime.Like`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7695">CALCITE-7695</a>] Make `COVAR` and `REGR` results nullable when either argument is nullable
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7696">CALCITE-7696</a>] Derive the `COVAR` result type from both arguments
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7698">CALCITE-7698</a>] Fix decorrelation of correlated sub-queries with outer joins in `RelDecorrelator`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7699">CALCITE-7699</a>] Validate `ARRAY_INSERT` when the first argument is not an array constructor
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7702">CALCITE-7702</a>] Fix `JoinAggregateTransposeRule` for an aggregate with empty input and an empty grouping set
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7704">CALCITE-7704</a>] Fix code generation for `ARRAY_INSERT` on nested arrays
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7705">CALCITE-7705</a>] Account for nullable results in `LISTAGG`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7706">CALCITE-7706</a>] Account for the nullability of the second argument of `ARG_MIN`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7712">CALCITE-7712</a>] Require `@ReflectiveSchema.Input` on classes used by `ReflectiveSchema.Factory`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7713">CALCITE-7713</a>] Add an allowlist for model classes in `ClassNameFilter`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7716">CALCITE-7716</a>] Use unsigned ordering for `UUID` comparisons and ranges
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7717">CALCITE-7717</a>] Add `Collect.isValid` to check type invariants
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7718">CALCITE-7718</a>] Fix compilation of lambdas that capture `ROW` fields
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7719">CALCITE-7719</a>] Support field access on `ROW` array elements produced by a sub-query
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7720">CALCITE-7720</a>] Fix code generation for scalar sub-queries returning `ROW ARRAY`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7721">CALCITE-7721</a>] Avoid `NullPointerException` when casting an element of a `ROW ARRAY`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7723">CALCITE-7723</a>] Fix assertion failures in `Collect` with `ROW` results
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7724">CALCITE-7724</a>] Resolve overloaded operators when `getFunctionKind` remaps their kind in `SqlUtil.lookupSubjectRoutines`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7725">CALCITE-7725</a>] Account for exceptions from checked arithmetic when simplifying expressions
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7726">CALCITE-7726</a>] Validate identifiers in `MemberExpression` and `ParameterExpression`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7727">CALCITE-7727</a>] Fix implicit conversions and validation of strings and binary values in `UUID` comparisons
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7728">CALCITE-7728</a>] Account for expression safety in linq4j simplification
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7729">CALCITE-7729</a>] Preserve expressions that can throw in `BlockBuilder.optimize`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7731">CALCITE-7731</a>] Limit expansion of `DECIMAL` literals in plain notation during parsing
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7733">CALCITE-7733</a>] Validate identifiers and escape `LOAD` paths in Pig Latin scripts
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7734">CALCITE-7734</a>] Resolve unqualified columns in `MATCH_RECOGNIZE` clauses `MEASURES` and `DEFINE`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7740">CALCITE-7740</a>] Avoid content-dependent errors in `ModelHandler`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7741">CALCITE-7741</a>] Register the correct types for outer join inputs
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7743">CALCITE-7743</a>] Support hints in `RelJson`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7744">CALCITE-7744</a>] Fix `ORDER BY` on an aggregate when a column alias shadows its argument
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7749">CALCITE-7749</a>] Improve diagnostics for mixed `CHARACTER` and `BINARY` arguments to `CONCAT` and related operators
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7750">CALCITE-7750</a>] Limit expansion of `DECIMAL` literals in `Primitive.checkOverflow`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7753">CALCITE-7753</a>] Handle nested correlates that reuse a correlation ID in `CorrelateProjectExtractor`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7756">CALCITE-7756</a>] Fix unparsing of `VARCHAR` without a precision in `MssqlSqlDialect`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7760">CALCITE-7760</a>] Require explicit opt-in to enable the Spark engine
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7761">CALCITE-7761</a>] Preserve `OFFSET` and `FETCH` when rewriting outer `ORDER BY` clauses
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7762">CALCITE-7762</a>] Correct ranges and bound expansion of sub-day predicates in `DateRangeRules`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7763">CALCITE-7763</a>] Handle `TABLE t ORDER BY c` and outer `ORDER BY` clauses on parenthesized queries with `LIMIT`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7766">CALCITE-7766</a>] Preserve nullability for right joins in `JoinPushTransitivePredicatesRule`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7768">CALCITE-7768</a>] Allow `SqlDialect` to unparse `UUID` literals
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7770">CALCITE-7770</a>] Validate the row converter constructor in `KafkaTableFactory`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7772">CALCITE-7772</a>] Defer UDF class initialization until after validation in `ModelHandler.addFunctions`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7773">CALCITE-7773</a>] Validate class names in Kafka's `consumer.params` operand
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7774">CALCITE-7774</a>] Avoid constant `GROUP BY` keys when generating SQL for SQL Server in the JDBC adapter
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7776">CALCITE-7776</a>] Include the ordinality column in `UNNEST WITH ORDINALITY` on values of type `ANY`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7777">CALCITE-7777</a>] Fix SQL Server string concatenation in the JDBC adapter
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7779">CALCITE-7779</a>] Preserve query semantics in `FilterAggregateTransposeRule`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7780">CALCITE-7780</a>] Avoid redundant map lookups
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7781">CALCITE-7781</a>] Improve identifier and literal handling in SQL dialects and adapters
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7784">CALCITE-7784</a>] Parse `ROW(CASE ...)`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7787">CALCITE-7787</a>] Require explicit opt-in for the Geode `pdxSerializablePackagePath` operand
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7790">CALCITE-7790</a>] Use the shared XML parser and restrict external access in `XMLTRANSFORM`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7791">CALCITE-7791</a>] Preserve field names when aliasing `UNNEST` on an array of single-field rows
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7792">CALCITE-7792</a>] Preserve `SqlAdvisorValidator` hints and prevent stack overflow after namespace validation fails
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7793">CALCITE-7793</a>] Translate aggregate predicates to input columns in `RelMdDistinctRowCount`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7795">CALCITE-7795</a>] Preserve `SemanticTable` filter requirements across query rewrites
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7811">CALCITE-7811</a>] Correct the implication check for `NOT(x = a)` and `x = a OR x = b` in `RexImplicationChecker`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7817">CALCITE-7817</a>] Preserve left rows with null keys in enumerable merge anti joins
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7818">CALCITE-7818</a>] Preserve rows when extracting Druid intervals from mixed `OR` predicates
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7819">CALCITE-7819</a>] Track table references in `TableFunctionScan` with relational inputs in `RelMdTableReferences`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7821">CALCITE-7821</a>] Prevent a crash in `SqlToRelConverter` on correlated queries
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7825">CALCITE-7825</a>] Track tables in `RexSubQuery` and `Correlate` in `RelMdTableReferences`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7826">CALCITE-7826</a>] Compare decimals of different scales correctly with `IS NOT DISTINCT FROM` in the enumerable convention
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7828">CALCITE-7828</a>] Return a row for the empty grouping set on empty input
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7830">CALCITE-7830</a>] Fix `UPDATE` when the type of a `SET` value differs from the target column type
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7831">CALCITE-7831</a>] Fix compilation of `CAST(ARRAY[ROW(1)] AS ROW(a INTEGER) ARRAY)`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7833">CALCITE-7833</a>] Preserve outer joins in `MULTI_JOIN_OPTIMIZE_BUSHY`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7834">CALCITE-7834</a>] Correct nullability inference for `LAG` and `LEAD`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7836">CALCITE-7836</a>] Fix array functions on `ROW` elements
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7837">CALCITE-7837</a>] Support `ROW` elements in `ARRAY_MIN`, `ARRAY_MAX` and `SORT_ARRAY`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7838">CALCITE-7838</a>] Disable nested aggregations in `HsqldbSqlDialect`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7839">CALCITE-7839</a>] Correct the result of `CAST(CAST(0 AS TINYINT) AS BOOLEAN)`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7840">CALCITE-7840</a>] Represent `REAL` literals with reduced precision
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7842">CALCITE-7842</a>] Correct multiset operations on `ROW` elements
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7844">CALCITE-7844</a>] Use integral digits when reducing the scale of decimal division
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7845">CALCITE-7845</a>] Resolve overloaded scalar and table functions with both concrete and `ANY` parameter types
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7846">CALCITE-7846</a>] Correct set operations on single-column table functions
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7847">CALCITE-7847</a>] Preserve `MULTISET` types and `ROW` nullability when coercing comparison operands
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7851">CALCITE-7851</a>] Fix column references in `AggregateJoinTransposeRule` when an aggregate argument is a unique input's grouping key
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7852">CALCITE-7852</a>] Allow Geode schemas to omit `pdxSerializablePackagePath`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7853">CALCITE-7853</a>] Handle zero-argument lambdas in `FunctionExpression.getFunction`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7854">CALCITE-7854</a>] Handle missing input distribution traits in `FilterProjectTransposeRule`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7856">CALCITE-7856</a>] Resolve target columns in correlated sub-queries in `MERGE ... UPDATE SET` when source columns share a name
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7858">CALCITE-7858</a>] Reject non-comparable keys in `ARG_MIN`, `ARG_MAX`, `MIN_BY` and `MAX_BY`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7859">CALCITE-7859</a>] Fix sub-query expansion in `MERGE ... UPDATE SET` in `SqlToRelConverter.convertMerge`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7860">CALCITE-7860</a>] Restrict remote URL access in the file adapter
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7862">CALCITE-7862</a>] Support `ARRAY`, `MAP` and `ROW` keys in `ARG_MIN` and `ARG_MAX`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7864">CALCITE-7864</a>] Handle null `ORDER BY` keys in `RANGE` window frames
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7865">CALCITE-7865</a>] Trim strings consistently in casts
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7866">CALCITE-7866</a>] Reject Java-specific syntax when casting strings to SQL types
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7870">CALCITE-7870</a>] Preserve casts that change semantics in `RexSimplify`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7872">CALCITE-7872</a>] Avoid deadlock during concurrent initialization of `RelCollations` and `RelCollationImpl`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7873">CALCITE-7873</a>] Fix compilation of correlated sub-queries in join conditions with `expand=true`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7874">CALCITE-7874</a>] Preserve the `MATCH_CONDITION` of an `ASOF JOIN` in `RelDecorrelator`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7877">CALCITE-7877</a>] Fix `EnumerableDefaults.asOrderedQueryable` for inputs that do not implement `OrderedQueryable`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7879">CALCITE-7879</a>] Avoid copying unchanged `SqlNodeList` instances in `SqlShuttle`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7880">CALCITE-7880</a>] Use the common column type for unqualified `JOIN ... USING` columns to avoid arithmetic overflow
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7883">CALCITE-7883</a>] Preserve outer qualifiers in `RelToSqlConverter.visitAntiOrSemiJoin` for `INTERSECT` and `EXCEPT`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7885">CALCITE-7885</a>] Keep distinct correlation fields separate in `RelDecorrelator`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7886">CALCITE-7886</a>] Fix expansion of `IN` sub-queries with `ROW` types
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7887">CALCITE-7887</a>] Handle sub-queries inside window functions in `SubQueryRemoveRule`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7890">CALCITE-7890</a>] Check simple identifiers in `SqlDescriptorOperator.checkOperandTypes`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7891">CALCITE-7891</a>] Clarify validation errors for qualified names in `DESCRIPTOR`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7894">CALCITE-7894</a>] Compare all fields of rows in quantified comparisons with `SOME` and `ALL`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7899">CALCITE-7899</a>] Bind outer correlation variables to the correct input in `SubQueryRemoveRule` for projections with multiple sub-queries
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7900">CALCITE-7900</a>] Prevent a crash on `DISTINCT ON` queries
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7901">CALCITE-7901</a>] Keep `EXCEPT ALL` separate from an enclosing `EXCEPT DISTINCT` in `UnionMergeRule`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7902">CALCITE-7902</a>] Fix planning failures in `JoinAssociateRule` with `calcite.enable.join.commute=true`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7904">CALCITE-7904</a>] Fix `SingleValuesOptimizationRules` for as-of, semi and left as-of joins
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7905">CALCITE-7905</a>] Check hint names and options for block comment delimiters in `AnsiSqlDialect`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7906">CALCITE-7906</a>] Support the `_` wildcard and speed up matching of `%` in `LikePattern`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7907">CALCITE-7907</a>] Extend `UnionToDistinctRule` to match `Union`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7908">CALCITE-7908</a>] Apply the model class name filter to JDBC drivers selected automatically from `jdbcUrl`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7909">CALCITE-7909</a>] Fix `ProjectSetOpTransposeRule` for `EXCEPT ALL` and `INTERSECT ALL`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7910">CALCITE-7910</a>] Preserve the `StructKind` of nested `ROW` types in `Minus` and `Intersect`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7911">CALCITE-7911</a>] Correct join precedence when parsing `FROM a, b JOIN c`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7915">CALCITE-7915</a>] Recognize `IS NOT DISTINCT FROM` as a correlation equality in `RelDecorrelator`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7917">CALCITE-7917</a>] Avoid negative size estimates for character and binary types with unspecified precision in `RelMdSize`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7919">CALCITE-7919</a>] Fix enumerable comparators for `ROW`, `ARRAY`, `MULTISET` and `MAP` keys
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7923">CALCITE-7923</a>] Prevent index overflow in `SUBSTRING` on binary values
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7926">CALCITE-7926</a>] Fix `SUBSTRING_INDEX` for negative counts
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7929">CALCITE-7929</a>] Preserve uncorrelated `EXISTS` when decorrelating a query that also contains a correlated sub-query
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7930">CALCITE-7930</a>] Preserve empty grouping sets on empty input in correlated sub-queries with `ROLLUP` or `GROUPING SETS`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7931">CALCITE-7931</a>] Fix decorrelation of `GROUPING SETS` with constant keys
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7932">CALCITE-7932</a>] Prevent a validator crash on `INTERSECT`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7933">CALCITE-7933</a>] Fix compilation of correlated sub-queries containing lambdas that capture columns
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7934">CALCITE-7934</a>] Correct column ordinals in aggregate uniqueness metadata
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7938">CALCITE-7938</a>] Avoid collation mismatches in `AggregateRemoveRule`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7939">CALCITE-7939</a>] Handle nested conjunctions and disjunctions in `FilterProjectTransposeRule` and `RelBuilder.filter`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7940">CALCITE-7940</a>] Resolve common columns across three tables joined with `USING`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7941">CALCITE-7941</a>] Allow column references in lambda expressions in `ORDER BY`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7943">CALCITE-7943</a>] Fix `<> SOME` and `= ALL` following another sub-query in `SubQueryRemoveRule`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7944">CALCITE-7944</a>] Correct `SUM0` column ordinals in `ProjectAggregateMergeRule`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7945">CALCITE-7945</a>] Allow lambdas alongside window functions
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7948">CALCITE-7948</a>] Report undefined relations in Piglet
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7949">CALCITE-7949</a>] Throw `UnsupportedOperationException` when scanning a `PigTable`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7950">CALCITE-7950</a>] Avoid creating a metadata query in `RelMdUtil.clearCache`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7952">CALCITE-7952</a>] Ignore `BigDecimal` scale in `Functions.deepEquals` and `Functions.deepHashCode`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7956">CALCITE-7956</a>] Avoid running out of memory in `LongBitmap.SubsetIterator` for wide DpHyp joins
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7957">CALCITE-7957</a>] Make `HepPlanner` return the same plan with and without JVM assertions
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7958">CALCITE-7958</a>] Match non-nullable view aggregates to nullable query aggregates in `MaterializedViewAggregateRule`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7960">CALCITE-7960</a>] Implement `ConditionalCorrelate.accept(RexShuttle)`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7963">CALCITE-7963</a>] Exclude right-side fields from `RelFieldTrimmer` output mappings for semi and anti correlates
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7965">CALCITE-7965</a>] Add `RelNode.getInputCount` to avoid allocating input lists in `VolcanoPlanner`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7966">CALCITE-7966</a>] Preserve valid plans when rewriting projections, filters and joins with correlated sub-queries
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7967">CALCITE-7967</a>] Remove sub-queries before running `RelDecorrelator` in the default planning pipeline
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7968">CALCITE-7968</a>] Recognize that a cast from `DECIMAL(19, 0)` to `BIGINT` can lose information in `RexUtil.isLosslessCast`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7970">CALCITE-7970</a>] Correct `DISTINCT` variance and standard deviation in `AggregateReduceFunctionsRule`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7973">CALCITE-7973</a>] Preserve `DISTINCT` when estimating the maximum row count of a full join in `RelBuilder`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7974">CALCITE-7974</a>] Preserve `WITHIN GROUP` ordering, `FILTER` and `WITHIN DISTINCT` when rewriting aggregates
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7976">CALCITE-7976</a>] Correct `DISTINCT` covariance and regression functions in `AggregateReduceFunctionsRule`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7978">CALCITE-7978</a>] Fix uniqueness inference for aggregates in `RelMdColumnUniqueness`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7979">CALCITE-7979</a>] Avoid invalid combined keys for full joins in `RelMdUniqueKeys`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7982">CALCITE-7982</a>] Resolve outer lambda parameters in nested lambdas
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7983">CALCITE-7983</a>] Avoid shortening unique keys incorrectly when a join column is constant in one input
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7984">CALCITE-7984</a>] Allow functions without parentheses in lambdas in `ORDER BY`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7986">CALCITE-7986</a>] Avoid negative variance and `NaN` in windowed `VAR_POP`, `VAR_SAMP`, `STDDEV_POP` and `STDDEV_SAMP`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7988">CALCITE-7988</a>] Rewrite both join and match conditions in `AsofJoin.accept(RexShuttle)`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7993">CALCITE-7993</a>] Preserve valid roll-up candidates during lattice tile lookup
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-8003">CALCITE-8003</a>] Fix `RelBuilder.aggregate` for grouping expressions over inputs with at most one row
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-8005">CALCITE-8005</a>] Handle sub-queries in named `WINDOW` clauses during validation and conversion
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-8007">CALCITE-8007</a>] Prevent plans containing `RexSubQuery` from reaching `RelDecorrelator`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-8009">CALCITE-8009</a>] Handle correlates in separate inputs of a join or set operation in `TopDownGeneralDecorrelator`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-8010">CALCITE-8010</a>] Decorrelate nested sub-queries that reference only their immediate parent in `TopDownGeneralDecorrelator`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-8011">CALCITE-8011</a>] Fix correlated `NOT IN` when a different correlation key produces nulls
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-8012">CALCITE-8012</a>] Generate valid SQL when expanding `SELECT *` over `JOIN ... USING` or `NATURAL JOIN`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-8013">CALCITE-8013</a>] Parse rewritten `TIMESTAMP WITH LOCAL TIME ZONE` and `TIMESTAMP WITH TIME ZONE` literals
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-8014">CALCITE-8014</a>] Fix validation of `TIME WITH LOCAL TIME ZONE` literals
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-8017">CALCITE-8017</a>] Correct field types and values for `ROW` columns on the null-generating side of outer joins
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-8019">CALCITE-8019</a>] Correct query results for multiple empty grouping sets
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-8020">CALCITE-8020</a>] Correct the row count upper bound for `GROUPING SETS` on empty input in `RelMdMaxRowCount`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-8023">CALCITE-8023</a>] Handle `GROUP BY DISTINCT GROUPING SETS` starting with an empty set in `SqlValidatorImpl`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-8026">CALCITE-8026</a>] Prevent `ClassCastException` in queries with `Uncollect`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-8027">CALCITE-8027</a>] Fix Java generation for joins and aggregates with more than six keys including an array
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-8028">CALCITE-8028</a>] Preserve uncorrelated sorts with `OFFSET` or `FETCH` in `RelDecorrelator`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-8029">CALCITE-8029</a>] Handle uncorrelated sorts with dynamic `OFFSET` or `FETCH` in `TopDownGeneralDecorrelator`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-8030">CALCITE-8030</a>] Detect empty grouping sets under `GROUP BY DISTINCT` in `SqlValidatorUtil.hasEmptyGroup`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-8033">CALCITE-8033</a>] Prevent an infinite loop in `SubstitutionVisitor.go` when `AggregateOnCalcToAggregate` matches a self-join
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-8034">CALCITE-8034</a>] Preserve multi-character `CHAR` literals in `VisitorDataContext`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-8035">CALCITE-8035</a>] Match aggregate calls with `FILTER` in `MaterializedViewAggregateRule`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-8036">CALCITE-8036</a>] Preserve row counts for tables with referential constraints in `ReflectiveSchema`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-8037">CALCITE-8037</a>] Distinguish unbound dynamic parameters from `NULL` in `RexImplicationChecker`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-8038">CALCITE-8038</a>] Preserve rows in `SemiJoinRule` for grouping sets and global aggregates
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-8039">CALCITE-8039</a>] Infer join predicates only from conjuncts that reference an equi-join column in `RelMdPredicates`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-8040">CALCITE-8040</a>] Fix unparsing of parsed `EXTRACT` calls in `MysqlSqlDialect`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-8041">CALCITE-8041</a>] Avoid inferring `x <> c` from a range containing `c` in `RexImplicationChecker`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-8043">CALCITE-8043</a>] Fix `IN` sub-queries compared with a boolean under `IS [NOT] TRUE` in `SubQueryRemoveRule`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-8044">CALCITE-8044</a>] Preserve global aggregates over potentially empty inputs in `RelBuilder`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-8045">CALCITE-8045</a>] Preserve nullable element types in linq4j `Queryable` supertypes
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-8046">CALCITE-8046</a>] Keep constant `ORDER BY` keys required by `RANGE` frames in `WindowReduceExpressionsRule`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-8047">CALCITE-8047</a>] Preserve boolean nullability when simplifying `CASE` with `UNKNOWN` treated as `FALSE`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-8048">CALCITE-8048</a>] Fix simplification of the `SEARCH` operand in `RexSimplify.simplifySearch`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-8049">CALCITE-8049</a>] Handle predicates containing sub-queries in `RexImplicationChecker`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-8050">CALCITE-8050</a>] Simplify comparisons when an operand reduces to `NULL` in `RexSimplify`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-8051">CALCITE-8051</a>] Avoid reusing incorrect aggregate results with `EXCLUDE` in `EnumerableWindow`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-8052">CALCITE-8052</a>] Correct window aggregate results when `EXCLUDE` leaves an empty frame
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-8053">CALCITE-8053</a>] Fix invalid column indexes for `LEFT MARK JOIN` in `RelMdColumnUniqueness`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-8054">CALCITE-8054</a>] Expand nested `SEARCH` expressions in `RexUtil.expandSearch`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-8056">CALCITE-8056</a>] Preserve implicit type coercion in lateral `UNNEST` operands
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-8057">CALCITE-8057</a>] Preserve implicit coercion of array operands in quantified comparisons
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-8058">CALCITE-8058</a>] Fix type mismatches for `DISTINCT` aggregates with `FILTER` over non-nullable columns
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-8061">CALCITE-8061</a>] Correct constant `IN` sub-queries with nulls under `IS [NOT] TRUE` in `SubQueryRemoveRule`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-8064">CALCITE-8064</a>] Handle comparisons with both exact and approximate literals in `RexSimplify`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-8065">CALCITE-8065</a>] Require `OVER` for window functions wrapped in `FILTER`, `IGNORE NULLS` or `RESPECT NULLS`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-8079">CALCITE-8079</a>] Support empty `ARRAY`, `MAP` and `MULTISET` literals in `RexBuilder.makeLiteral` and preserve their types in `RelJson`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-8082">CALCITE-8082</a>] Prevent `ProjectOverSumToSum0Rule` from converting nullable windowed `SUM` calls to `SUM0`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-8084">CALCITE-8084</a>] Reject calls to `GROUPING` and `GROUPING_ID` with more than 63 arguments to prevent incorrect results
+* Close the `FileOutputStream` when `JaninoCompiler` dumps bytecode
+* Strengthen validation of `JOIN UNNEST`
+* Quote identifiers when necessary in the Firebolt dialect
+* Escape backslashes in string literals in the BigQuery dialect
+* Fix the spelling of longitude
+* Correct error messages in `TableNamespace` and the Pig adapter
+* Avoid calling `sep` outside a list when unparsing SQL
+* Remove redundant commas from function signatures
 
 #### Build and test suite
 {: #build-1-43-0}
 
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-3514">CALCITE-3514</a>] Fix `LatticeTest` when `JdbcSchema` recomputes tables
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-4553">CALCITE-4553</a>] Use the Gradle toolchain to compile Calcite with JDK 25 and `--release 8`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7649">CALCITE-7649</a>] Verify bytecode with ASM in the Gradle build
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7650">CALCITE-7650</a>] Fix invalid bytecode generated by JDK 11 for Checker Framework annotations
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7736">CALCITE-7736</a>] Replace the Checker Framework with NullAway and JSpecify, and publish `calcite-annotations`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7751">CALCITE-7751</a>] Run CI jobs when labels are added
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7759">CALCITE-7759</a>] Upgrade the GitHub Actions `checkout` to v7, `setup-java` to v6 and `stale` to v11
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7765">CALCITE-7765</a>] Update and re-enable tests in `JdbcTest` and `RelMetadataTest`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7767">CALCITE-7767</a>] Update selectivity expectations and re-enable tests in `RelMetadataTest`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7769">CALCITE-7769</a>] Re-enable tests disabled for the Avatica change in CALCITE-7494
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7788">CALCITE-7788</a>] Upgrade the Develocity Gradle plugin to 4.5.1 and the Common Custom User Data plugin to 2.8.0
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7802">CALCITE-7802</a>] Upgrade the Gradle wrapper validation action
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7884">CALCITE-7884</a>] Avoid duplicate CI runs for pull requests from branches in `apache/calcite`
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7892">CALCITE-7892</a>] Reduce CI time and vary the test configurations across runs
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7971">CALCITE-7971</a>] Exclude Java test fixtures from aggregate Javadoc sources
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7972">CALCITE-7972</a>] Fix cross-project configuration resolution in aggregate Javadoc tasks for Gradle 9
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7991">CALCITE-7991</a>] Use Gradle 8.14.8 to build Calcite
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7992">CALCITE-7992</a>] Restore slow test selection in `testSlow` after the Gradle 8 upgrade
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7994">CALCITE-7994</a>] Upgrade GitHub Actions
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7999">CALCITE-7999</a>] Fix JavaCC parser generation on Gradle 9
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-8000">CALCITE-8000</a>] Fix Autostyle Java checks on Gradle 9
+* Fix the build failure in `LatticeTest`
+* Declare nullable bounds for stricter NullAway type inference
+* Skip Volcano optimization in a long-running test and disable a test that times out with the top-down decorrelator
+* Use `assertThrows` in `PrimitiveTest`
+* Add regression tests for previously fixed issues
+* Regression tests for the following issues
+  * [<a href="https://issues.apache.org/jira/browse/CALCITE-685">CALCITE-685</a>] Correlated scalar sub-queries in the `SELECT` clause
+  * [<a href="https://issues.apache.org/jira/browse/CALCITE-709">CALCITE-709</a>] `LIMIT` inside a scalar sub-query
+  * [<a href="https://issues.apache.org/jira/browse/CALCITE-4792">CALCITE-4792</a>] Correlation IDs for joins with correlated queries in the `ON` condition
+  * [<a href="https://issues.apache.org/jira/browse/CALCITE-5216">CALCITE-5216</a>] Parsing a parenthesized nested `WITH` clause
+  * [<a href="https://issues.apache.org/jira/browse/CALCITE-5413">CALCITE-5413</a>] Decorrelation of nested sub-queries with correlated variables
+  * [<a href="https://issues.apache.org/jira/browse/CALCITE-5418">CALCITE-5418</a>] Expansion of nested queries
+  * [<a href="https://issues.apache.org/jira/browse/CALCITE-5420">CALCITE-5420</a>] Correlation IDs for `Project` in queries with aggregates
+  * [<a href="https://issues.apache.org/jira/browse/CALCITE-5796">CALCITE-5796</a>] Execution of `DELETE` statements
+  * [<a href="https://issues.apache.org/jira/browse/CALCITE-6578">CALCITE-6578</a>] Unparsing `TIMESTAMPDIFF` in `RelToSqlConverter`
+
 #### Web site and documentation
 {: #site-1-43-0}
--->
+
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-5584">CALCITE-5584</a>] Check all commits in a push when deciding whether to publish the website
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7460">CALCITE-7460</a>] Fix the Maven Central and CI status badges in the README
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7511">CALCITE-7511</a>] Clarify that `RelShuttle` visits both logical and physical nodes
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7544">CALCITE-7544</a>] Add the news item for the 1.42.0 release
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7576">CALCITE-7576</a>] Add an In memoriam section to the Community page
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7605">CALCITE-7605</a>] Document the threat model, inputs, downstream responsibilities and triage decisions
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7625">CALCITE-7625</a>] Unify the `sqlline` scripts across modules and update the tutorial
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7771">CALCITE-7771</a>] Fix website builds after the expiration of Debian Bullseye
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7786">CALCITE-7786</a>] Use Jekyll Docker images to generate the website
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-7827">CALCITE-7827</a>] Document precision loss in comparisons between `DECIMAL` and `REAL` and how to widen them to `DOUBLE`
+* Install the locked gems before building the site with Jekyll
+* Add Wordfully to the Powered by Calcite page
+* Add Xiaojun Wu and Weiqing Zhou as committers
+* Update the roles of Sergey Nuyanzin and Istvan Toth to PMC members
+* Update the profiles of Stamatis Zampetakis and Ran Tao
+* Document how to publish the website manually
+* Add guidance for coding agents in `AGENTS.md` and `CLAUDE.md`
+* Remove a stray HTML comment terminator from the History page
+* Update `Gemfile.lock` and upgrade `json` to 2.19.9, `concurrent-ruby` to 1.3.7 and `nokogiri` to 1.19.4 for the website
+
 
 ## <a href="https://github.com/apache/calcite/releases/tag/calcite-1.42.0">1.42.0</a> / 2026-05-31
 {: #v1-42-0}
