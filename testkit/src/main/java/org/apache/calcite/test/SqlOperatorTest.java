@@ -15429,14 +15429,14 @@ public class SqlOperatorTest {
         f.checkScalar("timestampdiff(" + s + ", "
                 + "time '10:20:30', time '11:20:30')",
             "0", "INTEGER NOT NULL"));
-    f.checkScalar("timestampdiff(millisecond, time '10:20:30.000', "
-            + "time '10:20:30.001')",
+    f.checkScalar("timestampdiff(millisecond, cast('10:20:30.000' as time(3)), "
+            + "cast('10:20:30.001' as time(3)))",
         "1", "INTEGER NOT NULL");
-    f.checkScalar("timestampdiff(microsecond, time '10:20:30.000', "
-            + "time '10:20:30.001')",
+    f.checkScalar("timestampdiff(microsecond, cast('10:20:30.000' as time(3)), "
+            + "cast('10:20:30.001' as time(3)))",
         "1000", "INTEGER NOT NULL");
-    f.checkScalar("timestampdiff(nanosecond, time '10:20:30.000', "
-            + "time '10:20:30.001')",
+    f.checkScalar("timestampdiff(nanosecond, cast('10:20:30.000' as time(3)), "
+            + "cast('10:20:30.001' as time(3)))",
         "1000000", "BIGINT NOT NULL");
     // 2 test cases for [CALCITE-7146] TIMESTAMPDIFF accepts arguments with mismatched types
     MONTH_VARIANTS.forEach(s ->
