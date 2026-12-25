@@ -13028,6 +13028,40 @@ public class SqlOperatorTest {
     f.checkScalarExact("cardinality(map['foo', 1, 'bar', 2])", 2);
   }
 
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8094">[CALCITE-8094]
+   * Collection constructors crash for NULL arguments</a>. The argument has
+   * type NULL but is not a NULL literal. */
+  @Test void testCollectionFunctionsWithNullType() {
+    final SqlOperatorFixture f = fixture();
+    f.checkNull("cardinality(nullif(null, 1))");
+    f.checkType("cardinality(nullif(null, 1))", "INTEGER");
+    f.checkNull("element(nullif(null, 1))");
+    f.checkType("element(nullif(null, 1))", "NULL");
+
+    final SqlOperatorFixture f1 = f.withLibrary(SqlLibrary.SPARK);
+    f1.checkNull("map_keys(nullif(null, 1))");
+    f1.checkType("map_keys(nullif(null, 1))", "NULL ARRAY");
+    f1.checkNull("map_values(nullif(null, 1))");
+    f1.checkType("map_values(nullif(null, 1))", "NULL ARRAY");
+    f1.checkNull("map_entries(nullif(null, 1))");
+    f1.checkType("map_entries(nullif(null, 1))",
+        "RecordType(NULL f0, NULL f1) NOT NULL ARRAY");
+    f1.checkNull("map_from_arrays(nullif(null, 1), array[1])");
+    f1.checkType("map_from_arrays(nullif(null, 1), array[1])",
+        "(NULL, INTEGER NOT NULL) MAP");
+    f1.checkNull("map_from_arrays(array[1], nullif(null, 1))");
+    for (String fn : new String[] {"array_distinct", "array_compact", "sort_array"}) {
+      f1.checkNull(fn + "(nullif(null, 1))");
+      f1.checkType(fn + "(nullif(null, 1))", "NULL ARRAY");
+    }
+    f1.checkNull("array_size(nullif(null, 1))");
+    f1.checkType("array_size(nullif(null, 1))", "INTEGER");
+    f1.checkNull("array_max(nullif(null, 1))");
+    f1.checkType("array_max(nullif(null, 1))", "NULL");
+    f1.checkNull("array_min(nullif(null, 1))");
+  }
+
   @Test void testMemberOfOperator() {
     final SqlOperatorFixture f = fixture();
     f.setFor(SqlStdOperatorTable.MEMBER_OF, VM_JAVA);

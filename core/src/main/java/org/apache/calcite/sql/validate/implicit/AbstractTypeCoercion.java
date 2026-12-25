@@ -933,7 +933,19 @@ public abstract class AbstractTypeCoercion implements TypeCoercion {
     }
     // Cast null type (usually from null literals) into target type.
     if (SqlTypeUtil.isNull(in)) {
-      return expected.getDefaultConcreteType(factory);
+      // The default concrete type of a collection family has elements of type
+      // ANY, and there is no CAST to such a type. Nothing is known about the
+      // elements of a NULL collection, so give them the type NULL.
+      switch (expected) {
+      case ARRAY:
+        return factory.createArrayType(in, -1);
+      case MULTISET:
+        return factory.createMultisetType(in, -1);
+      case MAP:
+        return factory.createMapType(in, in);
+      default:
+        return expected.getDefaultConcreteType(factory);
+      }
     }
     if (SqlTypeUtil.isNumeric(in) && expected == SqlTypeFamily.DECIMAL) {
       return factory.decimalOf(in);
