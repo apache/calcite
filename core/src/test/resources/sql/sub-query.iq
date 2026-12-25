@@ -11444,9 +11444,10 @@ ORDER BY empno;
 
 # [CALCITE-7882] JOIN ON condition with an uncorrelated sub-query followed by
 # a correlated EXISTS fails with "Unable to implement"
-# Checked against the Scott tables. max(sal) is 5000, so KING is excluded.
-# The EXISTS keeps employees who are someone's manager: BLAKE, CLARK, FORD,
-# JONES and SCOTT.
+# Result validated against PostgreSQL 18.6.
+# max(sal) is 5000, so KING is excluded.
+# The EXISTS keeps employees who are someone's manager:
+# BLAKE, CLARK, FORD, JONES and SCOTT.
 select e.ename
 from emp as e join dept as d
 on e.deptno = d.deptno
@@ -11485,6 +11486,7 @@ EnumerableSort(sort0=[$0], dir0=[ASC])
 !}
 
 # The correlated EXISTS comes before the uncorrelated scalar sub-query.
+# Result validated against PostgreSQL 18.6.
 select e.ename
 from emp as e join dept as d
 on e.deptno = d.deptno
@@ -11506,6 +11508,7 @@ order by e.ename;
 
 # NOT IN removes the managers of clerks (BLAKE 7698, CLARK 7782, SCOTT 7788
 # and FORD 7902). Only JONES remains.
+# Result validated against PostgreSQL 18.6.
 select e.ename, d.dname
 from emp as e join dept as d
 on e.deptno = d.deptno
@@ -11550,9 +11553,10 @@ EnumerableSort(sort0=[$0], dir0=[ASC])
 !}
 
 # The IN references only the left input, so its rewrite appends auxiliary
-# fields there and the EXISTS must see DNAME at its shifted index.
+# fields there and the EXISTS must see DEPTNO at its shifted index.
 # Every employee deptno occurs in EMP, and every such department has an
 # employee, so this is the same as joining EMP to DEPT on deptno.
+# Result validated against PostgreSQL 18.6.
 select e.ename, d.dname
 from emp as e
 left join dept as d
@@ -11587,6 +11591,7 @@ order by e.ename;
 # the original id for the second. No employee name equals a department name,
 # so the result is empty. Without the rename, the second reference is left
 # undefined and the join multiplies out to 336 rows.
+# Result validated against PostgreSQL 18.6.
 select e.ename
 from emp as e join dept as d
 on exists (select 1 from emp as s where s.mgr = e.empno)
@@ -11623,6 +11628,7 @@ EnumerableCalc(expr#0..5=[{inputs}], ENAME=[$t1])
 # must give it a fresh id, so the other can keep the original id.
 # KING is included: JONES, BLAKE and CLARK report to KING, and this query
 # does not compare salaries.
+# Result validated against PostgreSQL 18.6.
 select e.ename, d.dname
 from emp as e join dept as d
 on exists (select 1 from emp as s where s.mgr = e.empno)
@@ -11644,6 +11650,7 @@ order by e.ename;
 !ok
 
 # The same two EXISTS clauses, with the right-side one rewritten first.
+# Result validated against PostgreSQL 18.6.
 select e.ename, d.dname
 from emp as e join dept as d
 on exists (select 1 from emp as s where s.deptno = d.deptno)
@@ -11661,6 +11668,52 @@ order by e.ename;
 | SCOTT | RESEARCH   |
 +-------+------------+
 (6 rows)
+
+!ok
+
+# The operand of SOME is itself a correlated scalar sub-query. The rewrite
+# of SOME leaves that operand in the join condition, so the operand keeps
+# the join's original correlation variable.
+# Result validated against PostgreSQL 18.6.
+select e.ename
+from emp as e join dept as d
+on e.deptno = d.deptno
+  and (select max(s.sal) from emp as s where s.mgr = e.empno)
+    > some (select t.sal from emp as t where t.deptno = e.deptno)
+order by e.ename;
++-------+
+| ENAME |
++-------+
+| BLAKE |
+| JONES |
+| KING  |
+| SCOTT |
++-------+
+(4 rows)
+
+!ok
+
+# The same scalar sub-query occurs once by itself and once inside the
+# operand of SOME. Replacing the first occurrence does not remove the copy
+# inside the operand, so the join must keep that copy's correlation variable.
+# Result validated against PostgreSQL 18.6.
+select e.ename
+from emp as e join dept as d
+on e.deptno = d.deptno
+  and (select max(s.sal) from emp as s where s.mgr = e.empno) > 100
+  and (select max(s.sal) from emp as s where s.mgr = e.empno)
+    > some (select t.sal from emp as t where t.job = 'CLERK')
+order by e.ename;
++-------+
+| ENAME |
++-------+
+| BLAKE |
+| CLARK |
+| JONES |
+| KING  |
+| SCOTT |
++-------+
+(5 rows)
 
 !ok
 

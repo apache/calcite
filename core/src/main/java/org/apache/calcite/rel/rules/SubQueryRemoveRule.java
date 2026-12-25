@@ -43,12 +43,12 @@ import org.apache.calcite.rex.RexNode;
 import org.apache.calcite.rex.RexShuttle;
 import org.apache.calcite.rex.RexSubQuery;
 import org.apache.calcite.rex.RexUtil;
+import org.apache.calcite.rex.RexVisitorImpl;
 import org.apache.calcite.sql.SqlAggFunction;
 import org.apache.calcite.sql.SqlKind;
 import org.apache.calcite.sql.fun.SqlQuantifyOperator;
 import org.apache.calcite.sql.fun.SqlStdOperatorTable;
 import org.apache.calcite.sql.validate.SqlValidatorUtil;
-import org.apache.calcite.sql2rel.DeduplicateCorrelateVariables;
 import org.apache.calcite.sql2rel.RelDecorrelator;
 import org.apache.calcite.tools.RelBuilder;
 import org.apache.calcite.util.ImmutableBitSet;
@@ -1338,40 +1338,35 @@ public class SubQueryRemoveRule
     //    its joint row type; otherwise those sub-queries would become
     //    uncorrelated, with their variables undefined.
     // A variable in both sets would be defined twice, with different row types,
-    // so "e" gets fresh ids for such variables (see renameSharedVariables),
-    // whereas the other sub-queries keep the original ids. Variables that are
-    // bound by an outer scope are not the join's, and are left alone.
+    // so "e" gets fresh ids for such variables. Only the relational expression
+    // of "e" is renamed: its operands stay in the join condition, where the
+    // join still declares the original ids. Variables that are bound by an
+    // outer scope are not the join's, and are left alone.
     //
-    // Sub-queries are compared by value, as in ReplaceSubQueryShuttle: those
-    // equal to "e" are all rewritten at once, so none of them remains. The
-    // condition still contains "e" with its original ids, so "e", not
-    // unsharedSubQuery, is used to locate the sub-query in the condition.
-    final RexUtil.SubQueryCollector collector = new RexUtil.SubQueryCollector(true);
-    join.getCondition().accept(collector);
-    final List<RexSubQuery> otherSubQueries = new ArrayList<>();
-    for (RexSubQuery subQuery : collector.getSubQueries()) {
-      if (!subQuery.equals(e)) {
-        otherSubQueries.add(subQuery);
-      }
-    }
+    // ReplaceSubQueryShuttle replaces only the occurrences of "e" that it
+    // visits. It does not visit the operands of another sub-query, so a copy
+    // of "e" inside such an operand stays in the condition. The operands of
+    // "e" itself are also folded back into the rewritten condition. Both kinds
+    // of remaining sub-query must keep their variables declared.
+    final List<RexSubQuery> remainingSubQueries = new ArrayList<>();
+    collectRemainingSubQueries(join.getCondition(), e, remainingSubQueries);
 
     final Set<CorrelationId> subQueryVariables = new LinkedHashSet<>(join.getVariablesSet());
     subQueryVariables.retainAll(RelOptUtil.getVariablesUsed(e.rel));
     final Set<CorrelationId> remainingVariables = new LinkedHashSet<>(join.getVariablesSet());
-    remainingVariables.retainAll(RelOptUtil.getVariablesUsed(otherSubQueries));
+    remainingVariables.retainAll(RelOptUtil.getVariablesUsed(remainingSubQueries));
 
-    final Set<CorrelationId> sharedVariables = new LinkedHashSet<>(subQueryVariables);
-    sharedVariables.retainAll(remainingVariables);
-    final RexSubQuery unsharedSubQuery;
-    final Set<CorrelationId> variablesSet;
-    if (sharedVariables.isEmpty()) {
-      unsharedSubQuery = e;
-      variablesSet = subQueryVariables;
-    } else {
-      final Pair<RexNode, Set<CorrelationId>> unshared =
-          renameSharedVariables(e, subQueryVariables, sharedVariables, builder);
-      unsharedSubQuery = (RexSubQuery) unshared.left;
-      variablesSet = unshared.right;
+    final Set<CorrelationId> variablesSet = new LinkedHashSet<>(subQueryVariables);
+    final RexSubQuery unsharedSubQuery =
+        withNewIds(e, variablesSet, new HashSet<>(remainingVariables),
+            join.getCluster());
+    if (variablesSet.size() > 1) {
+      // The right-hand rewrite maps one correlation row onto the right input.
+      // More than one variable cannot be represented that way, and a plain
+      // join would leave those variables out of scope.
+      throw new IllegalArgumentException(
+          "Cannot rewrite a join sub-query that uses more than one "
+              + "correlation variable: " + variablesSet);
     }
 
     if (inputIntersectsLeftSide && inputIntersectsRightSide) {
@@ -1513,45 +1508,36 @@ public class SubQueryRemoveRule
     call.transformTo(builder.build());
   }
 
-  /** Gives {@code node} fresh correlation ids for {@code sharedVariables}, a
-   * subset of {@code variablesSet}, and returns the rewritten expression along
-   * with its new set of variables.
+  /** Collects the sub-queries whose correlation variables must stay declared
+   * after {@code replaced} is rewritten.
    *
-   * <p>Visits the complete expression, including operands and relational
-   * expressions of nested sub-queries. Otherwise a sub-query in an operand
-   * could retain an id that its new binder no longer defines. Variables that
-   * are not shared, including those bound by an outer scope, are unchanged.
-   *
-   * <p>Rewriting the sub-query binds its variables to a new {@link Correlate},
-   * whereas the remaining sub-queries need the
-   * original join to keep defining the same variables over the joint row
-   * type. For example, in
-   *
-   * <pre>{@code
-   * SELECT e.ename
-   * FROM emp e
-   * JOIN dept d
-   *   ON EXISTS (SELECT 1 FROM emp s WHERE s.mgr = e.empno)
-   *   AND EXISTS (SELECT 1 FROM emp s WHERE s.ename = d.dname)
-   * }</pre>
-   *
-   * <p>both sub-queries use {@code $cor0}. Rewriting the first one renames its
-   * {@code $cor0} to a fresh id, so that {@code $cor0} is not defined twice: by
-   * the Correlate over EMP (8 fields) and by the Join over EMP + auxiliary field
-   * + DEPT (12 fields). */
-  private static Pair<RexNode, Set<CorrelationId>> renameSharedVariables(
-      RexNode node, Set<CorrelationId> variablesSet,
-      Set<CorrelationId> sharedVariables, RelBuilder builder) {
-    final Set<CorrelationId> newVariablesSet = new LinkedHashSet<>(variablesSet);
-    for (CorrelationId id : sharedVariables) {
-      final CorrelationId newId = builder.getCluster().createCorrel();
-      node =
-          DeduplicateCorrelateVariables.go(builder.getRexBuilder(), newId,
-              ImmutableSet.of(id), node);
-      newVariablesSet.remove(id);
-      newVariablesSet.add(newId);
-    }
-    return Pair.of(node, newVariablesSet);
+   * <p>{@link ReplaceSubQueryShuttle} replaces an occurrence of
+   * {@code replaced} and does not look inside any other sub-query. A copy of
+   * {@code replaced} that sits in the operand of another sub-query therefore
+   * stays in the condition. Sub-queries inside the operands of
+   * {@code replaced} also stay: SOME writes those operands back into the
+   * rewritten condition, and IN uses them in the join that implements the
+   * rewrite. */
+  private static void collectRemainingSubQueries(RexNode node,
+      RexSubQuery replaced, List<RexSubQuery> remaining) {
+    node.accept(new RexVisitorImpl<Void>(true) {
+      @Override public Void visitSubQuery(RexSubQuery subQuery) {
+        if (subQuery.equals(replaced)) {
+          for (RexNode operand : subQuery.operands) {
+            operand.accept(this);
+          }
+          return null;
+        }
+        remaining.add(subQuery);
+        final RexUtil.SubQueryCollector collector =
+            new RexUtil.SubQueryCollector(true);
+        for (RexNode operand : subQuery.operands) {
+          operand.accept(collector);
+        }
+        remaining.addAll(collector.getSubQueries());
+        return null;
+      }
+    });
   }
 
   /** Creates the join that replaces {@code join} once one of the sub-queries in
@@ -1579,12 +1565,12 @@ public class SubQueryRemoveRule
 
     // The three-argument RelBuilder#join may turn one correlation variable
     // into a Correlate, which cannot hold a condition that references both
-    // inputs. This overload keeps a Join from the configured factory and
-    // preserves hints. Join#copy would keep the original, now stale,
-    // variablesSet.
+    // inputs. RelBuilder#joinNoCorrelate keeps a Join from the configured
+    // factory and preserves hints. Join#copy would keep the original, now
+    // stale, variablesSet.
     builder.push(left);
     builder.push(right);
-    builder.join(join.getJoinType(), newCondition, remainingVariables,
+    builder.joinNoCorrelate(join.getJoinType(), newCondition, remainingVariables,
         join.getHints(), join.isSemiJoinDone());
   }
 

@@ -3449,7 +3449,14 @@ public class RelBuilder {
     return join(joinType, condition, ImmutableSet.of());
   }
 
-  /** Creates a {@link Join} with correlating variables. */
+  /** Creates a {@link Join} with correlating variables.
+   *
+   * <p>If {@code variablesSet} contains exactly one variable and the right
+   * input uses it, this method may create a {@link Correlate} instead of a
+   * {@link Join}, and it throws if the left input uses the variable. A
+   * Correlate has no ON clause, so if the condition cannot be represented by a
+   * Correlate, for example because it references both inputs, use
+   * {@link #joinNoCorrelate(JoinRelType, RexNode, Set, List, boolean)}. */
   public RelBuilder join(JoinRelType joinType, RexNode condition,
       Set<CorrelationId> variablesSet) {
     return join(joinType, condition, variablesSet, ImmutableList.of(), false, true);
@@ -3465,7 +3472,7 @@ public class RelBuilder {
    * @param hints Hints to keep from the join being rebuilt
    * @param semiJoinDone Whether the join was already rewritten to a semi-join
    */
-  public RelBuilder join(JoinRelType joinType, RexNode condition,
+  public RelBuilder joinNoCorrelate(JoinRelType joinType, RexNode condition,
       Set<CorrelationId> variablesSet, List<RelHint> hints, boolean semiJoinDone) {
     return join(joinType, condition, variablesSet, hints, semiJoinDone, false);
   }
