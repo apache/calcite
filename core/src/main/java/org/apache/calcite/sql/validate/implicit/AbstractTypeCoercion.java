@@ -32,6 +32,7 @@ import org.apache.calcite.sql.SqlIdentifier;
 import org.apache.calcite.sql.SqlKind;
 import org.apache.calcite.sql.SqlNode;
 import org.apache.calcite.sql.SqlNodeList;
+import org.apache.calcite.sql.fun.SqlCastFunction;
 import org.apache.calcite.sql.fun.SqlStdOperatorTable;
 import org.apache.calcite.sql.parser.SqlParseException;
 import org.apache.calcite.sql.parser.SqlParserUtil;
@@ -236,7 +237,7 @@ public abstract class AbstractTypeCoercion implements TypeCoercion {
       RelDataType toType) {
     RelDataType syncedType = toType;
     if (fromType != null) {
-      syncedType = factory.createTypeWithNullability(syncedType, fromType.isNullable());
+      syncedType = syncNullability(fromType, syncedType);
       if (SqlTypeUtil.inCharOrBinaryFamilies(fromType)
           && SqlTypeUtil.inCharOrBinaryFamilies(toType)) {
         Charset charset = fromType.getCharset();
@@ -249,6 +250,18 @@ public abstract class AbstractTypeCoercion implements TypeCoercion {
       }
     }
     return syncedType;
+  }
+
+  /** Returns the type of a cast from {@code fromType} to {@code toType}.
+   *
+   * <p>The cast preserves the nullability of its operand. If the type is a ROW,
+   * this includes the nullability of the fields, at every nesting level. For
+   * example, a cast from {@code ROW(INTEGER NOT NULL)} to {@code ROW(BIGINT)}
+   * has the type {@code ROW(BIGINT NOT NULL)}. The type must be the same as the
+   * type that {@code SqlToRelConverter} computes for the cast. */
+  private RelDataType syncNullability(RelDataType fromType,
+      RelDataType toType) {
+    return SqlCastFunction.deriveType(factory, fromType, toType, false);
   }
 
   /** Returns whether a SqlNode should be cast to a target type.
@@ -363,7 +376,7 @@ public abstract class AbstractTypeCoercion implements TypeCoercion {
       final RelDataType type = field.getType();
       // Implicit casts preserve the source column's nullability.
       final RelDataType targetType = i == columnIndex
-          ? factory.createTypeWithNullability(desiredType, type.isNullable())
+          ? syncNullability(type, desiredType)
           : type;
       fieldList.add(name, targetType);
     }

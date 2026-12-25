@@ -322,6 +322,56 @@ class TypeCoercionTest {
         .columnType("BIGINT");
   }
 
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8086">[CALCITE-8086]
+   * INTERSECT or EXCEPT of a ROW column fails with "failed to preserve
+   * datatypes" if an input has a nullable ROW or a ROW with nullable fields</a>.
+   *
+   * <p>Type widening must preserve the nullability of the fields of a ROW. */
+  @Test void testSetOperationCoercionRowNullability() {
+    final String notNull = "select row(1, 2) as r from (values (1)) as t(x)";
+    final String nullLiteral = "select null as r from (values (1)) as t(x)";
+    final String nullableField =
+        "select row(1, cast(null as bigint)) as r from (values (1)) as t(x)";
+    final String nullableRow =
+        "select case when x = 1 then row(1, 2) end as r from (values (1)) as t(x)";
+    final String notNullType =
+        "RecordType(INTEGER NOT NULL EXPR$0, INTEGER NOT NULL EXPR$1) NOT NULL";
+
+    for (String all : new String[] {"", " all"}) {
+      final String union = " union" + all + " ";
+      final String intersect = " intersect" + all + " ";
+      final String except = " except" + all + " ";
+
+      // The result contains the rows of both inputs, so it is NOT NULL only
+      // if both inputs are.
+      sql(notNull + union + nullLiteral)
+          .columnType("RecordType(INTEGER EXPR$0, INTEGER EXPR$1)");
+      sql(notNull + union + nullableField)
+          .columnType("RecordType(INTEGER NOT NULL EXPR$0, BIGINT EXPR$1) NOT NULL");
+
+      // Each row of the result is in both inputs, so it is NOT NULL if either
+      // input is.
+      sql(notNull + intersect + nullLiteral).columnType(notNullType);
+      sql(nullLiteral + intersect + notNull).columnType(notNullType);
+      sql(notNull + intersect + nullableRow).columnType(notNullType);
+      sql(nullableRow + intersect + nullLiteral)
+          .columnType("RecordType(INTEGER EXPR$0, INTEGER EXPR$1)");
+      sql(nullableField + intersect + nullLiteral)
+          .columnType("RecordType(INTEGER NOT NULL EXPR$0, BIGINT EXPR$1) NOT NULL");
+
+      // Each row of the result is in the first input.
+      sql(notNull + except + nullLiteral).columnType(notNullType);
+      sql(notNull + except + nullableRow).columnType(notNullType);
+      sql(notNull + except + nullableField)
+          .columnType("RecordType(INTEGER NOT NULL EXPR$0, BIGINT NOT NULL EXPR$1) NOT NULL");
+      sql(nullableField + except + notNull)
+          .columnType("RecordType(INTEGER NOT NULL EXPR$0, BIGINT EXPR$1) NOT NULL");
+      sql(nullableRow + except + notNull)
+          .columnType("RecordType(INTEGER EXPR$0, INTEGER EXPR$1)");
+    }
+  }
+
   /** Test arithmetic expressions with string type arguments. */
   @Test void testArithmeticExpressionsWithStrings() {
     SqlValidatorFixture f = validatorFixture();
