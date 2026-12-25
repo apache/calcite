@@ -1353,6 +1353,25 @@ LogicalAggregate(group=[{}], EXPR$0=[MAX($0)])
 ]]>
     </Resource>
   </TestCase>
+  <TestCase name="testCorrelatedSubQueryWithUniqueGroupKeys">
+    <Resource name="sql">
+      <![CDATA[with t(x, b) as (values (5, 10), (6, 20))
+select b, (select count(*) from emp where emp.deptno = t.b) as c
+from t group by b]]>
+    </Resource>
+    <Resource name="plan">
+      <![CDATA[
+LogicalProject(variablesSet=[[$cor0]], B=[$0], C=[$SCALAR_QUERY({
+LogicalAggregate(group=[{}], EXPR$0=[COUNT()])
+  LogicalProject($f0=[0])
+    LogicalFilter(condition=[=($7, $cor0.B)])
+      LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+})])
+  LogicalProject(B=[$1])
+    LogicalValues(tuples=[[{ 5, 10 }, { 6, 20 }]])
+]]>
+    </Resource>
+  </TestCase>
   <TestCase name="testCorrelationAggregateGroupSets">
     <Resource name="sql">
       <![CDATA[select sum(e1.empno)
