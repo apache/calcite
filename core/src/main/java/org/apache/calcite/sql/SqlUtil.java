@@ -973,18 +973,7 @@ public abstract class SqlUtil {
   public static SqlNode getSelectListItem(SqlNode query, int i) {
     switch (query.getKind()) {
     case SELECT:
-      SqlSelect select = (SqlSelect) query;
-      SqlNode from = select.getFrom();
-      if (from != null) {
-        from = stripAs(from);
-        if (from.getKind() == SqlKind.VALUES) {
-          // They wrote "VALUES (x, y)", but the validator has
-          // converted this into "SELECT * FROM VALUES (x, y)".
-          return getSelectListItem(from, i);
-        }
-      }
-
-      final SqlNodeList fields = select.getSelectList();
+      final SqlNodeList fields = ((SqlSelect) query).getSelectList();
       // Range check the index to avoid index out of range.  This
       // could be expanded to actually check to see if the select
       // list is a "*"
@@ -1006,6 +995,9 @@ public abstract class SqlUtil {
     case UNION:
       final List<SqlNode> operandList = ((SqlBasicCall) query).getOperandList();
       return getSelectListItem(operandList.get(0), i);
+
+    case WITH:
+      return getSelectListItem(((SqlWith) query).body, i);
 
     case FROM_QUERY:
     case PIPE_CALL:
