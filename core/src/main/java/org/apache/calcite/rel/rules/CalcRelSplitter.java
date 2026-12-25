@@ -132,6 +132,7 @@ public abstract class CalcRelSplitter {
     final List<RexNode> exprList = program.getExprList();
     final RexNode[] exprs = exprList.toArray(new RexNode[0]);
     assert !RexUtil.containComplexExprs(exprList);
+    inlineLambdas(exprs);
 
     // Figure out what level each expression belongs to.
     int[] exprLevels = new int[exprs.length];
@@ -277,6 +278,44 @@ public abstract class CalcRelSplitter {
   }
 
   /**
+   * Replaces each reference to a lambda with the lambda.
+   *
+   * <p>A lambda is not a value, so a level cannot project it for a later level
+   * to use. If each call contains its lambdas, they are always in the same level
+   * as the call, and the values that the bodies of the lambdas read are inputs
+   * of the call.
+   *
+   * <p>For example, converts
+   *
+   * <pre>{@code
+   * $t2 = (E) -> >(E, $t0)
+   * $t3 = EXISTS($t1, $t2)
+   * }</pre>
+   *
+   * <p>into
+   *
+   * <pre>{@code
+   * $t2 = (E) -> >(E, $t0)
+   * $t3 = EXISTS($t1, (E) -> >(E, $t0))
+   * }</pre>
+   *
+   * <p>No expression refers to {@code $t2} any longer, and no level computes it.
+   */
+  private static void inlineLambdas(RexNode[] exprs) {
+    final RexShuttle shuttle = new RexShuttle() {
+      @Override public RexNode visitLocalRef(RexLocalRef localRef) {
+        final RexNode expr = exprs[localRef.getIndex()];
+        return expr instanceof RexLambda ? expr : localRef;
+      }
+    };
+    // An expression refers only to expressions before it, so the lambdas that
+    // it refers to are already converted.
+    for (int i = 0; i < exprs.length; i++) {
+      exprs[i] = exprs[i].accept(shuttle);
+    }
+  }
+
+  /**
    * Opportunity to further refine the relational expression created for a
    * given level. The default implementation returns the relational expression
    * unchanged.
@@ -318,6 +357,12 @@ public abstract class CalcRelSplitter {
 
       if (i < inputFieldCount) {
         assert expr instanceof RexInputRef;
+        exprLevels[i] = -1;
+        continue;
+      }
+
+      if (expr instanceof RexLambda) {
+        // The calls that use the lambda contain a copy of it; see inlineLambdas.
         exprLevels[i] = -1;
         continue;
       }
@@ -1062,6 +1107,11 @@ public abstract class CalcRelSplitter {
           // to compute them at a lower level and project them to
           // where they are used.
           maxUsingLevelOrdinals[i] = -1;
+          continue;
+        }
+        if (exprs[i] instanceof RexLambda) {
+          // No level computes the lambda, so it does not use its inputs. The
+          // calls that contain a copy of the lambda use them.
           continue;
         }
         currentLevel = exprLevels[i];
