@@ -121,6 +121,7 @@ import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
 
+import org.apiguardian.api.API;
 import org.jspecify.annotations.Nullable;
 
 import java.lang.reflect.Type;
@@ -765,6 +766,14 @@ public class CalcitePrepareImpl implements CalcitePrepare {
                 .withIdentifierExpansion(true));
     return new CalciteSqlValidator(opTab, catalogReader, typeFactory,
         config);
+  }
+
+  /** Returns column metadata for a row type with no column origins. */
+  @API(since = "1.43", status = API.Status.INTERNAL)
+  public static List<ColumnMetaData> getColumnMetaDataList(
+      JavaTypeFactory typeFactory, RelDataType rowType) {
+    return getColumnMetaDataList(typeFactory, rowType, rowType,
+        Collections.nCopies(rowType.getFieldCount(), null));
   }
 
   private static List<ColumnMetaData> getColumnMetaDataList(
