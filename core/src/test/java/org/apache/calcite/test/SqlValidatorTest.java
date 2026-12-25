@@ -9309,6 +9309,34 @@ public class SqlValidatorTest extends SqlValidatorTestCase {
     sql(query).ok();
   }
 
+  /** Test case for <a href="https://issues.apache.org/jira/browse/CALCITE-8081">[CALCITE-8081]</a>
+   * Validator does not detect an aggregate nested in LAG, LEAD, FIRST_VALUE,
+   * LAST_VALUE or NTH_VALUE. */
+  @ParameterizedTest
+  @ValueSource(strings = {
+      "first_value(sum(sal))",
+      "last_value(sum(sal))",
+      "nth_value(sum(sal), 1)",
+      "lag(sum(sal))",
+      "lead(1, 1, sum(sal))",
+      "first_value(1 + sum(sal)) ignore nulls"
+  })
+  void testAggNestedInWindowFunction(String call) {
+    final String over = call + " over (order by 1)";
+    // The nested aggregate makes this an aggregate query
+    sql("select " + over + " from emp").ok();
+    sql("select deptno, " + over + " from emp group by deptno").ok();
+    sql("select ^deptno^, " + over + " from emp")
+        .fails("Expression 'DEPTNO' is not being grouped");
+  }
+
+  /** As {@link #testAggNestedInWindowFunction}, but the window function lacks
+   * an OVER clause. */
+  @Test void testAggNestedInWindowFunctionWithoutOver() {
+    sql("select ^lag(sum(sal) over ())^ from emp")
+        .fails("window function LAG requires an OVER clause");
+  }
+
   @Test void testNestedAggOver() {
     sql("select sum(max(empno))\n"
         + " OVER (order by ^deptno^ ROWS 2 PRECEDING)\n"
