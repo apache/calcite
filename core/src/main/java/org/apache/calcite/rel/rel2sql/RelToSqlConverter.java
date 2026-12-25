@@ -22,6 +22,7 @@ import org.apache.calcite.linq4j.tree.Expressions;
 import org.apache.calcite.plan.RelOptCluster;
 import org.apache.calcite.plan.RelOptSamplingParameters;
 import org.apache.calcite.plan.RelOptTable;
+import org.apache.calcite.plan.RelOptUtil;
 import org.apache.calcite.rel.RelCollation;
 import org.apache.calcite.rel.RelCollations;
 import org.apache.calcite.rel.RelFieldCollation;
@@ -50,9 +51,12 @@ import org.apache.calcite.rel.core.Values;
 import org.apache.calcite.rel.core.Window;
 import org.apache.calcite.rel.hint.RelHint;
 import org.apache.calcite.rel.logical.LogicalCorrelate;
+import org.apache.calcite.rel.logical.LogicalFilter;
+import org.apache.calcite.rel.logical.LogicalJoin;
 import org.apache.calcite.rel.logical.LogicalProject;
 import org.apache.calcite.rel.logical.LogicalSort;
 import org.apache.calcite.rel.logical.LogicalValues;
+import org.apache.calcite.rel.metadata.RelMdUtil;
 import org.apache.calcite.rel.type.RelDataType;
 import org.apache.calcite.rel.type.RelDataTypeField;
 import org.apache.calcite.rex.RexBuilder;
@@ -62,6 +66,7 @@ import org.apache.calcite.rex.RexLiteral;
 import org.apache.calcite.rex.RexLocalRef;
 import org.apache.calcite.rex.RexNode;
 import org.apache.calcite.rex.RexProgram;
+import org.apache.calcite.rex.RexShuttle;
 import org.apache.calcite.rex.RexUtil;
 import org.apache.calcite.sql.JoinConditionType;
 import org.apache.calcite.sql.JoinType;
@@ -96,6 +101,7 @@ import org.apache.calcite.sql.parser.SqlParserPos;
 import org.apache.calcite.sql.util.SqlShuttle;
 import org.apache.calcite.sql.validate.SqlValidatorUtil;
 import org.apache.calcite.util.ImmutableBitSet;
+import org.apache.calcite.util.Litmus;
 import org.apache.calcite.util.Pair;
 import org.apache.calcite.util.Permutation;
 import org.apache.calcite.util.ReflectUtil;
@@ -446,7 +452,12 @@ public class RelToSqlConverter extends SqlImplementor
         && sqlSelect.getFrom().getKind() != SqlKind.JOIN) {
       sqlSelect.setFrom(as(sqlSelect.getFrom(), leftResult.neededAlias));
     }
-    return result(sqlSelect, ImmutableList.of(Clause.FROM), e, null);
+    // If the left input is an aggregate, its GROUP BY is still in "sqlSelect"
+    final List<Clause> clauses =
+        leftResult.clauses.contains(Clause.GROUP_BY)
+            ? ImmutableList.of(Clause.FROM, Clause.WHERE, Clause.GROUP_BY)
+            : ImmutableList.of(Clause.FROM, Clause.WHERE);
+    return result(sqlSelect, clauses, e, null);
   }
 
   /** Returns whether this join should be unparsed as a {@link JoinType#COMMA}.
@@ -1495,10 +1506,11 @@ public class RelToSqlConverter extends SqlImplementor
       return result(sqlInsert, ImmutableList.of(), modify, null);
     }
     case UPDATE: {
-      final Result input = visitInput(modify, 0);
+      final Result input = visitInput(holder(modifySource(modify)), 0);
       // SELECT statement has two parts: columns from the target table (old values) and
       // expressions for the UPDATE. See the TableModify documentation for details.
       final SqlSelect select = input.asSelect();
+      final SqlNode condition = rowCondition(modify, sqlTargetTable, input);
       final Context context = selectListContext(select.getSelectList(), false);
 
       final SqlUpdate sqlUpdate =
@@ -1509,16 +1521,18 @@ public class RelToSqlConverter extends SqlImplementor
               exprList(context,
                   requireNonNull(modify.getSourceExpressionList(),
                       () -> "modify.getSourceExpressionList() is null for " + modify)),
-              select.getWhere(), select, null);
+              condition, select, targetAlias(sqlTargetTable, select));
 
       return result(sqlUpdate, input.clauses, modify, null);
     }
     case DELETE: {
-      final Result input = visitInput(modify, 0);
+      final Result input = visitInput(holder(modifySource(modify)), 0);
+      final SqlSelect select = input.asSelect();
 
       final SqlDelete sqlDelete =
           new SqlDelete(POS, sqlTargetTable,
-              input.asSelect().getWhere(), input.asSelect(), null);
+              rowCondition(modify, sqlTargetTable, input), select,
+              targetAlias(sqlTargetTable, select));
 
       return result(sqlDelete, input.clauses, modify, null);
     }
@@ -1581,6 +1595,197 @@ public class RelToSqlConverter extends SqlImplementor
     default:
       throw new AssertionError("not implemented: " + modify);
     }
+  }
+
+  /** Returns the source of a DELETE or UPDATE in a form whose conditions all
+   * end up in the WHERE clause, or the original source if there is no such form.
+   *
+   * <p>Rules that remove sub-queries turn
+   * {@code DELETE FROM t WHERE EXISTS (SELECT 1 FROM u WHERE t.x = u.x)} into an
+   * inner join of {@code t} and {@code u}. A row of {@code t} is modified if it
+   * occurs in the source, no matter how many times. Therefore, if the source is
+   *
+   * <blockquote><pre>{@code Project(Filter(c2, Join(c1, t, u)))}</pre></blockquote>
+   *
+   * <p>(with any number of projects, filters and inner joins, and {@code t} at
+   * any position), it is equivalent to
+   *
+   * <blockquote><pre>{@code SemiJoin(c1 AND c2, t, u)}</pre></blockquote>
+   */
+  private static RelNode modifySource(TableModify modify) {
+    final RelNode source = modify.getInput();
+    final RexBuilder rexBuilder = modify.getCluster().getRexBuilder();
+    final int projectCount = source.getRowType().getFieldCount();
+
+    // Walk from the source down to the target table. "exprs" are the fields of
+    // the source, then all conditions seen so far. They reference the fields of
+    // "rel", then the fields of "others", the relations that "rel" is joined to.
+    RelNode rel = source;
+    RelNode others = null;
+    List<RexNode> exprs = rexBuilder.identityProjects(source.getRowType());
+    while (exprs.get(0) instanceof RexInputRef && canInline(rel)) {
+      if (rel instanceof Project) {
+        final Project project = (Project) rel;
+        rel = project.getInput();
+        exprs =
+            replaceInputs(exprs,
+                Iterables.concat(project.getProjects(),
+                    inputRefs(others, rel.getRowType().getFieldCount())));
+      } else if (rel instanceof Filter) {
+        final Filter filter = (Filter) rel;
+        rel = filter.getInput();
+        exprs = append(exprs, filter.getCondition());
+      } else {
+        final Join join = (Join) rel;
+        final int fieldCount = join.getRowType().getFieldCount();
+        final int leftCount = join.getLeft().getRowType().getFieldCount();
+        exprs = append(exprs, join.getCondition());
+        final RelNode other;
+        if (((RexInputRef) exprs.get(0)).getIndex() < leftCount) {
+          rel = join.getLeft();
+          other = join.getRight();
+        } else {
+          rel = join.getRight();
+          other = join.getLeft();
+          // Move the fields of the right input before those of the left input
+          exprs =
+              replaceInputs(exprs,
+                  Iterables.concat(inputRefs(other, fieldCount - leftCount),
+                      inputRefs(rel, 0), inputRefs(others, fieldCount)));
+        }
+        others = others == null
+            ? other
+            : LogicalJoin.create(other, others, ImmutableList.of(),
+                rexBuilder.makeLiteral(true), ImmutableSet.of(),
+                JoinRelType.INNER);
+      }
+    }
+
+    // The source must start with the fields of the target table, unchanged;
+    // otherwise its row may be another row than that of "rel". The new values in
+    // UPDATE must come from "rel" too. If "rel" is a Project, it has expressions
+    // (such as RAND) that must be evaluated once per row, which a semi-join would
+    // not do.
+    final List<RexNode> projects = exprs.subList(0, projectCount);
+    if (rel == source
+        || rel instanceof Project
+        || !RexUtil.containIdentity(projects, modify.getTable().getRowType(),
+            Litmus.IGNORE)
+        || RelOptUtil.InputFinder.bits(projects, null).length()
+            > rel.getRowType().getFieldCount()) {
+      return source;
+    }
+    final RexNode condition =
+        RexUtil.composeConjunction(rexBuilder, Util.skip(exprs, projectCount));
+    if (others != null) {
+      rel =
+          LogicalJoin.create(rel, others, ImmutableList.of(), condition,
+              ImmutableSet.of(), JoinRelType.SEMI);
+    } else if (!condition.isAlwaysTrue()) {
+      rel = LogicalFilter.create(rel, condition);
+    }
+    return modify.isUpdate()
+        ? LogicalProject.create(rel, ImmutableList.of(), projects,
+            source.getRowType().getFieldNames(), ImmutableSet.of())
+        : rel;
+  }
+
+  /** Returns whether {@link #modifySource} can move the expressions of
+   * {@code rel} to another place in the query. */
+  private static boolean canInline(RelNode rel) {
+    if (!rel.getVariablesSet().isEmpty()) {
+      return false;
+    }
+    if (rel instanceof Project) {
+      return !((Project) rel).containsOver()
+          && ((Project) rel).getProjects().stream()
+              .allMatch(RexUtil::isDeterministic);
+    }
+    if (rel instanceof Filter) {
+      return RexUtil.isDeterministic(((Filter) rel).getCondition());
+    }
+    return rel instanceof Join
+        && ((Join) rel).getJoinType() == JoinRelType.INNER
+        && RexUtil.isDeterministic(((Join) rel).getCondition());
+  }
+
+  /** Returns references to the fields of {@code rel}, if any, given that they
+   * start at {@code offset}. */
+  private static List<RexNode> inputRefs(@Nullable RelNode rel, int offset) {
+    return rel == null
+        ? ImmutableList.of()
+        : RexUtil.shift(
+            rel.getCluster().getRexBuilder().identityProjects(rel.getRowType()),
+            offset);
+  }
+
+  /** Replaces each reference to input field {@code i} with the {@code i}th
+   * replacement. */
+  private static List<RexNode> replaceInputs(List<RexNode> exprs,
+      Iterable<RexNode> replacements) {
+    final List<RexNode> list = ImmutableList.copyOf(replacements);
+    return new RexShuttle() {
+      @Override public RexNode visitInputRef(RexInputRef ref) {
+        return list.get(ref.getIndex());
+      }
+    }.visitList(exprs);
+  }
+
+  private static List<RexNode> append(List<RexNode> exprs, RexNode expr) {
+    return ImmutableList.<RexNode>builder().addAll(exprs).add(expr).build();
+  }
+
+  /** Returns the condition for the rows that a DELETE or UPDATE modifies, or
+   * null if it modifies all rows.
+   *
+   * <p>Throws unless {@code source} is just the target table with
+   * an optional WHERE clause. Other clauses, such as a join or FETCH, may remove
+   * rows, and to ignore them would modify rows that the user did not select. */
+  private static @Nullable SqlNode rowCondition(TableModify modify,
+      SqlIdentifier targetTable, Result source) {
+    final SqlSelect select = source.asSelect();
+    // A global aggregate has no GROUP BY in its SELECT, but does in "clauses"
+    if (isTable(select.getFrom(), targetTable)
+        && !select.isDistinct()
+        && !source.clauses.contains(Clause.GROUP_BY)
+        && select.getGroup() == null
+        && select.getHaving() == null
+        && select.getQualify() == null
+        && select.getOffset() == null
+        && select.getFetch() == null) {
+      return select.getWhere();
+    }
+    if (RelMdUtil.isRelDefinitelyEmpty(modify.getCluster().getMetadataQuery(),
+        modify.getInput())) {
+      return createAlwaysFalseCondition();
+    }
+    throw new UnsupportedOperationException("Cannot convert the row condition of "
+        + modify.getOperation() + " on table " + targetTable
+        + " to a WHERE clause");
+  }
+
+  /** Returns whether an item in a FROM clause is a given table, perhaps with an
+   * alias or hints. */
+  private static boolean isTable(@Nullable SqlNode from, SqlIdentifier table) {
+    while (from != null
+        && (from.getKind() == SqlKind.AS || from.getKind() == SqlKind.TABLE_REF)) {
+      from = ((SqlCall) from).operand(0);
+    }
+    return table.equalsDeep(from, Litmus.IGNORE);
+  }
+
+  /** Returns the alias that conditions in {@code select} use for the target
+   * table, or null if it is the name of the table. */
+  private static @Nullable SqlIdentifier targetAlias(SqlIdentifier targetTable,
+      SqlSelect select) {
+    final SqlNode from = select.getFrom();
+    if (from == null
+        || from.getKind() != SqlKind.AS
+        || !isTable(from, targetTable)) {
+      return null;
+    }
+    final SqlIdentifier alias = ((SqlCall) from).operand(1);
+    return alias.getSimple().equals(last(targetTable.names)) ? null : alias;
   }
 
   /** Converts a list of {@link RexNode} expressions to {@link SqlNode}
