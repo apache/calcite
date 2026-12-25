@@ -348,30 +348,38 @@ public abstract class SqlTypeTransforms {
 
   /**
    * Parameter type-inference transform strategy that converts a MAP type
-   * to a ARRAY type.
+   * to an ARRAY type.
+   *
+   * <p>Converts the NULL type (the type of a NULL literal) to an array of NULL.
    *
    * @see org.apache.calcite.rel.type.RelDataTypeFactory#createArrayType
    */
   public static final SqlTypeTransform TO_MAP_KEYS =
       (opBinding, typeToTransform) -> {
-        RelDataType keyType =
-            requireNonNull(typeToTransform.getKeyType(),
-                () -> "keyType for " + typeToTransform + " in opBinding " + opBinding);
+        final RelDataType keyType =
+            SqlTypeUtil.isNull(typeToTransform)
+                ? typeToTransform
+                : requireNonNull(typeToTransform.getKeyType(),
+                    () -> "keyType for " + typeToTransform + " in opBinding " + opBinding);
         return opBinding.getTypeFactory().createArrayType(keyType, -1);
       };
 
   /**
    * Parameter type-inference transform strategy that converts a MAP type
-   * to a ARRAY type.
+   * to an ARRAY type.
+   *
+   * <p>Converts the NULL type (the type of a NULL literal) to an array of NULL.
    *
    * @see org.apache.calcite.rel.type.RelDataTypeFactory#createArrayType
    */
   public static final SqlTypeTransform TO_MAP_VALUES =
       (opBinding, typeToTransform) -> {
-        RelDataType keyType =
-            requireNonNull(typeToTransform.getValueType(),
-                () -> "valueType for " + typeToTransform + " in opBinding " + opBinding);
-        return opBinding.getTypeFactory().createArrayType(keyType, -1);
+        final RelDataType valueType =
+            SqlTypeUtil.isNull(typeToTransform)
+                ? typeToTransform
+                : requireNonNull(typeToTransform.getValueType(),
+                    () -> "valueType for " + typeToTransform + " in opBinding " + opBinding);
+        return opBinding.getTypeFactory().createArrayType(valueType, -1);
       };
 
   /**

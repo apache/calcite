@@ -1642,9 +1642,11 @@ public abstract class OperandTypes {
         SqlNode node, int iFormalOperand, boolean throwOnFailure) {
       assert 0 == iFormalOperand;
       RelDataType type = SqlTypeUtil.deriveType(callBinding, node);
-      RelDataType componentType = requireNonNull(type.getComponentType(), "componentType");
+      // Null if the operand is not a collection, for example a NULL literal
+      final RelDataType componentType = type.getComponentType();
       boolean valid = false;
       if (type.getSqlTypeName() == SqlTypeName.ARRAY
+          && componentType != null
           && componentType.getSqlTypeName() == SqlTypeName.ROW
           && componentType.getFieldCount() == 2) {
         valid = true;
@@ -1860,8 +1862,15 @@ public abstract class OperandTypes {
         return false;
       }
 
-      final RelDataType mapKeyType =
-          getKeyTypeOrThrow(SqlTypeUtil.deriveType(callBinding, op0));
+      final RelDataType mapType = SqlTypeUtil.deriveType(callBinding, op0);
+      if (SqlTypeUtil.isNull(mapType)) {
+        // A NULL literal is not a map, and has no key type to compare with
+        if (throwOnFailure) {
+          throw callBinding.newValidationSignatureError();
+        }
+        return false;
+      }
+      final RelDataType mapKeyType = getKeyTypeOrThrow(mapType);
       final SqlNode op1 = callBinding.operand(1);
       RelDataType opType1 = SqlTypeUtil.deriveType(callBinding, op1);
 

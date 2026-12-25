@@ -1476,11 +1476,20 @@ public abstract class SqlTypeUtil {
         type.getFieldList().get(1).getType(), false);
   }
 
-  /** Creates a ROW type from a map type. The record type will have two fields. */
+  /** Creates a ROW type from a map type. The record type will have two fields.
+   *
+   * <p>If the type is NULL (the type of a NULL literal), both fields have type
+   * NULL. */
   public static RelDataType createRecordTypeFromMap(
       RelDataTypeFactory typeFactory, RelDataType type) {
-    RelDataType keyType = requireNonNull(type.getKeyType(), () -> "keyType of " + type);
-    RelDataType valueType = requireNonNull(type.getValueType(), () -> "valueType of " + type);
+    final RelDataType keyType =
+        isNull(type)
+            ? type
+            : requireNonNull(type.getKeyType(), () -> "keyType of " + type);
+    final RelDataType valueType =
+        isNull(type)
+            ? type
+            : requireNonNull(type.getValueType(), () -> "valueType of " + type);
     return typeFactory.createStructType(
         Arrays.asList(keyType, valueType), Arrays.asList("f0", "f1"));
   }
