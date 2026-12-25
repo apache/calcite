@@ -12060,3 +12060,67 @@ select dname from dept as d where exists (
 (1 row)
 
 !ok
+
+# [CALCITE-8090] Correlated sub-query in SELECT uses the wrong column when the GROUP BY keys are unique
+with t(x, b) as (values (5, 10), (6, 20)),
+     u(b) as (values (10), (30))
+select b, (select count(*) from u where u.b = t.b) as c
+from t group by b;
++----+---+
+| B  | C |
++----+---+
+| 10 | 1 |
+| 20 | 0 |
++----+---+
+(2 rows)
+
+!ok
+
+select deptno, loc,
+  (select count(*) from dept as d where d.loc = dept.loc) as c
+from dept group by deptno, loc
+order by deptno;
++--------+----------+---+
+| DEPTNO | LOC      | C |
++--------+----------+---+
+|     10 | NEW YORK | 1 |
+|     20 | DALLAS   | 1 |
+|     30 | CHICAGO  | 1 |
+|     40 | BOSTON   | 1 |
++--------+----------+---+
+(4 rows)
+
+!ok
+
+# With an aggregate function, and a key that is an expression.
+select loc, deptno + 1 as d1, count(*) as n,
+  (select dname from dept as d where d.loc = dept.loc) as dname
+from dept group by loc, deptno + 1, deptno
+order by d1;
++----------+----+---+------------+
+| LOC      | D1 | N | DNAME      |
++----------+----+---+------------+
+| NEW YORK | 11 | 1 | ACCOUNTING |
+| DALLAS   | 21 | 1 | RESEARCH   |
+| CHICAGO  | 31 | 1 | SALES      |
+| BOSTON   | 41 | 1 | OPERATIONS |
++----------+----+---+------------+
+(4 rows)
+
+!ok
+
+# With HAVING
+select loc, (select dname from dept as d where d.loc = dept.loc) as dname
+from dept group by loc, deptno
+having deptno in (select deptno from emp where emp.deptno = dept.deptno)
+order by dname;
++----------+------------+
+| LOC      | DNAME      |
++----------+------------+
+| NEW YORK | ACCOUNTING |
+| DALLAS   | RESEARCH   |
+| CHICAGO  | SALES      |
++----------+------------+
+(3 rows)
+
+!ok

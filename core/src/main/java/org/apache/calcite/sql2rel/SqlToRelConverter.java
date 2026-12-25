@@ -4362,26 +4362,33 @@ public class SqlToRelConverter {
     }
     relBuilder.filter(variableSet, havingExpr);
 
-    // implement the SELECT list
-    relBuilder.project(projects.leftList(), projects.rightList())
-        .rename(projects.rightList());
+    final RelNode input = relBuilder.build();
 
-    RelNode tmpProject = relBuilder.build();
-
-    // Check for correlation variables that may be used in the SELECT list
+    // Implement the SELECT list. Check for correlation variables that may be
+    // used in the SELECT list. The fields of these variables are the fields of
+    // "input". If the group keys are unique, RelBuilder does not create an
+    // Aggregate, and "input" may be a Project; use LogicalProject.create,
+    // because RelBuilder would merge the two Projects, and the variables would
+    // then refer to a different row.
     final RelNode finalProject;
-    final CorrelationUse correlationUse = getCorrelationUse(bb, tmpProject);
+    final CorrelationUse correlationUse =
+        getCorrelationUse(bb,
+            LogicalProject.create(input, ImmutableList.of(),
+                projects.leftList(), projects.rightList(), ImmutableSet.of()));
     if (correlationUse != null) {
       assert correlationUse.r instanceof Project;
       // correlation variables have been normalized in correlationUse.r,
       // we should use expressions in correlationUse.r
       Project project1 = (Project) correlationUse.r;
-      finalProject = relBuilder.push(tmpProject.getInput(0))
+      finalProject = relBuilder.push(input)
           .project(project1.getProjects(), project1.getRowType().getFieldNames(), true,
               ImmutableSet.of(correlationUse.id))
           .build();
     } else {
-      finalProject = tmpProject;
+      finalProject = relBuilder.push(input)
+          .project(projects.leftList(), projects.rightList())
+          .rename(projects.rightList())
+          .build();
     }
 
     bb.setRoot(finalProject, false);
