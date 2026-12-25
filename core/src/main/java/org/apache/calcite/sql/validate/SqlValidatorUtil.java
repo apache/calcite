@@ -585,17 +585,17 @@ public class SqlValidatorUtil {
     case LEFT:
     case LEFT_ASOF:
       rightType =
-          typeFactory.createTypeWithNullability(
-              requireNonNull(rightType, "rightType"), true);
+          typeFactory.createTypeWithNullableFields(
+              requireNonNull(rightType, "rightType"));
       break;
     case RIGHT:
-      leftType = typeFactory.createTypeWithNullability(leftType, true);
+      leftType = typeFactory.createTypeWithNullableFields(leftType);
       break;
     case FULL:
-      leftType = typeFactory.createTypeWithNullability(leftType, true);
+      leftType = typeFactory.createTypeWithNullableFields(leftType);
       rightType =
-          typeFactory.createTypeWithNullability(
-              requireNonNull(rightType, "rightType"), true);
+          typeFactory.createTypeWithNullableFields(
+              requireNonNull(rightType, "rightType"));
       break;
     case SEMI:
     case ANTI:
