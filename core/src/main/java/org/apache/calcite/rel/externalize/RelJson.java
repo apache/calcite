@@ -20,6 +20,7 @@ import org.apache.calcite.annotations.Contract;
 import org.apache.calcite.avatica.AvaticaUtils;
 import org.apache.calcite.avatica.util.ByteString;
 import org.apache.calcite.avatica.util.TimeUnit;
+import org.apache.calcite.jdbc.JavaCollation;
 import org.apache.calcite.plan.RelOptCluster;
 import org.apache.calcite.plan.RelOptTable;
 import org.apache.calcite.plan.RelTraitSet;
@@ -57,6 +58,7 @@ import org.apache.calcite.rex.RexWindowBounds;
 import org.apache.calcite.rex.RexWindowExclusion;
 import org.apache.calcite.runtime.SqlFunctions;
 import org.apache.calcite.sql.SqlAggFunction;
+import org.apache.calcite.sql.SqlCollation;
 import org.apache.calcite.sql.SqlFunction;
 import org.apache.calcite.sql.SqlIdentifier;
 import org.apache.calcite.sql.SqlIntervalQualifier;
@@ -96,6 +98,7 @@ import org.jspecify.annotations.Nullable;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.InvocationTargetException;
 import java.math.BigDecimal;
+import java.nio.charset.Charset;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -412,10 +415,8 @@ public class RelJson {
     case INTERVAL_MINUTE:
     case INTERVAL_MINUTE_SECOND:
     case INTERVAL_SECOND:
-      TimeUnit startUnit = sqlTypeName.getStartUnit();
-      TimeUnit endUnit = sqlTypeName.getEndUnit();
       return typeFactory.createSqlIntervalType(
-          new SqlIntervalQualifier(startUnit, endUnit, SqlParserPos.ZERO));
+          toIntervalQualifier(sqlTypeName, map));
 
     case ARRAY:
       component = requireNonNull(map.get("component"), "component");
@@ -437,14 +438,74 @@ public class RelJson {
     default:
       final Integer precision = (Integer) map.get("precision");
       final Integer scale = (Integer) map.get("scale");
+      final RelDataType type;
       if (precision == null) {
-        return typeFactory.createSqlType(sqlTypeName);
+        type = typeFactory.createSqlType(sqlTypeName);
       } else if (scale == null) {
-        return typeFactory.createSqlType(sqlTypeName, precision);
+        type = typeFactory.createSqlType(sqlTypeName, precision);
       } else {
-        return typeFactory.createSqlType(sqlTypeName, precision, scale);
+        type = typeFactory.createSqlType(sqlTypeName, precision, scale);
       }
+      return withCharsetAndCollation(typeFactory, type, map);
     }
+  }
+
+  /** Creates the qualifier of an interval type from the JSON of the type. */
+  private static SqlIntervalQualifier toIntervalQualifier(SqlTypeName typeName,
+      Map<String, Object> map) {
+    @SuppressWarnings("unchecked")
+    final Map<String, Object> qualifierMap =
+        (Map<String, Object>) map.get("intervalQualifier");
+    if (qualifierMap == null) {
+      // The qualifier has no precision, or a previous version wrote the type.
+      // Do not use "precision" and "scale": if the qualifier has no precision,
+      // they are the defaults of the type system that wrote them.
+      return new SqlIntervalQualifier(typeName.getStartUnit(),
+          typeName.getEndUnit(), SqlParserPos.ZERO);
+    }
+    return new SqlIntervalQualifier(
+        enumVal(TimeUnit.class, qualifierMap, "startUnit"),
+        (Integer) qualifierMap.getOrDefault("startPrecision",
+            RelDataType.PRECISION_NOT_SPECIFIED),
+        qualifierMap.containsKey("endUnit")
+            ? enumVal(TimeUnit.class, qualifierMap, "endUnit")
+            : null,
+        (Integer) qualifierMap.getOrDefault("fractionalSecondPrecision",
+            RelDataType.PRECISION_NOT_SPECIFIED),
+        SqlParserPos.ZERO);
+  }
+
+  /** Applies the charset and the collation in the JSON of a type, if any.
+   * If they are missing, the type keeps the defaults of the type factory. */
+  private static RelDataType withCharsetAndCollation(
+      RelDataTypeFactory typeFactory, RelDataType type,
+      Map<String, Object> map) {
+    final String charsetName = (String) map.get("charset");
+    @SuppressWarnings("unchecked")
+    final Map<String, Object> collationMap =
+        (Map<String, Object>) map.get("collation");
+    if (charsetName == null && collationMap == null) {
+      return type;
+    }
+    final Charset charset =
+        charsetName != null
+            ? Charset.forName(charsetName)
+            : requireNonNull(type.getCharset(), "charset");
+    final SqlCollation collation =
+        collationMap != null
+            ? toSqlCollation(get(collationMap, "collationName"),
+                enumVal(SqlCollation.Coercibility.class, collationMap,
+                    "coercibility"))
+            : requireNonNull(type.getCollation(), "collation");
+    return typeFactory.createTypeWithCharsetAndCollation(type, charset,
+        collation);
+  }
+
+  private static SqlCollation toSqlCollation(String name,
+      SqlCollation.Coercibility coercibility) {
+    return name.endsWith(JavaCollation.NAME_SUFFIX)
+        ? new JavaCollation(name, coercibility)
+        : new SqlCollation(name, coercibility);
   }
 
   public Object toJson(AggregateCall node) {
@@ -660,8 +721,69 @@ public class RelJson {
       if (node.getSqlTypeName().allowsScale()) {
         map.put("scale", node.getScale());
       }
+      final SqlIntervalQualifier qualifier = node.getIntervalQualifier();
+      if (qualifier != null
+          && (!qualifier.useDefaultStartPrecision()
+              || !qualifier.useDefaultFractionalSecondPrecision()
+              || qualifier.timeUnitRange.startUnit
+                  != node.getSqlTypeName().getStartUnit())) {
+        map.put("intervalQualifier", toJson(qualifier));
+      }
+      final Charset charset = node.getCharset();
+      if (charset != null && !charset.equals(Util.getDefaultCharset())) {
+        map.put("charset", charset.name());
+      }
+      final SqlCollation collation = node.getCollation();
+      if (collation != null
+          && collation != SqlCollation.IMPLICIT
+          && collation != SqlCollation.COERCIBLE
+          && canRestore(collation)) {
+        map.put("collation", toJson(collation));
+      }
     }
     return map;
+  }
+
+  /** Serializes the qualifier of an interval type. The other attributes of the
+   * type are not enough to restore it: they do not tell INTERVAL DAY from
+   * INTERVAL DAY(10) or INTERVAL WEEK, and year-month intervals have no
+   * "precision". */
+  private Object toJson(SqlIntervalQualifier qualifier) {
+    final Map<String, @Nullable Object> map = jsonBuilder().map();
+    map.put("startUnit", qualifier.timeUnitRange.startUnit.name());
+    if (!qualifier.useDefaultStartPrecision()) {
+      map.put("startPrecision", qualifier.getStartPrecisionPreservingDefault());
+    }
+    final TimeUnit endUnit = qualifier.timeUnitRange.endUnit;
+    if (endUnit != null) {
+      map.put("endUnit", endUnit.name());
+    }
+    if (!qualifier.useDefaultFractionalSecondPrecision()) {
+      map.put("fractionalSecondPrecision",
+          qualifier.getFractionalSecondPrecisionPreservingDefault());
+    }
+    return map;
+  }
+
+  /** Serializes a collation, with the same property names as the collation of a
+   * {@link NlsString} in a {@link Sarg}. */
+  private Object toJson(SqlCollation collation) {
+    final Map<String, @Nullable Object> map = jsonBuilder().map();
+    map.put("collationName", collation.getCollationName());
+    map.put("coercibility", collation.getCoercibility().name());
+    return map;
+  }
+
+  /** Returns whether a collation can be created again from its name. That is
+   * not possible if its locale has a script, or if a sub-class of
+   * {@link SqlCollation} has names of its own. */
+  private static boolean canRestore(SqlCollation collation) {
+    try {
+      return toSqlCollation(collation.getCollationName(),
+          collation.getCoercibility()).equals(collation);
+    } catch (RuntimeException e) {
+      return false;
+    }
   }
 
   private Object toJson(RelDataTypeField node) {

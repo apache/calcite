@@ -17,8 +17,11 @@
 package org.apache.calcite.rel.externalize;
 
 import org.apache.calcite.adapter.java.ReflectiveSchema;
+import org.apache.calcite.avatica.util.TimeUnit;
+import org.apache.calcite.jdbc.JavaCollation;
 import org.apache.calcite.plan.RelOptUtil;
 import org.apache.calcite.rel.RelNode;
+import org.apache.calcite.rel.core.CorrelationId;
 import org.apache.calcite.rel.core.Project;
 import org.apache.calcite.rel.core.TableScan;
 import org.apache.calcite.rel.hint.HintPredicates;
@@ -35,8 +38,10 @@ import org.apache.calcite.rex.RexNode;
 import org.apache.calcite.schema.SchemaPlus;
 import org.apache.calcite.schema.impl.AbstractSchema;
 import org.apache.calcite.schema.impl.AbstractTable;
+import org.apache.calcite.sql.SqlCollation;
 import org.apache.calcite.sql.SqlExplainFormat;
 import org.apache.calcite.sql.SqlExplainLevel;
+import org.apache.calcite.sql.SqlIntervalQualifier;
 import org.apache.calcite.sql.SqlNode;
 import org.apache.calcite.sql.SqlOperator;
 import org.apache.calcite.sql.SqlOperatorTable;
@@ -45,6 +50,7 @@ import org.apache.calcite.sql.fun.SqlLibraryOperatorTableFactory;
 import org.apache.calcite.sql.fun.SqlStdOperatorTable;
 import org.apache.calcite.sql.parser.SqlParseException;
 import org.apache.calcite.sql.parser.SqlParser;
+import org.apache.calcite.sql.parser.SqlParserPos;
 import org.apache.calcite.sql.type.SqlTypeFactoryImpl;
 import org.apache.calcite.sql.type.SqlTypeName;
 import org.apache.calcite.sql2rel.SqlToRelConverter;
@@ -66,13 +72,18 @@ import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 import java.math.BigDecimal;
+import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
+import java.text.Collator;
 import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Locale;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.sameInstance;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -416,11 +427,415 @@ public class RelJsonTest {
     });
   }
 
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8099">[CALCITE-8099]
+   * RelJson does not serialize interval precision, charset and collation of
+   * types</a>. */
+  @Test void testIntervalType() throws IOException {
+    final RelDataTypeFactory typeFactory = new UncachedTypeFactory();
+    final int unspecified = RelDataType.PRECISION_NOT_SPECIFIED;
+    final TimeUnit[][] units = {
+        {TimeUnit.YEAR, null}, {TimeUnit.YEAR, TimeUnit.MONTH},
+        {TimeUnit.MONTH, null}, {TimeUnit.QUARTER, null},
+        {TimeUnit.WEEK, null}, {TimeUnit.DAY, null},
+        {TimeUnit.DAY, TimeUnit.HOUR}, {TimeUnit.DAY, TimeUnit.MINUTE},
+        {TimeUnit.DAY, TimeUnit.SECOND}, {TimeUnit.HOUR, null},
+        {TimeUnit.HOUR, TimeUnit.MINUTE}, {TimeUnit.HOUR, TimeUnit.SECOND},
+        {TimeUnit.MINUTE, null}, {TimeUnit.MINUTE, TimeUnit.SECOND},
+        {TimeUnit.SECOND, null}};
+    // 10 and 6 are the defaults of the type system. INTERVAL DAY(10) is not the
+    // same type as INTERVAL DAY.
+    final int[][] precisions = {
+        {unspecified, unspecified}, {3, unspecified}, {10, unspecified},
+        {unspecified, 2}, {unspecified, 6}, {3, 2}, {10, 6}};
+    for (TimeUnit[] unit : units) {
+      for (int[] precision : precisions) {
+        final RelDataType type =
+            typeFactory.createSqlIntervalType(
+                new SqlIntervalQualifier(unit[0], precision[0], unit[1],
+                    precision[1], SqlParserPos.ZERO));
+        for (boolean nullable : new boolean[] {false, true}) {
+          final RelDataType type2 =
+              typeFactory.createTypeWithNullability(type, nullable);
+          final RelDataType type3 = roundTrip(typeFactory, type2);
+          assertThat(type3, is(type2));
+          assertThat(type3.getPrecision(), is(type2.getPrecision()));
+          assertThat(type3.getScale(), is(type2.getScale()));
+        }
+      }
+    }
+  }
+
+  /** Tests the JSON of interval types. If the qualifier has no precision, the
+   * JSON is the same as in previous versions, where "precision" and "scale" are
+   * the defaults of the type system. */
+  @Test void testIntervalTypeJson() throws IOException {
+    final RelDataTypeFactory typeFactory = new UncachedTypeFactory();
+    final RelDataType day =
+        typeFactory.createSqlIntervalType(
+            new SqlIntervalQualifier(TimeUnit.DAY, null, SqlParserPos.ZERO));
+    final String dayJson = "{\n"
+        + "  \"type\": \"INTERVAL_DAY\",\n"
+        + "  \"nullable\": false,\n"
+        + "  \"precision\": 10,\n"
+        + "  \"scale\": 6\n"
+        + "}";
+    assertThat(toJson(day), is(dayJson));
+    assertThat(RelJsonReader.readType(typeFactory, dayJson), is(day));
+    // The default was 2 before 1.37
+    assertThat(
+        RelJsonReader.readType(typeFactory, dayJson.replace("10", "2")),
+        is(day));
+
+    final RelDataType day3 =
+        typeFactory.createSqlIntervalType(
+            new SqlIntervalQualifier(TimeUnit.DAY, 3, null,
+                RelDataType.PRECISION_NOT_SPECIFIED, SqlParserPos.ZERO));
+    assertThat(toJson(day3),
+        is("{\n"
+            + "  \"type\": \"INTERVAL_DAY\",\n"
+            + "  \"nullable\": false,\n"
+            + "  \"precision\": 3,\n"
+            + "  \"scale\": 6,\n"
+            + "  \"intervalQualifier\": {\n"
+            + "    \"startUnit\": \"DAY\",\n"
+            + "    \"startPrecision\": 3\n"
+            + "  }\n"
+            + "}"));
+
+    final RelDataType year =
+        typeFactory.createSqlIntervalType(
+            new SqlIntervalQualifier(TimeUnit.YEAR, null, SqlParserPos.ZERO));
+    assertThat(toJson(year),
+        is("{\n"
+            + "  \"type\": \"INTERVAL_YEAR\",\n"
+            + "  \"nullable\": false\n"
+            + "}"));
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8099">[CALCITE-8099]
+   * RelJson does not serialize interval precision, charset and collation of
+   * types</a>. */
+  @Test void testCharsetAndCollation() throws IOException {
+    final RelDataTypeFactory typeFactory = new UncachedTypeFactory();
+    final RelDataType varchar =
+        typeFactory.createTypeWithNullability(
+            typeFactory.createSqlType(SqlTypeName.VARCHAR, 20), true);
+
+    // Nothing is written for the defaults, and JSON without charset and
+    // collation, such as that of previous versions, gets the defaults
+    final String json = "{\n"
+        + "  \"type\": \"VARCHAR\",\n"
+        + "  \"nullable\": true,\n"
+        + "  \"precision\": 20\n"
+        + "}";
+    assertThat(toJson(varchar), is(json));
+    assertThat(
+        toJson(
+            typeFactory.createTypeWithCharsetAndCollation(varchar,
+                StandardCharsets.ISO_8859_1, SqlCollation.COERCIBLE)),
+        is(json));
+    final RelDataType varchar2 = RelJsonReader.readType(typeFactory, json);
+    assertThat(varchar2, is(varchar));
+    assertThat(varchar2.getCollation(), sameInstance(SqlCollation.IMPLICIT));
+
+    for (Charset charset
+        : ImmutableList.of(StandardCharsets.ISO_8859_1, StandardCharsets.UTF_8,
+            StandardCharsets.UTF_16LE)) {
+      final ImmutableList.Builder<SqlCollation> collations =
+          ImmutableList.builder();
+      collations.add(SqlCollation.IMPLICIT);
+      for (SqlCollation.Coercibility coercibility
+          : SqlCollation.Coercibility.values()) {
+        collations.add(new SqlCollation("UTF-8$sv$3", coercibility));
+        for (int strength
+            : new int[] {Collator.PRIMARY, Collator.SECONDARY,
+                Collator.TERTIARY, Collator.IDENTICAL}) {
+          collations.add(
+              new JavaCollation(coercibility, Locale.GERMANY, charset,
+                  strength));
+        }
+      }
+      for (SqlCollation collation : collations.build()) {
+        final RelDataType type =
+            typeFactory.createTypeWithCharsetAndCollation(varchar, charset,
+                collation);
+        final RelDataType type2 = roundTrip(typeFactory, type);
+        assertThat(type2, is(type));
+        assertThat(type2.getCharset(), is(charset));
+        final SqlCollation collation2 = type2.getCollation();
+        assertThat(collation2, is(collation));
+        assertThat(collation2.getClass(), is((Object) collation.getClass()));
+        assertThat(collation2.getCoercibility(),
+            is(collation.getCoercibility()));
+        assertThat(collation2.getCollator(), is(collation.getCollator()));
+      }
+    }
+
+    final RelDataType type =
+        typeFactory.createTypeWithCharsetAndCollation(varchar,
+            StandardCharsets.UTF_8,
+            new SqlCollation("UTF-8$sv$3",
+                SqlCollation.Coercibility.EXPLICIT));
+    assertThat(toJson(type),
+        is("{\n"
+            + "  \"type\": \"VARCHAR\",\n"
+            + "  \"nullable\": true,\n"
+            + "  \"precision\": 20,\n"
+            + "  \"charset\": \"UTF-8\",\n"
+            + "  \"collation\": {\n"
+            + "    \"collationName\": \"UTF-8$sv$3\",\n"
+            + "    \"coercibility\": \"EXPLICIT\"\n"
+            + "  }\n"
+            + "}"));
+  }
+
+  /** Tests a collation that cannot be created from its name. It is not written,
+   * so that the type can still be read, with the default collation. */
+  @Test void testCollationThatCannotBeRestored() throws IOException {
+    final RelDataTypeFactory typeFactory = new UncachedTypeFactory();
+    final RelDataType varchar = typeFactory.createSqlType(SqlTypeName.VARCHAR);
+    final SqlCollation.Coercibility implicit =
+        SqlCollation.Coercibility.IMPLICIT;
+    for (SqlCollation collation
+        : ImmutableList.of(
+            new SqlCollation(implicit, Locale.ROOT, StandardCharsets.UTF_8,
+                "primary"),
+            new SqlCollation(implicit, Locale.forLanguageTag("zh-Hant-TW"),
+                StandardCharsets.UTF_8, "primary"),
+            new SqlCollation("UTF-8$sv$3", implicit) {
+              @Override protected String generateCollationName(Charset charset) {
+                return "custom";
+              }
+            })) {
+      final RelDataType type =
+          roundTrip(typeFactory,
+              typeFactory.createTypeWithCharsetAndCollation(varchar,
+                  StandardCharsets.UTF_8, collation));
+      assertThat(type.getCharset(), is(StandardCharsets.UTF_8));
+      assertThat(type.getCollation(), sameInstance(SqlCollation.IMPLICIT));
+    }
+  }
+
+  /** Tests type factories that do not have the same default charset. */
+  @Test void testDefaultCharset() throws IOException {
+    final RelDataTypeFactory latin1Factory = new UncachedTypeFactory();
+    final RelDataTypeFactory utf8Factory = new UncachedTypeFactory() {
+      @Override public Charset getDefaultCharset() {
+        return StandardCharsets.UTF_8;
+      }
+    };
+    final RelDataType type = utf8Factory.createSqlType(SqlTypeName.VARCHAR);
+    assertThat(type.getCharset(), is(StandardCharsets.UTF_8));
+    assertThat(roundTrip(utf8Factory, type), is(type));
+    assertThat(roundTrip(latin1Factory, type), is(type));
+
+    // Without a charset, the type has the default of the factory that reads it
+    final String json =
+        "{\"type\": \"VARCHAR\", \"nullable\": false, \"precision\": -1}";
+    assertThat(RelJsonReader.readType(utf8Factory, json), is(type));
+    final SqlCollation collation =
+        new SqlCollation("UTF-8$sv$3", SqlCollation.Coercibility.IMPLICIT);
+    final RelDataType type2 =
+        latin1Factory.createTypeWithCharsetAndCollation(type,
+            latin1Factory.getDefaultCharset(), collation);
+    assertThat(roundTrip(latin1Factory, type2), is(type2));
+    assertThat(roundTrip(utf8Factory, type2),
+        is(
+            utf8Factory.createTypeWithCharsetAndCollation(type,
+                StandardCharsets.UTF_8, collation)));
+  }
+
+  /** Tests that the attributes of a type survive inside other types. */
+  @Test void testNestedType() throws IOException {
+    final RelDataTypeFactory typeFactory = new UncachedTypeFactory();
+    final RelDataType varchar =
+        typeFactory.createTypeWithCharsetAndCollation(
+            typeFactory.createSqlType(SqlTypeName.VARCHAR, 20),
+            StandardCharsets.UTF_8,
+            new SqlCollation("UTF-8$sv$3",
+                SqlCollation.Coercibility.IMPLICIT));
+    final RelDataType interval =
+        typeFactory.createTypeWithNullability(
+            typeFactory.createSqlIntervalType(
+                new SqlIntervalQualifier(TimeUnit.YEAR, 3, TimeUnit.MONTH,
+                    RelDataType.PRECISION_NOT_SPECIFIED, SqlParserPos.ZERO)),
+            true);
+    final RelDataType map = typeFactory.createMapType(varchar, interval);
+    final RelDataType row =
+        typeFactory.builder()
+            .add("v", varchar)
+            .add("i", interval)
+            .add("m", map)
+            .build();
+    for (RelDataType type
+        : ImmutableList.of(map, row, typeFactory.createArrayType(row, -1),
+            typeFactory.createMultisetType(
+                typeFactory.createArrayType(interval, -1), -1))) {
+      assertThat(roundTrip(typeFactory, type), is(type));
+    }
+  }
+
+  /** Tests the expressions that are written with their type. */
+  @Test void testRexWithTypeAttributes() {
+    Frameworks.withPlanner((cluster, relOptSchema, rootSchema) -> {
+      final RexBuilder rexBuilder = cluster.getRexBuilder();
+      final RelDataTypeFactory typeFactory = cluster.getTypeFactory();
+      final SqlIntervalQualifier qualifier =
+          new SqlIntervalQualifier(TimeUnit.DAY, 3, TimeUnit.SECOND, 2,
+              SqlParserPos.ZERO);
+      final RelDataType interval = typeFactory.createSqlIntervalType(qualifier);
+      final RelDataType character =
+          typeFactory.createTypeWithCharsetAndCollation(
+              typeFactory.createSqlType(SqlTypeName.CHAR, 1),
+              StandardCharsets.UTF_8,
+              new SqlCollation("UTF-8$sv$3",
+                  SqlCollation.Coercibility.IMPLICIT));
+      final RexNode intervalLiteral =
+          rexBuilder.makeIntervalLiteral(BigDecimal.TEN, qualifier);
+      // Not a character of ISO-8859-1, the default charset
+      final RexNode charLiteral = rexBuilder.makeLiteral("\u0416", character);
+      final RelDataType rowType =
+          typeFactory.builder().add("i", interval).add("c", character).build();
+      final ImmutableList.Builder<RexNode> nodes = ImmutableList.builder();
+      nodes.add(intervalLiteral, charLiteral,
+          rexBuilder.makeCorrel(rowType, new CorrelationId("$cor0")),
+          rexBuilder.makeCall(
+              typeFactory.createMapType(character, interval),
+              SqlStdOperatorTable.MAP_VALUE_CONSTRUCTOR,
+              ImmutableList.of(charLiteral, intervalLiteral)),
+          rexBuilder.makeIn(charLiteral,
+              ImmutableList.of(rexBuilder.makeLiteral("a", character),
+                  rexBuilder.makeLiteral("b", character))));
+      for (RelDataType type : ImmutableList.of(interval, character)) {
+        nodes.add(rexBuilder.makeNullLiteral(type),
+            rexBuilder.makeDynamicParam(type, 0),
+            rexBuilder.makeAbstractCast(type,
+                rexBuilder.makeDynamicParam(type, 0), false));
+      }
+      for (RexNode node : nodes.build()) {
+        final JsonBuilder jsonBuilder = new JsonBuilder();
+        final RelJson relJson = RelJson.create().withJsonBuilder(jsonBuilder);
+        final String json = jsonBuilder.toJsonString(relJson.toJson(node));
+        try {
+          final RexNode node2 = RelJsonReader.readRex(cluster, json);
+          assertThat(json, node2, is(node));
+          assertThat(json, node2.getType(), is(node.getType()));
+        } catch (IOException e) {
+          throw new RuntimeException(e);
+        }
+      }
+      return null;
+    });
+  }
+
+  /** Tests that plans are the same after they are written and read, if their
+   * types have an interval precision, a charset or a collation. */
+  @Test void testPlanWithTypeAttributes() {
+    checkPlanRoundTrip("select array[u][1] || u, array[s][1] || s from t");
+    checkPlanRoundTrip("select map['a', u]['a'] || u from t");
+    checkPlanRoundTrip("select cast(u as varchar(5) character set utf8) || u,\n"
+        + " cast(d as interval day(3)), cast(y as interval year(4)),\n"
+        + " cast(d as interval day to second(6))\n"
+        + "from t");
+    checkPlanRoundTrip("select interval '100' day(3), interval '7' week,\n"
+        + " interval '5' second(3, 2), interval '1-2' year(3) to month\n"
+        + "from t");
+    checkPlanRoundTrip("select _UTF16'\u0416' from t");
+    // The type of an aggregate call has to match the type of its input
+    checkPlanRoundTrip("select max(u), min(s), max(d), max(y) from t");
+    checkPlanRoundTrip("select max(u) over (partition by d order by s nulls first)\n"
+        + "from t");
+    checkPlanRoundTrip("select row(u, d), array[row(s, y)] from t");
+  }
+
+  private static void checkPlanRoundTrip(String sql) {
+    Frameworks.withPlanner((cluster, relOptSchema, rootSchema) -> {
+      final SchemaPlus schema = rootSchema.add("S", new AbstractSchema());
+      schema.add("T", new AbstractTable() {
+        @Override public RelDataType getRowType(RelDataTypeFactory factory) {
+          final RelDataType varchar =
+              factory.createSqlType(SqlTypeName.VARCHAR, 20);
+          return factory.builder()
+              .add("U",
+                  factory.createTypeWithCharsetAndCollation(varchar,
+                      StandardCharsets.UTF_8, SqlCollation.IMPLICIT))
+              .add("S",
+                  factory.createTypeWithCharsetAndCollation(varchar,
+                      StandardCharsets.UTF_8,
+                      new SqlCollation("UTF-8$sv$3",
+                          SqlCollation.Coercibility.IMPLICIT)))
+              .add("D",
+                  factory.createSqlIntervalType(
+                      new SqlIntervalQualifier(TimeUnit.DAY, 10, null,
+                          RelDataType.PRECISION_NOT_SPECIFIED,
+                          SqlParserPos.ZERO)))
+              .add("Y",
+                  factory.createSqlIntervalType(
+                      new SqlIntervalQualifier(TimeUnit.YEAR, 3, null,
+                          RelDataType.PRECISION_NOT_SPECIFIED,
+                          SqlParserPos.ZERO)))
+              .build();
+        }
+      });
+      final FrameworkConfig config = Frameworks.newConfigBuilder()
+          .parserConfig(SqlParser.Config.DEFAULT)
+          .defaultSchema(schema)
+          .build();
+      try {
+        final Planner planner = Frameworks.getPlanner(config);
+        final RelNode root =
+            planner.rel(planner.validate(planner.parse(sql))).project();
+        final String json =
+            RelOptUtil.dumpPlan("", root, SqlExplainFormat.JSON,
+                SqlExplainLevel.DIGEST_ATTRIBUTES);
+        final RelNode root2 =
+            new RelJsonReader(root.getCluster(), relOptSchema, schema)
+                .read(json);
+        assertThat(RelOptUtil.toString(root2), is(RelOptUtil.toString(root)));
+        assertThat(root2.getRowType(), is(root.getRowType()));
+      } catch (SqlParseException | ValidationException
+          | RelConversionException | IOException e) {
+        throw new RuntimeException(e);
+      }
+      return null;
+    });
+  }
+
   /** Returns the {@link TableScan} of this plan. */
   private static TableScan tableScan(RelNode rel) {
     if (rel instanceof TableScan) {
       return (TableScan) rel;
     }
     return (TableScan) rel.getInput(0);
+  }
+
+  /** Converts a type to JSON. */
+  private static String toJson(RelDataType type) {
+    final JsonBuilder jsonBuilder = new JsonBuilder();
+    return jsonBuilder.toJsonString(
+        RelJson.create().withJsonBuilder(jsonBuilder).toJson((Object) type));
+  }
+
+  /** Converts a type to JSON and back. */
+  private static RelDataType roundTrip(RelDataTypeFactory typeFactory,
+      RelDataType type) throws IOException {
+    return RelJsonReader.readType(typeFactory, toJson(type));
+  }
+
+  /** Type factory that does not cache types.
+   *
+   * <p>Types are cached by their digest, which has only the name of a collation.
+   * With the cache, reading a type would return the type that the test wrote,
+   * even if RelJson lost the coercibility. */
+  private static class UncachedTypeFactory extends SqlTypeFactoryImpl {
+    UncachedTypeFactory() {
+      super(RelDataTypeSystem.DEFAULT);
+    }
+
+    @Override protected RelDataType canonize(RelDataType type) {
+      return type;
+    }
   }
 }
