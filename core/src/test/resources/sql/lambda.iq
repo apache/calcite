@@ -707,6 +707,100 @@ from (select x, row_number() over (order by x) as rn
 
 !ok
 
+# [CALCITE-8091] Lambda applied to the result of a window function fails
+select x, "EXISTS"(array[rn], e -> e > 1) as r
+from (select x, row_number() over (order by x) as rn
+      from (values (1), (3), (2)) as t(x)) as s;
++---+-------+
+| X | R     |
++---+-------+
+| 1 | false |
+| 2 | true  |
+| 3 | true  |
++---+-------+
+(3 rows)
+
+!ok
+
+# The same lambda below and above the window.
+select x, "EXISTS"(array[x], e -> e > 1) as r0,
+  "EXISTS"(array[rn], e -> e > 1) as r1
+from (select x, row_number() over (order by x desc) as rn
+      from (values (1), (3), (2)) as t(x)) as s;
++---+-------+-------+
+| X | R0    | R1    |
++---+-------+-------+
+| 1 | false | true  |
+| 2 | true  | true  |
+| 3 | true  | false |
++---+-------+-------+
+(3 rows)
+
+!ok
+
+# The lambdas read column X, which is an input of the window. One is an
+# argument of the window function, and the other is applied to its result.
+select x,
+  sum(case when "EXISTS"(array[2, 5], e -> e = x) then 1 else 0 end)
+    over (order by x) as s,
+  "EXISTS"(array[row_number() over (order by x desc)], e -> e = x) as r
+from (values (1), (3), (2)) as t(x);
++---+---+-------+
+| X | S | R     |
++---+---+-------+
+| 1 | 0 | false |
+| 2 | 1 | true  |
+| 3 | 1 | false |
++---+---+-------+
+(3 rows)
+
+!ok
+
+# The same lambda above two windows, one of which reads the other.
+select x, "EXISTS"(array[sum(rn) over (order by x)], e -> e > 4) as r2,
+  "EXISTS"(array[rn], e -> e > 4) as r1
+from (select x, row_number() over (order by x desc) as rn
+      from (values (1), (3), (2)) as t(x)) as s;
++---+-------+-------+
+| X | R2    | R1    |
++---+-------+-------+
+| 1 | false | false |
+| 2 | true  | false |
+| 3 | true  | false |
++---+-------+-------+
+(3 rows)
+
+!ok
+
+# A nested lambda.
+select x, "EXISTS"(array[rn], e -> "EXISTS"(array[2, 3], f -> f = e)) as r
+from (select x, row_number() over (order by x) as rn
+      from (values (1), (3), (2)) as t(x)) as s;
++---+-------+
+| X | R     |
++---+-------+
+| 1 | false |
+| 2 | true  |
+| 3 | true  |
++---+-------+
+(3 rows)
+
+!ok
+
+# The lambda is in a QUALIFY clause.
+select x
+from (values (1), (3), (2)) as t(x)
+qualify "EXISTS"(array[row_number() over (order by x)], e -> e > 1);
++---+
+| X |
++---+
+| 2 |
+| 3 |
++---+
+(2 rows)
+
+!ok
+
 # [CALCITE-7941] Lambda expressions in ORDER BY positions do not support
 # column references
 #
