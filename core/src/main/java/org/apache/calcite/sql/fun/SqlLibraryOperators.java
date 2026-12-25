@@ -1857,11 +1857,17 @@ public abstract class SqlLibraryOperators {
     final RelDataType keysArrayType = opBinding.getOperandType(0);
     final RelDataType valuesArrayType = opBinding.getOperandType(1);
     final boolean nullable = keysArrayType.isNullable() || valuesArrayType.isNullable();
-    return SqlTypeUtil.createMapType(
-        opBinding.getTypeFactory(),
-        requireNonNull(keysArrayType.getComponentType(), "inferred key type"),
-        requireNonNull(valuesArrayType.getComponentType(), "inferred value type"),
-        nullable);
+    // A NULL literal has no component type; treat it as an array of NULL.
+    final RelDataType keyType =
+        SqlTypeUtil.isNull(keysArrayType)
+            ? keysArrayType
+            : requireNonNull(keysArrayType.getComponentType(), "inferred key type");
+    final RelDataType valueType =
+        SqlTypeUtil.isNull(valuesArrayType)
+            ? valuesArrayType
+            : requireNonNull(valuesArrayType.getComponentType(), "inferred value type");
+    return SqlTypeUtil.createMapType(opBinding.getTypeFactory(), keyType,
+        valueType, nullable);
   }
 
   /** The "MAP_FROM_ARRAYS(keysArray, valuesArray)" function. */
