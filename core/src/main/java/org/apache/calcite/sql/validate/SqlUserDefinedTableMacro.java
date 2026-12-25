@@ -39,6 +39,7 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
 /**
  * User-defined table macro.
@@ -136,5 +137,22 @@ public class SqlUserDefinedTableMacro extends SqlFunction
     final RelDataTypeFactory typeFactory = callBinding.getTypeFactory();
     final TranslatableTable table = getTable(callBinding);
     return table.getRowType(typeFactory);
+  }
+
+  /** Includes the wrapped {@link TableMacro}. {@code SqlOperator.equals}
+   * compares only class, simple name, and kind, so two user-defined
+   * table macros that share a simple name would otherwise be equal.
+   *
+   * @see SqlUserDefinedFunction#sameFunction */
+  @Override public boolean equals(@Nullable Object obj) {
+    return obj instanceof SqlUserDefinedTableMacro
+        && super.equals(obj)
+        && SqlUserDefinedFunction.sameFunction(this, tableMacro, (SqlUserDefinedTableMacro) obj,
+            ((SqlUserDefinedTableMacro) obj).tableMacro);
+  }
+
+  @Override public int hashCode() {
+    return Objects.hash(super.hashCode(),
+        SqlUserDefinedFunction.functionHash(tableMacro));
   }
 }

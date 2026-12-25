@@ -49,6 +49,18 @@ other software versions as specified in gradle.properties.
 #### Breaking Changes
 {: #breaking-1-43-0}
 
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-8072">CALCITE-8072</a>]
+`SqlUserDefinedFunction`, `SqlUserDefinedAggFunction` and
+`SqlUserDefinedTableMacro` now take the wrapped `Function` into account in
+`equals` and `hashCode`, so operators for different functions with the same
+simple name are no longer equal. If the `Function` class overrides `equals`
+(as `ScalarFunctionImpl`, `AggregateFunctionImpl`, `TableFunctionImpl` and
+`TableMacroImpl` now do, comparing the Java methods), it decides. Otherwise
+two operators are equal if their functions have the same class and the
+operators have the same qualified name as written in the call; so `f(x)` and
+`s.f(x)` no longer compare equal. A schema whose function class has state
+that distinguishes functions should override `equals` and `hashCode` in it.
+
 * [<a href="https://issues.apache.org/jira/browse/CALCITE-7988">CALCITE-7988</a>]
 `AsofJoin` has a new abstract method
 `copy(RelTraitSet traitSet, RexNode condition, RexNode matchCondition, RelNode left, RelNode right)`,
