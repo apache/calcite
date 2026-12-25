@@ -27,14 +27,17 @@ import org.apache.calcite.rel.type.RelDataTypeField;
 import org.apache.calcite.rel.type.RelDataTypeSystem;
 import org.apache.calcite.rex.LogicVisitor;
 import org.apache.calcite.rex.RexBuilder;
+import org.apache.calcite.rex.RexFieldCollation;
 import org.apache.calcite.rex.RexInputRef;
 import org.apache.calcite.rex.RexLiteral;
 import org.apache.calcite.rex.RexNode;
 import org.apache.calcite.rex.RexTransformer;
+import org.apache.calcite.rex.RexWindowBounds;
 import org.apache.calcite.sql.fun.SqlStdOperatorTable;
 import org.apache.calcite.sql.type.SqlTypeName;
 
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableSet;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -425,6 +428,30 @@ class RexTransformerTest {
         is(Logic.UNKNOWN_AS_TRUE));
     assertThat(deduceLogic(isFalse(or(x, y)), x, Logic.TRUE),
         is(Logic.UNKNOWN_AS_TRUE));
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8092">[CALCITE-8092]
+   * Subquery inside a window bound crashes the compiler</a>.
+   *
+   * <p>A {@link org.apache.calcite.rex.RexBiVisitor} must visit the offsets of
+   * the window bounds. */
+  @Test void testLogicWindowBound() {
+    final RelDataType intType = typeFactory.createSqlType(SqlTypeName.INTEGER);
+    final RexNode i = new RexInputRef(3, intType);
+    final RexNode j = new RexInputRef(4, intType);
+    for (boolean rows : new boolean[] {true, false}) {
+      final RexNode over =
+          rexBuilder.makeOver(typeFactory.createSqlType(SqlTypeName.BIGINT),
+              SqlStdOperatorTable.COUNT, ImmutableList.of(), ImmutableList.of(),
+              ImmutableList.of(new RexFieldCollation(z, ImmutableSet.of())),
+              RexWindowBounds.preceding(i), RexWindowBounds.following(j),
+              rows, true, false, false, false);
+      assertThat(deduceLogic(over, i, Logic.TRUE),
+          is(Logic.TRUE_FALSE_UNKNOWN));
+      assertThat(deduceLogic(over, j, Logic.TRUE),
+          is(Logic.TRUE_FALSE_UNKNOWN));
+    }
   }
 
   private Logic deduceLogic(RexNode root, RexNode seek, Logic logic) {

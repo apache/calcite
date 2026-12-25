@@ -1820,4 +1820,131 @@ from emp where deptno = 10;
 
 !set hep-rules original
 
+# [CALCITE-8092] Subquery inside a window bound crashes the compiler
+select deptno,
+  count(*) over (order by deptno
+    rows between (0 + (select 1)) preceding and current row) as c
+from dept;
++--------+---+
+| DEPTNO | C |
++--------+---+
+|     10 | 1 |
+|     20 | 2 |
+|     30 | 2 |
+|     40 | 2 |
++--------+---+
+(4 rows)
+
+!ok
+
+# A sub-query in each bound.
+select deptno,
+  count(*) over (order by deptno
+    rows between (0 + (select min(deptno) / 10 from dept)) preceding
+      and (0 + (select count(*) / 2 from dept)) following) as c
+from dept;
++--------+---+
+| DEPTNO | C |
++--------+---+
+|     10 | 3 |
+|     20 | 4 |
+|     30 | 3 |
+|     40 | 2 |
++--------+---+
+(4 rows)
+
+!ok
+
+# The same sub-query in both bounds.
+select deptno,
+  count(*) over (order by deptno
+    rows between (0 + (select 1)) preceding and (0 + (select 1)) following) as c
+from dept;
++--------+---+
+| DEPTNO | C |
++--------+---+
+|     10 | 2 |
+|     20 | 3 |
+|     30 | 3 |
+|     40 | 2 |
++--------+---+
+(4 rows)
+
+!ok
+
+# RANGE.
+select deptno,
+  count(*) over (order by deptno
+    range between (0 + (select 10)) preceding and (0 + (select 20)) following) as c
+from dept;
++--------+---+
+| DEPTNO | C |
++--------+---+
+|     10 | 3 |
+|     20 | 4 |
+|     30 | 3 |
+|     40 | 2 |
++--------+---+
+(4 rows)
+
+!ok
+
+# EXISTS.
+select deptno,
+  count(*) over (order by deptno
+    rows between current row and
+      case when exists (select 1 from emp where sal > 4000) then 1 else 0 end following) as c
+from dept;
++--------+---+
+| DEPTNO | C |
++--------+---+
+|     10 | 2 |
+|     20 | 2 |
+|     30 | 2 |
+|     40 | 1 |
++--------+---+
+(4 rows)
+
+!ok
+
+# Correlated EXISTS. Department 40 has no employees.
+select deptno,
+  count(*) over (order by deptno
+    rows between
+      case when exists (select 1 from emp where emp.deptno = dept.deptno)
+        then 1 else 0 end preceding
+      and current row) as c
+from dept;
++--------+---+
+| DEPTNO | C |
++--------+---+
+|     10 | 1 |
+|     20 | 2 |
+|     30 | 2 |
+|     40 | 1 |
++--------+---+
+(4 rows)
+
+!ok
+
+# Correlated scalar sub-query. Departments 10, 20, 30 and 40 have 3, 5, 6 and 0
+# employees.
+select deptno,
+  count(*) over (order by deptno
+    rows between
+      (0 + (select count(*) from emp where emp.deptno = dept.deptno)) preceding
+      and current row) as c
+from dept;
++--------+---+
+| DEPTNO | C |
++--------+---+
+|     10 | 1 |
+|     20 | 2 |
+|     30 | 3 |
+|     40 | 1 |
++--------+---+
+(4 rows)
+
+!ok
+
 # End winagg.iq

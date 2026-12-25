@@ -186,6 +186,15 @@ public final class RexWindowBounds {
       return this;
     }
 
+    @Override public <R extends @Nullable Object, P extends @Nullable Object> RexWindowBound accept(
+        RexBiVisitor<R, P> visitor, P arg) {
+      R r = offset.accept(visitor, arg);
+      if (r instanceof RexNode && r != offset) {
+        return new RexBoundedWindowBound(sqlKind, (RexNode) r);
+      }
+      return this;
+    }
+
     @Override public String toString() {
       return offset + " " + sqlKind;
     }
