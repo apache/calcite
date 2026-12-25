@@ -5286,6 +5286,18 @@ class SqlToRelConverterTest extends SqlToRelTestBase {
     sql(sql).withDecorrelate(true).ok();
   }
 
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8088">[CALCITE-8088]
+   * Correlated sub-query in HAVING fails if it is not the first sub-query</a>. */
+  @Test void testHavingWithSeveralCorrelatedSubQueries() {
+    final String sql = "select deptno from emp group by deptno\n"
+        + "having count(*) > (select count(*) from dept)\n"
+        + "and exists (select 1 from dept where dept.deptno = emp.deptno)\n"
+        + "and exists (select 1 from dept\n"
+        + "  where dept.deptno = emp.deptno and dept.name = 'Sales')";
+    sql(sql).withExpand(false).withDecorrelate(false).ok();
+  }
+
   /**
    * Test case for decorrelating sub-query that has aggregate with
    * grouping sets.

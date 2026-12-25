@@ -3600,6 +3600,34 @@ LogicalProject(SAL=[$0])
 ]]>
     </Resource>
   </TestCase>
+  <TestCase name="testHavingWithSeveralCorrelatedSubQueries">
+    <Resource name="sql">
+      <![CDATA[select deptno from emp group by deptno
+having count(*) > (select count(*) from dept)
+and exists (select 1 from dept where dept.deptno = emp.deptno)
+and exists (select 1 from dept
+  where dept.deptno = emp.deptno and dept.name = 'Sales')]]>
+    </Resource>
+    <Resource name="plan">
+      <![CDATA[
+LogicalProject(DEPTNO=[$0])
+  LogicalFilter(condition=[AND(>($1, $SCALAR_QUERY({
+LogicalAggregate(group=[{}], EXPR$0=[COUNT()])
+  LogicalProject($f0=[0])
+    LogicalTableScan(table=[[CATALOG, SALES, DEPT]])
+})), EXISTS({
+LogicalFilter(condition=[=($0, $cor0.DEPTNO)])
+  LogicalTableScan(table=[[CATALOG, SALES, DEPT]])
+}), EXISTS({
+LogicalFilter(condition=[AND(=($0, $cor1.DEPTNO), =($1, 'Sales'))])
+  LogicalTableScan(table=[[CATALOG, SALES, DEPT]])
+}))], variablesSet=[[$cor0, $cor1]])
+    LogicalAggregate(group=[{0}], agg#0=[COUNT()])
+      LogicalProject(DEPTNO=[$7])
+        LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+  </TestCase>
   <TestCase name="testHopTable">
     <Resource name="sql">
       <![CDATA[select stream hop_start(rowtime, interval '1' hour, interval '3' hour) as rowtime,
