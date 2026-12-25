@@ -343,4 +343,85 @@ SELECT deptno FROM emp e1 WHERE EXISTS (
 
 !ok
 
+# [CALCITE-8086] INTERSECT or EXCEPT of a ROW column fails with "failed to preserve
+# datatypes" if an input has a nullable ROW or a ROW with nullable fields
+select row(1, 2) as r from dept
+except
+select null from dept;
++--------+
+| R      |
++--------+
+| {1, 2} |
++--------+
+(1 row)
+
+!ok
+
+# No row is in both inputs.
+select row(1, 2) as r from dept
+intersect
+select null from dept;
++---+
+| R |
++---+
++---+
+(0 rows)
+
+!ok
+
+# The second field is nullable in the left input only.
+select row(1, nullif(cast(deptno as integer), 10)) as r from dept
+intersect
+select row(1, 20) from dept;
++---------+
+| R       |
++---------+
+| {1, 20} |
++---------+
+(1 row)
+
+!ok
+
+# The result contains a ROW with a NULL field.
+select row(1, nullif(cast(deptno as integer), 10)) as r from dept where deptno <= 20
+except
+select row(1, 20) from dept;
++-----------+
+| R         |
++-----------+
+| {1, null} |
++-----------+
+(1 row)
+
+!ok
+
+# The right input has a nullable ROW. The left input has 4 rows {1, 2}, and the
+# right input has 3.
+select row(1, 2) as r from dept
+except all
+select case when deptno = 10 then null else row(1, 2) end from dept;
++--------+
+| R      |
++--------+
+| {1, 2} |
++--------+
+(1 row)
+
+!ok
+
+# A nested ROW, and three inputs.
+select row(1, row(2, 3)) as r from dept
+intersect
+select row(1, case when deptno = 10 then null else row(2, 3) end) from dept
+intersect
+select case when deptno = 20 then null else row(1, row(2, 3)) end from dept;
++-------------+
+| R           |
++-------------+
+| {1, {2, 3}} |
++-------------+
+(1 row)
+
+!ok
+
 # End set-op.iq
