@@ -559,7 +559,11 @@ public abstract class DelegatingScope implements SqlValidatorScope {
       if (!previous.equals(identifier)) {
         validator.setOriginal(identifier, previous);
       }
-      return SqlQualified.create(this, i, fromNs, identifier);
+      final SqlQualified qualified =
+          SqlQualified.create(this, i, fromNs, identifier);
+      validator.setQualified(previous, qualified);
+      validator.setQualified(identifier, qualified);
+      return qualified;
     }
     }
   }
