@@ -343,4 +343,21 @@ SELECT deptno FROM emp e1 WHERE EXISTS (
 
 !ok
 
+# [CALCITE-8097] Validator throws if the left operand of UNION, INTERSECT or EXCEPT is a WITH query
+(with w as (select deptno from dept) select deptno from w)
+union
+select true;
+Type mismatch in column 1 of UNION
+!error
+
+(with w as (select dname, deptno from dept) select dname, deptno from w)
+intersect
+select 'a', true;
+Type mismatch in column 2 of INTERSECT
+!error
+
+select x, x, x from (values (1)) as t(x) union select 1, 2, true;
+Type mismatch in column 3 of UNION
+!error
+
 # End set-op.iq

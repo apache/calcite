@@ -2108,7 +2108,9 @@ public class SqlValidatorImpl implements SqlValidatorWithHints {
         }
       }
       final SqlNodeList selectList = new SqlNodeList(SqlParserPos.ZERO);
-      selectList.add(SqlIdentifier.star(SqlParserPos.ZERO));
+      // The "*" stands for the columns of orderBy.query, so it takes its position;
+      // the validator reports errors in these columns there
+      selectList.add(SqlIdentifier.star(orderBy.query.getParserPosition()));
       final SqlNodeList orderList;
       SqlSelect innerSelect = getInnerSelect(node);
       if (innerSelect != null && isAggregate(innerSelect)) {
@@ -2138,7 +2140,8 @@ public class SqlValidatorImpl implements SqlValidatorWithHints {
       // (TABLE t) is equivalent to (SELECT * FROM t)
       SqlCall call = (SqlCall) node;
       final SqlNodeList selectList = new SqlNodeList(SqlParserPos.ZERO);
-      selectList.add(SqlIdentifier.star(SqlParserPos.ZERO));
+      // As for ORDER_BY, the "*" takes the position of the table
+      selectList.add(SqlIdentifier.star(call.operand(0).getParserPosition()));
       return new SqlSelect(SqlParserPos.ZERO, null, selectList, call.operand(0),
           null, null, null, null, null, null, null, null, null);
     }
