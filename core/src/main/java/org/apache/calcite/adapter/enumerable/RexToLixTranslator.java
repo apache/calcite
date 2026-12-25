@@ -464,6 +464,10 @@ public class RexToLixTranslator implements RexVisitor<RexToLixTranslator.Result>
     }
 
     switch (targetType.getSqlTypeName()) {
+    case MAP:
+      return valueIsAlwaysNull(sourceType)
+          ? Expressions.constant(null)
+          : defaultExpression.get();
     case ARRAY:
     case MULTISET:
       if (valueIsAlwaysNull(sourceType)) {
