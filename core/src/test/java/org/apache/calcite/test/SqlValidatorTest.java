@@ -9103,6 +9103,95 @@ public class SqlValidatorTest extends SqlValidatorTestCase {
     sql(sql).ok();
   }
 
+  /** Test case for <a href="https://issues.apache.org/jira/browse/CALCITE-8096">[CALCITE-8096] Validator does
+   * not reject an ungrouped column of the outer query that is used in a sub-query</a>. */
+  @Test void testUngroupedColumnInSubQuery() {
+    final String message = "Expression 'DEPT\\.DEPTNO' is not being grouped";
+    final String maxSal =
+        "(select max(sal) from emp where emp.deptno = ^dept.deptno^)";
+
+    // The sub-query occurs in each clause that is evaluated after GROUP BY
+    sql("select name, " + maxSal + " as r from dept group by name")
+        .fails(message);
+    sql("select count(*), " + maxSal + " from dept")
+        .fails(message);
+    sql("select name, " + maxSal + " + 1 from dept group by rollup(name)")
+        .fails(message);
+    sql("select name from dept group by name having " + maxSal + " > 10")
+        .fails(message);
+    sql("select name from dept group by name order by " + maxSal)
+        .fails(message);
+
+    // The column occurs in various places in the sub-query
+    final List<String> subQueries =
+        ImmutableList.of("(select ^dept.deptno^)",
+            "exists (select 1 from emp where emp.deptno = ^dept.deptno^)",
+            "10 in (select sal from emp where emp.deptno = ^dept.deptno^)",
+            "array(select sal from emp where emp.deptno = ^dept.deptno^)",
+            "(select max(sal) from emp group by ^dept.deptno^)",
+            "(select max(sal) from emp having max(sal) > ^dept.deptno^)",
+            "(select sal from emp order by sal + ^dept.deptno^ limit 1)",
+            "(select max(emp.sal) from emp join dept as d\n"
+                + "on emp.deptno = d.deptno and d.deptno = ^dept.deptno^)",
+            "(select max(x) from unnest(array[^dept.deptno^]) as t(x))",
+            "(select max(x) from (values (^dept.deptno^)) as t(x))",
+            "(with q as (select * from emp where emp.deptno = ^dept.deptno^)\n"
+                + "select max(sal) from q)",
+            "(select max(sal) from emp where emp.deptno in (\n"
+                + "select d.deptno from dept as d where d.deptno = ^dept.deptno^))",
+            // The aggregate function belongs to the sub-query because it has
+            // an argument that is a column of the sub-query
+            "(select sum(emp.sal + ^dept.deptno^) from emp)",
+            // A window function belongs to the sub-query
+            "(select sum(^dept.deptno^) over () from emp limit 1)");
+    for (String subQuery : subQueries) {
+      sql("select name, " + subQuery + " from dept group by name")
+          .fails(message);
+    }
+
+    // "deptno + 1" is grouped, but "deptno" is not
+    sql("select deptno + 1, (select max(sal) from emp\n"
+        + "  where emp.deptno = ^dept.deptno^ + 1)\n"
+        + "from dept group by deptno + 1")
+        .fails(message);
+  }
+
+  /** As {@link #testUngroupedColumnInSubQuery()}, but the queries are valid. */
+  @Test void testGroupedColumnInSubQuery() {
+    final String maxSal =
+        "(select max(sal) from emp where emp.deptno = dept.deptno)";
+
+    // The column is grouped
+    sql("select deptno, " + maxSal + " from dept group by deptno").ok();
+    sql("select deptno, " + maxSal + " from dept\n"
+        + "group by grouping sets ((deptno, name), (name))").ok();
+    sql("select deptno from dept group by deptno\n"
+        + "having " + maxSal + " > 10 order by " + maxSal).ok();
+
+    // The sub-query is evaluated before GROUP BY
+    sql("select name, sum(" + maxSal + ") from dept group by name").ok();
+    sql("select name, count(*) filter (where " + maxSal + " > 10)\n"
+        + "from dept group by name").ok();
+    sql("select count(*) from dept group by " + maxSal).ok();
+
+    // The whole sub-query is grouped
+    sql("select " + maxSal + " + 1 from dept group by " + maxSal + "\n"
+        + "having " + maxSal + " > 10 order by " + maxSal).ok();
+
+    // The aggregate function belongs to the outer query
+    sql("select name from dept group by name\n"
+        + "having exists (select sum(dept.deptno) > 10 from (values (true)))")
+        .ok();
+
+    // The column belongs to the sub-query, or to a query that encloses the
+    // aggregate query
+    sql("select name, (select max(deptno) from emp) from dept group by name").ok();
+    sql("select empno from emp where exists (\n"
+        + "  select name, (select count(*) from dept as d\n"
+        + "    where d.deptno = emp.deptno)\n"
+        + "  from dept group by name)").ok();
+  }
+
   @Test void testGroupExpressionEquivalence() {
     // operator equivalence
     sql("select empno + 1 from emp group by empno + 1").ok();

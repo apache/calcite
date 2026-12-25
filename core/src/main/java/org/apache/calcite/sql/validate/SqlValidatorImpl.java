@@ -4163,8 +4163,26 @@ public class SqlValidatorImpl implements SqlValidatorWithHints {
       // NOTE jvs 9-Apr-2007: this doesn't cover ORDER BY, which has its
       // own ideas about qualification.
       id.assignNamesFrom(fqId.identifier);
-    } else {
-      Util.discard(fqId);
+    }
+    recordColumnReference(id, fqId, scope);
+  }
+
+  /** If a column reference occurs in an aggregate query, or in a sub-query of
+   * one, tells the scope that contains the column.
+   *
+   * @see SelectScope#addColumnReference */
+  private void recordColumnReference(SqlIdentifier id, SqlQualified fqId,
+      SqlValidatorScope scope) {
+    if (fqId.prefixLength <= 0
+        || SqlValidatorUtil.getEnclosingAggregateSelectScope(scope) == null) {
+      return;
+    }
+    final SqlValidatorScope.ResolvedImpl resolved =
+        new SqlValidatorScope.ResolvedImpl();
+    scope.resolve(fqId.prefix(), catalogReader.nameMatcher(), false, resolved);
+    if (resolved.count() == 1
+        && resolved.only().scope instanceof SelectScope) {
+      ((SelectScope) resolved.only().scope).addColumnReference(id, fqId);
     }
   }
 
@@ -6272,6 +6290,10 @@ public class SqlValidatorImpl implements SqlValidatorWithHints {
     if (!SqlTypeUtil.inBooleanFamily(type)) {
       throw newValidationError(having, RESOURCE.havingMustBeBoolean());
     }
+
+    // Check again, now that sub-queries have been validated and the columns
+    // that they reference are known.
+    havingScope.checkAggregateExpr(having, true);
 
     // Sub-queries used as expressions cannot forward must-filter
     // requirements to the enclosing query; enforce them here (fail-closed).

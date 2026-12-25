@@ -31,6 +31,7 @@ import org.apache.calcite.util.Pair;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import java.util.List;
 
 import static java.util.Objects.requireNonNull;
@@ -106,6 +107,13 @@ public class SelectScope extends ListScope {
   /** Scope to use to resolve windows. */
   private final SqlValidatorScope windowParent;
 
+  /** Identifiers that refer to columns of this scope, and the fully-qualified
+   * form of each. The keys are compared by identity.
+   *
+   * @see #addColumnReference */
+  private final IdentityHashMap<SqlIdentifier, SqlQualified> columnReferences =
+      new IdentityHashMap<>();
+
   //~ Constructors -----------------------------------------------------------
 
   /**
@@ -130,6 +138,22 @@ public class SelectScope extends ListScope {
 
   @Override public SqlSelect getNode() {
     return select;
+  }
+
+  /** Records that an identifier refers to a column of this scope.
+   *
+   * <p>The identifier may be inside a sub-query. Validation then resolves it in
+   * the scope of the sub-query, and does not know whether the column may be
+   * used in the place where the sub-query occurs. If this is an aggregate
+   * query, {@link AggChecker} checks that later. */
+  void addColumnReference(SqlIdentifier id, SqlQualified qualified) {
+    columnReferences.put(id, qualified);
+  }
+
+  /** Returns the fully-qualified form of an identifier that was passed to
+   * {@link #addColumnReference}, or null if there is no such identifier. */
+  @Nullable SqlQualified getColumnReference(SqlIdentifier id) {
+    return columnReferences.get(id);
   }
 
   @Override public @Nullable SqlWindow lookupWindow(String name) {

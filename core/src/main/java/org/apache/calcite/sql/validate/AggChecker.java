@@ -25,6 +25,7 @@ import org.apache.calcite.sql.SqlWindow;
 import org.apache.calcite.sql.fun.SqlStdOperatorTable;
 import org.apache.calcite.sql.util.SqlBasicVisitor;
 import org.apache.calcite.util.Litmus;
+import org.apache.calcite.util.Util;
 
 import com.google.common.collect.Iterables;
 
@@ -52,6 +53,10 @@ class AggChecker extends SqlBasicVisitor<@Nullable Void> {
   private final List<SqlNode> groupExprs;
   private final boolean distinct;
   private final SqlValidatorImpl validator;
+
+  /** Scope of the query whose expressions are being checked, before
+   * aggregation. */
+  private final @Nullable SelectScope selectScope;
 
   //~ Constructors -----------------------------------------------------------
 
@@ -81,6 +86,7 @@ class AggChecker extends SqlBasicVisitor<@Nullable Void> {
     this.groupExprs = groupExprs;
     this.distinct = distinct;
     this.scopes.push(scope);
+    this.selectScope = SqlValidatorUtil.getEnclosingSelectScope(scope);
   }
 
   //~ Methods ----------------------------------------------------------------
@@ -274,8 +280,7 @@ class AggChecker extends SqlBasicVisitor<@Nullable Void> {
     }
 
     if (call.isA(SqlKind.QUERY)) {
-      // Allow queries for now, even though they may contain
-      // references to forbidden columns.
+      checkSubQuery(call);
       return null;
     }
 
@@ -292,4 +297,83 @@ class AggChecker extends SqlBasicVisitor<@Nullable Void> {
     return null;
   }
 
+  /** Checks the references from inside a sub-query to columns of the aggregate
+   * query. Such a column must be a group expression, because the sub-query is
+   * evaluated once for each group.
+   *
+   * <p>An aggregate function in the sub-query whose arguments are all columns
+   * of the aggregate query belongs to the aggregate query. Therefore its
+   * arguments need not be group expressions.
+   *
+   * <p>Throws if there is a reference to a column that is not grouped. */
+  private void checkSubQuery(SqlCall query) {
+    final SelectScope selectScope = this.selectScope;
+    if (distinct || selectScope == null) {
+      // SELECT DISTINCT accepts any correlated sub-query in ORDER BY
+      return;
+    }
+    query.accept(new SqlBasicVisitor<@Nullable Void>() {
+      @Override public @Nullable Void visit(SqlCall call) {
+        switch (call.getKind()) {
+        case OVER:
+          // A window function is evaluated in the sub-query. Visit its
+          // arguments, so that it is not mistaken for an aggregate function.
+          super.visit((SqlCall) call.operand(0));
+          return call.operand(1).accept(this);
+        case FILTER:
+        case WITHIN_GROUP:
+        case WITHIN_DISTINCT:
+        case RESPECT_NULLS:
+        case IGNORE_NULLS:
+          return hasOnlyColumnsOf(selectScope, call) ? null : super.visit(call);
+        default:
+          return call.getOperator().isAggregator()
+              && hasOnlyColumnsOf(selectScope, call)
+              ? null
+              : super.visit(call);
+        }
+      }
+
+      @Override public @Nullable Void visit(SqlIdentifier id) {
+        final SqlQualified fqId = selectScope.getColumnReference(id);
+        if (fqId != null && !isGroupColumn(fqId)) {
+          final SqlNode originalExpr = validator.getOriginal(id);
+          throw validator.newValidationError(originalExpr,
+              RESOURCE.notGroupExpr(originalExpr.toString()));
+        }
+        return null;
+      }
+    });
+  }
+
+  /** Returns whether every identifier in a call to an aggregate function is a
+   * column of a given scope. */
+  private static boolean hasOnlyColumnsOf(SelectScope selectScope,
+      SqlCall call) {
+    try {
+      call.accept(new SqlBasicVisitor<@Nullable Void>() {
+        @Override public @Nullable Void visit(SqlIdentifier id) {
+          if (selectScope.getColumnReference(id) == null) {
+            throw new Util.FoundOne(id);
+          }
+          return null;
+        }
+      });
+      return true;
+    } catch (Util.FoundOne e) {
+      return false;
+    }
+  }
+
+  /** Returns whether a column, or the structured column that contains it, is a
+   * group expression. */
+  private boolean isGroupColumn(SqlQualified fqId) {
+    final SqlIdentifier id = fqId.identifier;
+    for (int i = id.names.size(); i > fqId.prefixLength; i--) {
+      if (isGroupExpr(id.getComponent(0, i))) {
+        return true;
+      }
+    }
+    return false;
+  }
 }
