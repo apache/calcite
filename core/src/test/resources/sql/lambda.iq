@@ -1069,3 +1069,16 @@ from (select a, b, "EXISTS"(b, z -> z > 1) as c
 (2 rows)
 
 !ok
+
+# [CALCITE-8095] Validator incorrectly accepts a lambdas as arguments in several places
+select count(e -> e) from (values (1), (2)) as t(x);
+Lambda expression is illegal here; it can only be an argument of a higher-order function
+!error
+
+select array_repeat(e -> e, 2);
+Lambda expression is illegal here; it can only be an argument of a higher-order function
+!error
+
+select coalesce(e -> e, 1);
+Lambda expression is illegal here; it can only be an argument of a higher-order function
+!error

@@ -1466,6 +1466,10 @@ public abstract class OperandTypes {
           return SqlOperandCountRanges.of(2);
         }
 
+        @Override public boolean allowsLambda(int i) {
+          return i == 1;
+        }
+
         @Override public String getAllowedSignatures(SqlOperator op, String opName) {
           return "EXISTS(<ARRAY>, <FUNCTION(ARRAY_ELEMENT_TYPE)->BOOLEAN>)";
         }
@@ -2085,6 +2089,10 @@ public abstract class OperandTypes {
 
     LambdaOperandTypeChecker(SqlTypeFamily returnTypeFamily) {
       this.returnTypeFamily = requireNonNull(returnTypeFamily, "returnTypeFamily");
+    }
+
+    @Override public boolean allowsLambda(int i) {
+      return true;
     }
 
     protected boolean checkNull(

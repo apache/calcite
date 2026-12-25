@@ -77,6 +77,16 @@ public interface SqlOperandTypeChecker {
     return false;
   }
 
+  /** Returns whether the {@code i}th operand can be a lambda expression.
+   *
+   * <p>The validator rejects a lambda expression in any other operand before it
+   * calls {@link #checkOperandTypes}. Therefore the type checker of a
+   * higher-order function must override this method, unless it is built from
+   * {@link OperandTypes#function} or {@link SqlTypeFamily#FUNCTION}. */
+  default boolean allowsLambda(int i) {
+    return false;
+  }
+
   /** Returns whether the list of parameters is fixed-length. In standard SQL,
    * user-defined functions are fixed-length.
    *

@@ -70,7 +70,9 @@ import org.apache.calcite.sql.parser.StringAndPos;
 import org.apache.calcite.sql.type.ArraySqlType;
 import org.apache.calcite.sql.type.OperandTypes;
 import org.apache.calcite.sql.type.ReturnTypes;
+import org.apache.calcite.sql.type.SqlOperandTypeChecker;
 import org.apache.calcite.sql.type.SqlTypeFactoryImpl;
+import org.apache.calcite.sql.type.SqlTypeFamily;
 import org.apache.calcite.sql.type.SqlTypeName;
 import org.apache.calcite.sql.type.SqlTypeUtil;
 import org.apache.calcite.sql.util.SqlOperatorTables;
@@ -10309,6 +10311,90 @@ public class SqlValidatorTest extends SqlValidatorTestCase {
         .withOperatorTable(opTable);
     sensitive.withSql("select \"EXISTS\"(array(1,2,3),"
         + " x -> \"EXISTS\"(array(1,2,3), X -> X + 1 > 0))").ok();
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8095">[CALCITE-8095]
+   * Validator incorrectly accepts a lambdas as arguments in several
+   * places</a>. */
+  @Test void testLambdaAsArgumentOfFirstOrderFunction() {
+    final SqlValidatorFixture f = fixture()
+        .withOperatorTable(operatorTableFor(SqlLibrary.SPARK));
+    final String message = "Lambda expression is illegal here; "
+        + "it can only be an argument of a higher-order function";
+
+    // Aggregate functions
+    f.withSql("select sum(e ^-> e^) from emp").fails(message);
+    f.withSql("select count(e ^-> e^) from emp").fails(message);
+    f.withSql("select count(distinct e ^-> e^) from emp").fails(message);
+    f.withSql("select min(e ^-> e^) from emp").fails(message);
+    f.withSql("select min_by(e ^-> e^, sal) from emp").fails(message);
+    f.withSql("select max_by(sal, e ^-> e^) from emp").fails(message);
+    f.withSql("select deptno from emp group by deptno having count(e ^-> e^) > 1")
+        .fails(message);
+
+    // Window functions
+    f.withSql("select count(e ^-> e^) over (order by sal) from emp")
+        .fails(message);
+    f.withSql("select first_value(e ^-> e^) over (order by sal) from emp")
+        .fails(message);
+    f.withSql("select sal from emp order by count(e ^-> e^) over ()")
+        .fails(message);
+
+    // Scalar functions
+    f.withSql("select abs(e ^-> e^)").fails(message);
+    f.withSql("select array_repeat(e ^-> e^, 2)").fails(message);
+    f.withSql("select array_append(array[1], e ^-> e^)").fails(message);
+    f.withSql("select array_contains(array[1], e ^-> e^)").fails(message);
+
+    // Functions that the validator rewrites to CASE
+    f.withSql("select coalesce(e ^-> e^, 1)").fails(message);
+    f.withSql("select coalesce(1, e ^-> e^)").fails(message);
+    f.withSql("select nullif(e ^-> e^, 1)").fails(message);
+
+    // Without type coercion
+    f.withSql("select coalesce(e ^-> e^, 1)").withTypeCoercion(false)
+        .fails(message);
+
+    // In the body of a lambda that is legal
+    f.withSql("select \"EXISTS\"(array[1], e -> array_contains(array[e], f ^-> f^))")
+        .fails(message);
+
+    // A higher-order function accepts a lambda only where it expects one
+    f.withSql("select \"EXISTS\"(e ^-> e^, e -> true)").fails(message);
+    f.withSql("select \"EXISTS\"(array[1], e -> e > 1)").ok();
+    final SqlValidatorFixture f2 = fixture()
+        .withOperatorTable(MockSqlOperatorTable.standard().extend());
+    f2.withSql("select HIGHER_ORDER_FUNCTION(e ^-> e^, (x, y) -> 1)")
+        .fails(message);
+    f2.withSql("select HIGHER_ORDER_FUNCTION(1, (x, y) -> char_length(x))").ok();
+    f2.withSql("select HIGHER_ORDER_FUNCTION2(1, () -> 2)").ok();
+
+    // The parameters of an unknown function are not known
+    f.withSql("select UNKNOWN_FUNCTION(e -> e)")
+        .withValidatorConfig(c -> c.withLenientOperatorLookup(true))
+        .ok();
+  }
+
+  /** Tests that the type checkers that are composed of other type checkers
+   * know which operands can be lambda expressions. */
+  @Test void testOperandTypeCheckerAllowsLambda() {
+    final SqlOperandTypeChecker function =
+        OperandTypes.function(SqlTypeFamily.BOOLEAN, SqlTypeFamily.ANY);
+    assertThat(function.allowsLambda(0), is(true));
+    assertThat(OperandTypes.ANY.allowsLambda(0), is(false));
+    assertThat(OperandTypes.VARIADIC.allowsLambda(0), is(false));
+    assertThat(OperandTypes.EXISTS.allowsLambda(0), is(false));
+    assertThat(OperandTypes.EXISTS.allowsLambda(1), is(true));
+
+    final SqlOperandTypeChecker family =
+        OperandTypes.family(SqlTypeFamily.ANY, SqlTypeFamily.FUNCTION);
+    assertThat(family.allowsLambda(0), is(false));
+    assertThat(family.allowsLambda(1), is(true));
+    assertThat(family.allowsLambda(2), is(false));
+    assertThat(family.or(OperandTypes.ANY).allowsLambda(1), is(true));
+    assertThat(family.and(OperandTypes.ANY_ANY).allowsLambda(1), is(true));
+    assertThat(family.and(OperandTypes.ANY_ANY).allowsLambda(0), is(false));
   }
 
   @Test void testPercentileFunctionsBigQuery() {

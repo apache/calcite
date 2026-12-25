@@ -43,6 +43,7 @@ import com.google.common.collect.Iterables;
 
 import org.jspecify.annotations.Nullable;
 
+import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Supplier;
@@ -520,6 +521,8 @@ public abstract class SqlOperator {
 
     SqlCallBinding opBinding = new SqlCallBinding(validator, scope, call);
 
+    checkLambdaOperands(opBinding);
+
     checkOperandTypes(
         opBinding,
         true);
@@ -528,6 +531,34 @@ public abstract class SqlOperator {
     RelDataType ret = inferReturnType(opBinding);
     validator.setValidatedNodeType(call, ret);
     return ret;
+  }
+
+  /** Throws if an operand is a lambda expression, but this operator does not
+   * expect one. Only a higher-order function has lambda operands. */
+  private void checkLambdaOperands(SqlCallBinding callBinding) {
+    if (this instanceof SqlUnresolvedFunction
+        || kind == SqlKind.ARGUMENT_ASSIGNMENT) {
+      // Nothing is known about the parameters of an unresolved function. The
+      // operand of "name => value" is an operand of the enclosing call.
+      return;
+    }
+    final SqlOperandTypeChecker typeChecker = getOperandTypeChecker();
+    Ord.forEach(callBinding.operands(), (operand, i) -> {
+      if (typeChecker != null && typeChecker.allowsLambda(i)) {
+        return;
+      }
+      // An operand may be a list, for example the branches of a CASE
+      final List<? extends @Nullable SqlNode> nodes =
+          operand instanceof SqlNodeList
+              ? (SqlNodeList) operand
+              : Collections.singletonList(operand);
+      for (SqlNode node : nodes) {
+        if (node != null && node.getKind() == SqlKind.LAMBDA) {
+          throw callBinding.getValidator().newValidationError(node,
+              RESOURCE.lambdaIllegal());
+        }
+      }
+    });
   }
 
   /**
