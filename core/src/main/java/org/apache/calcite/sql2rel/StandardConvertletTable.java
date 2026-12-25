@@ -2592,6 +2592,22 @@ public class StandardConvertletTable extends ReflectiveConvertletTable {
       final TimeUnit unit = first(timeFrame.unit(), TimeUnit.EPOCH);
       UnaryOperator<RexNode> truncateFn = UnaryOperator.identity();
 
+      final boolean custom =
+          unit == TimeUnit.EPOCH && qualifier.timeFrameName != null;
+      final boolean dateUnit =
+          new SqlIntervalQualifier(unit, null, pos).isDate();
+      if (op1.getType().getSqlTypeName() == SqlTypeName.TIME
+          && op2.getType().getSqlTypeName() == SqlTypeName.TIME
+          && (custom || dateUnit)) {
+        // Compute TIME arithmetic directly, without calendar truncation.
+        final RexLiteral timeFrameName =
+            rexBuilder.makeLiteral(timeFrame.name());
+        return rexBuilder.makeCall(pos,
+            cx.getValidator().getValidatedNodeType(call),
+            SqlStdOperatorTable.TIMESTAMP_DIFF,
+            ImmutableList.of(timeFrameName, op1, op2));
+      }
+
       if (unit == TimeUnit.EPOCH && qualifier.timeFrameName != null) {
         // Custom time frames have a different path. They are kept as names, and
         // then handled by Java functions.
@@ -2609,18 +2625,6 @@ public class StandardConvertletTable extends ReflectiveConvertletTable {
             SqlStdOperatorTable.TIMESTAMP_DIFF,
             ImmutableList.of(timeFrameName, truncateFn.apply(op1),
                 truncateFn.apply(op2)));
-      }
-
-      if (op1.getType().getSqlTypeName() == SqlTypeName.TIME
-          && op2.getType().getSqlTypeName() == SqlTypeName.TIME) {
-        // TIME values have no date component, so subtracting them as
-        // dates would give wrong results for frames of DAY or larger.
-        // Keep the call as TIMESTAMP_DIFF and let the runtime compute
-        // the difference between times of day.
-        final RexLiteral timeFrameName = rexBuilder.makeLiteral(unit.name());
-        return rexBuilder.makeCall(pos, cx.getValidator().getValidatedNodeType(call),
-            SqlStdOperatorTable.TIMESTAMP_DIFF,
-            ImmutableList.of(timeFrameName, op1, op2));
       }
 
       if (preTruncate) {

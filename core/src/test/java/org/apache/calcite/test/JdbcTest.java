@@ -1808,40 +1808,22 @@ public class JdbcTest {
 
   /** Test case for
    * <a href="https://issues.apache.org/jira/browse/CALCITE-7951">[CALCITE-7951]
-   * FLOOR, CEIL, TIMESTAMPADD and TIMESTAMPDIFF accept a time frame larger
-   * than DAY for a TIME operand and return wrong results</a>. */
-  @Test void testFloorCeilTimestampAddDiffTime() {
-    // Expected values use Calcite's TIME rules: with no date component,
-    // frames of DAY or larger (including WEEK, ISOWEEK and custom frames)
-    // floor to 00:00:00 and ceil to 24:00:00, except midnight stays midnight.
-    // TIMESTAMPADD leaves TIME unchanged for these frames; TIMESTAMPDIFF
-    // is zero. HOUR floor/ceil give 10:00:00/11:00:00. Smaller-frame addition
-    // wraps at midnight: 23:20:30 + 2 hours = 01:20:30;
-    // 10:20:30 - 30 minutes = 09:50:30. Differences use the same assumed day:
-    // +/-90 minutes gives +/-1 hour, truncating toward zero.
+   * TIMESTAMPADD and TIMESTAMPDIFF accept a time frame larger than DAY for
+   * a TIME operand and return wrong results</a>. */
+  @Test void testTimestampAddDiffTime() {
+    // Existing testTimestampAdd cases preserve TIME for calendar additions
+    // and wrap fixed-duration additions at midnight. Calendar differences
+    // between unequal TIME values are zero; SQL Server DATEDIFF documents
+    // the corresponding result for time-only operands and non-time
+    // dateparts:
+    // https://learn.microsoft.com/en-us/sql/t-sql/functions/datediff-transact-sql
+    // Fixed-duration TIME differences truncate toward zero.
     CalciteAssert.that()
-        .query("select cast(floor(time '10:20:30' to day) as varchar) as c0,\n"
-            + " cast(floor(time '10:20:30' to month) as varchar) as c1,\n"
-            + " cast(floor(time '10:20:30' to year) as varchar) as c2,\n"
-            + " cast(floor(time '10:20:30' to isoweek) as varchar) as c3,\n"
-            + " cast(floor(time '10:20:30' to week) as varchar) as c4,\n"
-            + " cast(ceil(time '10:20:30' to day) as varchar) as c5,\n"
-            + " cast(ceil(time '10:20:30' to month) as varchar) as c6,\n"
-            + " cast(ceil(time '00:00:00' to day) as varchar) as c7,\n"
-            + " cast(floor(time '10:20:30' to hour) as varchar) as c8,\n"
-            + " cast(ceil(time '10:20:30' to hour) as varchar) as c9")
-        .returns("C0=00:00:00; C1=00:00:00; C2=00:00:00; C3=00:00:00; "
-            + "C4=00:00:00; C5=24:00:00; C6=24:00:00; C7=00:00:00; "
-            + "C8=10:00:00; C9=11:00:00\n");
-    CalciteAssert.that()
-        .query("select cast(timestampadd(month, 1, time '10:20:30')\n"
-            + " as varchar) as c0,\n"
-            + " cast(timestampadd(isoweek, 1, time '10:20:30') as varchar)"
-            + " as c1,\n"
-            + " cast(timestampadd(day, 1, time '10:20:30') as varchar) as c2,\n"
-            + " cast(timestampadd(hour, 2, time '23:20:30') as varchar) as c3,\n"
-            + " cast(timestampadd(minute, -30, time '10:20:30') as varchar)"
-            + " as c4,\n"
+        .query("select timestampadd(month, 1, time '10:20:30') as c0,\n"
+            + " timestampadd(isoweek, 1, time '10:20:30') as c1,\n"
+            + " timestampadd(day, 1, time '10:20:30') as c2,\n"
+            + " timestampadd(hour, 2, time '23:20:30') as c3,\n"
+            + " timestampadd(minute, -30, time '10:20:30') as c4,\n"
             + " timestampdiff(month, time '10:20:30', time '11:20:30') as c5,\n"
             + " timestampdiff(isoweek, time '10:20:30', time '11:20:30')"
             + " as c6,\n"

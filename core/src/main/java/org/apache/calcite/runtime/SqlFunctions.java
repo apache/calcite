@@ -7068,32 +7068,6 @@ public class SqlFunctions {
     return timeFrameSet.diffTime(time, time2, timeFrame);
   }
 
-  /** SQL {@code FLOOR} function applied to a {@code TIME} value
-   * and a custom time frame.
-   *
-   * <p>Custom time frames are created and accessed as described in
-   * {@link #customDateAdd}. */
-  public static int customTimeFloor(DataContext root,
-      String timeFrameName, int time) {
-    final TimeFrameSet timeFrameSet =
-        requireNonNull(DataContext.Variable.TIME_FRAME_SET.get(root));
-    final TimeFrame timeFrame = timeFrameSet.get(timeFrameName);
-    return timeFrameSet.floorTime(time, timeFrame);
-  }
-
-  /** SQL {@code CEIL} function applied to a {@code TIME} value
-   * and a custom time frame.
-   *
-   * <p>Custom time frames are created and accessed as described in
-   * {@link #customDateAdd}. */
-  public static int customTimeCeil(DataContext root,
-      String timeFrameName, int time) {
-    final TimeFrameSet timeFrameSet =
-        requireNonNull(DataContext.Variable.TIME_FRAME_SET.get(root));
-    final TimeFrame timeFrame = timeFrameSet.get(timeFrameName);
-    return timeFrameSet.ceilTime(time, timeFrame);
-  }
-
   /** SQL {@code TRANSLATE(string, search_chars, replacement_chars)}
    * function. */
   public static String translate3(String s, String search, String replacement) {
