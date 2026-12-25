@@ -12060,3 +12060,109 @@ select dname from dept as d where exists (
 (1 row)
 
 !ok
+
+# [CALCITE-8089] Correlated sub-query that uses two GROUP BY keys uses the wrong key
+with t(j, k) as (values (1, 10), (1, 10), (2, 20)),
+     u(j, k) as (values (1, 10), (3, 20))
+select k, j, (select count(*) from u where u.k = t.k and u.j = t.j) as c
+from t group by k, j;
++----+---+---+
+| K  | J | C |
++----+---+---+
+| 10 | 1 | 1 |
+| 20 | 2 | 0 |
++----+---+---+
+(2 rows)
+
+!ok
+
+# C is 0 if MGR is null, otherwise the size of the group.
+select deptno, mgr,
+  (select count(*) from emp as e
+   where e.deptno = emp.deptno and e.mgr = emp.mgr) as c
+from emp group by deptno, mgr
+order by deptno, mgr;
++--------+------+---+
+| DEPTNO | MGR  | C |
++--------+------+---+
+|     10 | 7782 | 1 |
+|     10 | 7839 | 1 |
+|     10 |      | 0 |
+|     20 | 7566 | 2 |
+|     20 | 7788 | 1 |
+|     20 | 7839 | 1 |
+|     20 | 7902 | 1 |
+|     30 | 7698 | 5 |
+|     30 | 7839 | 1 |
++--------+------+---+
+(9 rows)
+
+!ok
+
+# Two sub-queries; aliases swap the names of the keys.
+with t(j, k) as (values (1, 10), (1, 10), (2, 20)),
+     u(j, k) as (values (1, 10), (3, 20))
+select k as j, j as k,
+  (select count(*) from u where u.k = t.k and u.j = t.j) as c,
+  (select count(*) from u where u.k = t.k) as d
+from t group by k, j;
++----+---+---+---+
+| J  | K | C | D |
++----+---+---+---+
+| 10 | 1 | 1 | 1 |
+| 20 | 2 | 0 | 1 |
++----+---+---+---+
+(2 rows)
+
+!ok
+
+# Sub-query in HAVING
+with t(j, k) as (values (1, 10), (1, 10), (2, 20)),
+     u(j, k) as (values (1, 10), (3, 20))
+select k, j from t group by k, j
+having exists (select 1 from u where u.k = t.k and u.j = t.j);
++----+---+
+| K  | J |
++----+---+
+| 10 | 1 |
++----+---+
+(1 row)
+
+!ok
+
+# One of the keys is used in a nested sub-query.
+with t(j, k) as (values (1, 10), (1, 10), (2, 20)),
+     u(j, k) as (values (1, 10), (3, 20))
+select k, j,
+  (select count(*) from u
+   where u.k = t.k
+   and exists (select 1 from u as u2 where u2.j = t.j and u2.k = u.k)) as c
+from t group by k, j;
++----+---+---+
+| K  | J | C |
++----+---+---+
+| 10 | 1 | 1 |
+| 20 | 2 | 0 |
++----+---+---+
+(2 rows)
+
+!ok
+
+# Keys are null in the rows of the sub-totals.
+with t(j, k) as (values (1, 10), (1, 10), (2, 20)),
+     u(j, k) as (values (1, 10), (3, 20))
+select k, j, (select count(*) from u where u.k = t.k and u.j = t.j) as c
+from t group by rollup(k, j)
+order by k, j;
++----+---+---+
+| K  | J | C |
++----+---+---+
+| 10 | 1 | 1 |
+| 10 |   | 0 |
+| 20 | 2 | 0 |
+| 20 |   | 0 |
+|    |   | 0 |
++----+---+---+
+(5 rows)
+
+!ok
