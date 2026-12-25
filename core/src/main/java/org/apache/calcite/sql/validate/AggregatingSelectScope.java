@@ -55,6 +55,14 @@ public class AggregatingSelectScope
   private final SqlSelect select;
   private final boolean distinct;
 
+  /** Whether the GROUP BY clause is being validated.
+   *
+   * <p>The information in {@link #resolved} is computed once, and it must not
+   * be computed in this phase. It compares the GROUP BY expressions with each
+   * other, and validation expands the sub-queries in these expressions in
+   * place, one after the other. */
+  boolean validatingGroupBy = false;
+
   //~ Constructors -----------------------------------------------------------
 
   /**
@@ -176,6 +184,11 @@ public class AggregatingSelectScope
   }
 
   @Override public RelDataType nullifyType(SqlNode node, RelDataType type) {
+    if (validatingGroupBy) {
+      // The GROUP BY expressions are computed from the input rows, before
+      // grouping sets can make a key null.
+      return type;
+    }
     final Resolved r = this.resolved.get();
     for (Ord<SqlNode> groupExpr : Ord.zip(r.groupExprList)) {
       if (groupExpr.e.equalsDeep(node, Litmus.IGNORE)) {
