@@ -5286,6 +5286,22 @@ class SqlToRelConverterTest extends SqlToRelTestBase {
     sql(sql).withDecorrelate(true).ok();
   }
 
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8090">[CALCITE-8090]
+   * Correlated sub-query in SELECT uses the wrong column when the GROUP BY keys
+   * are unique</a>. */
+  @Test void testCorrelatedSubQueryWithUniqueGroupKeys() {
+    final String sql = "with t(x, b) as (values (5, 10), (6, 20))\n"
+        + "select b, (select count(*) from emp where emp.deptno = t.b) as c\n"
+        + "from t group by b";
+    // By default, RelBuilder does not create an Aggregate if the keys are
+    // unique; the test fixture changes that.
+    sql(sql).withExpand(false).withDecorrelate(false)
+        .withConfig(c ->
+            c.addRelBuilderConfigTransform(b -> b.withAggregateUnique(false)))
+        .ok();
+  }
+
   /**
    * Test case for decorrelating sub-query that has aggregate with
    * grouping sets.
