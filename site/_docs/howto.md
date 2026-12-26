@@ -192,6 +192,65 @@ By default, the build script passes the following `-D...` properties
 * `user.country`, default: `tr`
 * `calcite.**` (to enable `calcite.test.db` and others above)
 
+### Coverage of the lines a branch changes
+
+When you build from Git with Gradle running on JDK 11 or later, `test`
+ends with a report of the lines your branch changed that no test
+executed. The report comes from the
+[cribro](https://github.com/cribro-dev/cribro) plugin. An uncovered line
+does not fail the build. For example, this command:
+
+{% highlight bash %}
+$ ./gradlew :core:test --tests org.apache.calcite.rex.RexProgramTest
+{% endhighlight %}
+
+ends with a report like this one, shortened here to two uncovered
+lines:
+
+{% highlight text %}
+Diff coverage against origin/HEAD (647e8f288), from :core:test --tests org.apache.calcite.rex.RexProgramTest
+  a filtered run leaves the rest of the change looking unexecuted
+  ordered by uncovered changed lines, then uncovered branches
+
+  core/src/main/java/org/apache/calcite/rex/RexSimplify.java
+    143/149 changed lines executed, 110/126 branches covered
+    uncovered changed code:
+      175: 3 of 4 branches covered: return predicates == this.predicates && termPredicates == null
+      3352: not executed: return; // ignoring a predicate is safe
+{% endhighlight %}
+
+The changed lines are those since the merge base of your branch with
+its upstream branch, or with `origin/main` when the branch has no
+upstream or its upstream has the same name as the branch. To compare
+with another commit, pass `-Pcribro.diffBase=<ref>`; where `origin` is
+your fork, pass the `main` branch of the Apache remote, such as
+`-Pcribro.diffBase=upstream/main`. The whole report is in
+`<module>/build/reports/diff-coverage/test.txt`.
+
+The report needs JaCoCo, which makes the tests slower: `:core:test`
+takes about 40% more CPU time. To run the tests without it, pass
+`-Pcribro.diffCoverageEnabled=false`, or put
+`cribro.diffCoverageEnabled=false` in `~/.gradle/gradle.properties`.
+The property also turns JaCoCo off for `test` under `-PenableJacoco`,
+so the `jacocoAggregateTestReport` for Sonar has no data from it.
+A build from a source distribution has no `.git` directory, so it runs
+the tests without JaCoCo and prints no report. So does a build whose
+Gradle runs on JDK 8.
+
+To check whether the tests would notice a broken changed line, run PIT
+mutation testing on the changed lines. `check` and `build` do not run
+it:
+
+{% highlight bash %}
+$ ./gradlew :core:pitestDiff -Pcribro.pitestTargetTests=org.apache.calcite.rex.RexProgramTest
+{% endhighlight %}
+
+`./gradlew -q cribro` lists the other properties, and explains how to
+mark a line that needs no test and a mutant that no test can detect.
+
+The GitHub Actions jobs pass `-Pcribro.diffCoverageEnabled=false`, so
+CI prints no report; run `test` locally to see it.
+
 ## Running integration tests
 
 For testing Calcite's external adapters, a test virtual machine should be used.

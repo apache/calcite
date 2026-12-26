@@ -138,7 +138,7 @@ jobs:
         with:
           job-id: jdk${{ matrix.java_version }}
           remote-build-cache-proxy-enabled: false
-          arguments: --scan --no-parallel --no-daemon -Pguava.version=${{ matrix.guava }} ${{ matrix.avatica == 'main' && '-Pcalcite.avatica.version=1.0.0-dev-main-SNAPSHOT -PenableMavenLocal' || '' }} tasks build ${{ matrix.javadoc && 'javadoc' || '' }}
+          arguments: --scan --no-parallel --no-daemon -Pguava.version=${{ matrix.guava }} ${{ matrix.avatica == 'main' && '-Pcalcite.avatica.version=1.0.0-dev-main-SNAPSHOT -PenableMavenLocal' || '' }} -Pcribro.diffCoverageEnabled=false tasks build ${{ matrix.javadoc && 'javadoc' || '' }}
           properties: |
             org.gradle.java.installations.auto-download=false
       - name: 'sqlline and sqlsh'
@@ -237,6 +237,6 @@ jobs:
         build-root-directory: ./calcite
         job-id: Druid8
         remote-build-cache-proxy-enabled: false
-        arguments: --scan --no-parallel --no-daemon :druid:test -Dcalcite.test.druid=true
+        arguments: --scan --no-parallel --no-daemon -Pcribro.diffCoverageEnabled=false :druid:test -Dcalcite.test.druid=true
         properties: |
           org.gradle.java.installations.auto-download=false
