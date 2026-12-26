@@ -3754,7 +3754,7 @@ public class SqlFunctions {
   }
 
   /**
-   * Bitwise function <code>BITAND</code> applied to {@link org.joou.ULong} and {@link long}
+   * Bitwise function <code>BITAND</code> applied to {@link org.joou.ULong} and {@code long}
    * values. Returns {@code null} if any operand is null.
    */
   public static long bitAnd(ULong b0, long b1) {
@@ -3762,7 +3762,7 @@ public class SqlFunctions {
   }
 
   /**
-   * Bitwise function <code>BITAND</code> applied to {@link long} and {@link org.joou.UInteger}
+   * Bitwise function <code>BITAND</code> applied to {@code long} and {@link org.joou.ULong}
    * values. Returns {@code null} if any operand is null.
    */
   public static long bitAnd(long b1, ULong b2) {
@@ -3770,7 +3770,7 @@ public class SqlFunctions {
   }
 
   /**
-   * Bitwise function <code>BITAND</code> applied to {@link long} and {@link org.joou.UInteger}
+   * Bitwise function <code>BITAND</code> applied to {@code long} and {@link org.joou.UInteger}
    * values. Returns {@code null} if any operand is null.
    */
   public static long bitAnd(long b1, UInteger b2) {

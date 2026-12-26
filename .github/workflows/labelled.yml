@@ -48,13 +48,25 @@ jobs:
         with:
           fetch-depth: 50
       - name: 'Set up JDK 8'
+        id: test-jdk
         uses: actions/setup-java@v6
         with:
           java-version: 8
           distribution: 'zulu'
+      - name: 'Set up JDK 21 for Gradle'
+        uses: actions/setup-java@v6
+        with:
+          java-version: 21
+          distribution: 'zulu'
       - uses: burrunan/gradle-cache-action@v3
         name: Test
+        env:
+          TEST_JAVA_HOME: ${{ steps.test-jdk.outputs.path }}
         with:
           job-id: jdk8
           remote-build-cache-proxy-enabled: false
           arguments: --scan --no-parallel --no-daemon testSlow
+          properties: |
+            jdkTestVersion=8
+            jdkTestVendor=zulu
+            org.gradle.java.installations.fromEnv=TEST_JAVA_HOME

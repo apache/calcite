@@ -40,9 +40,8 @@ user-friendly.
 
 ## Download source, build, and run tests
 
-Prerequisites are Git,
-and Java (JDK 8, 11, 17, 21 or 24) on your path.
-The build compiles the code with JDK 25; see
+Install Git and JDK 21. Gradle requires JDK 17 or later to run,
+and Calcite uses JDK 25 for compilation and Javadoc. See
 [the JDK that compiles Calcite]({{ site.baseurl }}/docs/howto.html#the-jdk-that-compiles-calcite).
 
 Create a local copy of the Git repository, `cd` to its root directory,

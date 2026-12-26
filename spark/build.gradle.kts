@@ -50,7 +50,7 @@ dependencies {
         // CalciteSystemProperty.ENABLE_SPARK_ENGINE); these tests exercise
         // the engine deliberately
         systemProperty("calcite.enable.spark", "true")
-        if (JavaVersion.current() >= JavaVersion.VERSION_17) {
+        if (javaVersion.isCompatibleWith(JavaVersion.VERSION_17)) {
             jvmArgs("--add-exports=java.base/sun.nio.ch=ALL-UNNAMED")
         }
     }

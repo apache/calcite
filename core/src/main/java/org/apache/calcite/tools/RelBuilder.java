@@ -1505,7 +1505,7 @@ public class RelBuilder {
    * <p>To add other operands, apply
    * {@link AggCall#distinct()},
    * {@link AggCall#approximate(boolean)},
-   * {@link AggCall#filter(RexNode...)},
+   * {@link AggCall#filter(RexNode)},
    * {@link AggCall#sort},
    * {@link AggCall#as} to the result. */
   public AggCall aggregateCall(SqlAggFunction aggFunction,
@@ -1520,7 +1520,7 @@ public class RelBuilder {
    * <p>To add other operands, apply
    * {@link AggCall#distinct()},
    * {@link AggCall#approximate(boolean)},
-   * {@link AggCall#filter(RexNode...)},
+   * {@link AggCall#filter(RexNode)},
    * {@link AggCall#sort},
    * {@link AggCall#as} to the result. */
   public AggCall aggregateCall(SqlParserPos pos, SqlAggFunction aggFunction,
@@ -1535,7 +1535,7 @@ public class RelBuilder {
    * <p>To add other operands, apply
    * {@link AggCall#distinct()},
    * {@link AggCall#approximate(boolean)},
-   * {@link AggCall#filter(RexNode...)},
+   * {@link AggCall#filter(RexNode)},
    * {@link AggCall#sort},
    * {@link AggCall#as} to the result. */
   public AggCall aggregateCall(SqlParserPos pos, SqlAggFunction aggFunction,
@@ -1550,7 +1550,7 @@ public class RelBuilder {
    * <p>To add other operands, apply
    * {@link AggCall#distinct()},
    * {@link AggCall#approximate(boolean)},
-   * {@link AggCall#filter(RexNode...)},
+   * {@link AggCall#filter(RexNode)},
    * {@link AggCall#sort},
    * {@link AggCall#as} to the result. */
   public AggCall aggregateCall(SqlAggFunction aggFunction,
