@@ -580,7 +580,6 @@ class TopDownRuleDriver implements RuleDriver {
       final RelNode finalPassThroughRel = passThroughRel;
       applyGenerator(null, () ->
           planner.register(finalPassThroughRel, group));
-      rel = passThroughRel;
     }
     boolean unProcess = false;
     final int inputCount = rel.getInputCount();
