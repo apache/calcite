@@ -522,6 +522,8 @@ public enum BuiltInMethod {
       String.class, String.class),
   JSON_EXISTS3(JsonFunctions.StatefulFunction.class, "jsonExists",
       String.class, String.class, SqlJsonExistsErrorBehavior.class),
+  JSON_TABLE_ROWS(JsonFunctions.StatefulFunction.class, "jsonTableRows",
+      String.class, String.class),
   JSON_VALUE(JsonFunctions.StatefulFunction.class, "jsonValue",
       String.class, String.class,
       SqlJsonValueEmptyOrErrorBehavior.class, Object.class,

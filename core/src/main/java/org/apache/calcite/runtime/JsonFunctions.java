@@ -193,6 +193,60 @@ public class JsonFunctions {
       return jsonApiCommonSyntax(cache.getUnchecked(input), pathSpec);
     }
 
+    /** Implements the row pattern of {@code JSON_TABLE}: returns the items
+     * that a path matches in a JSON document, each as a string that contains
+     * JSON, so that the columns of the {@code JSON_TABLE} can be evaluated
+     * against each.
+     *
+     * <p>If the path is definite, such as {@code $.a.b}, it matches at most
+     * one item, which is the value it identifies (and if that value is an
+     * array, the array is one item). If the path is not definite, such as
+     * {@code $.a[*]}, there is an item for each match.
+     *
+     * <p>The result is empty if the document is not valid JSON, if the path
+     * does not match, or if evaluating the path fails. */
+    public List<String> jsonTableRows(String input, String pathSpec) {
+      final JsonValueContext document = cache.getUnchecked(input);
+      if (document.hasException()) {
+        return Collections.emptyList();
+      }
+      final Matcher matcher = JSON_PATH_BASE.matcher(pathSpec);
+      final boolean lax;
+      final String pathStr;
+      if (matcher.matches()) {
+        lax = "lax".equalsIgnoreCase(matcher.group(1));
+        pathStr = castNonNull(matcher.group(2));
+      } else {
+        lax = false;
+        pathStr = pathSpec;
+      }
+      try {
+        final JsonPath path = JsonPath.compile(pathStr);
+        final Configuration.ConfigurationBuilder config =
+            Configuration.builder()
+                .jsonProvider(JSON_PATH_JSON_PROVIDER)
+                .mappingProvider(JSON_PATH_MAPPING_PROVIDER);
+        if (lax) {
+          config.options(Option.SUPPRESS_EXCEPTIONS);
+        }
+        final Object result =
+            JsonPath.parse(document.obj(), config.build()).read(path);
+        if (result == null) {
+          return Collections.emptyList();
+        }
+        if (!path.isDefinite() && result instanceof List) {
+          final List<String> rows = new ArrayList<>();
+          for (Object item : (List<?>) result) {
+            rows.add(jsonize(item));
+          }
+          return Collections.unmodifiableList(rows);
+        }
+        return Collections.singletonList(jsonize(result));
+      } catch (Exception e) {
+        return Collections.emptyList();
+      }
+    }
+
     public @Nullable Boolean jsonExists(String input, String pathSpec) {
       return jsonExists(jsonApiCommonSyntaxWithCache(input, pathSpec));
     }

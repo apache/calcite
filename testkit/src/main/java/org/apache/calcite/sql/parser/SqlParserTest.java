@@ -33,6 +33,7 @@ import org.apache.calcite.sql.SqlSetOption;
 import org.apache.calcite.sql.SqlUnknownLiteral;
 import org.apache.calcite.sql.SqlWriterConfig;
 import org.apache.calcite.sql.dialect.AnsiSqlDialect;
+import org.apache.calcite.sql.dialect.MysqlSqlDialect;
 import org.apache.calcite.sql.dialect.SparkSqlDialect;
 import org.apache.calcite.sql.fun.SqlStdOperatorTable;
 import org.apache.calcite.sql.parser.SqlParser.Config;
@@ -90,6 +91,7 @@ import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.hasToString;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
@@ -335,6 +337,7 @@ public class SqlParserTest {
       "JSON_OBJECTAGG",                                                    "c",
       "JSON_QUERY",                                                        "c",
       "JSON_SCOPE",                                                        "c",
+      "JSON_TABLE",                                                        "c",
       "JSON_VALUE",                                                        "c",
       "KEEP",                                              "2011",
       "KEY",                           "92", "99",
@@ -9951,6 +9954,317 @@ public class SqlParserTest {
         + "returning integer default 10 on empty error on error)")
         .ok("JSON_VALUE('{\"foo\": \"100\"}', 'lax $.foo' "
             + "RETURNING INTEGER DEFAULT 10 ON EMPTY ERROR ON ERROR)");
+  }
+
+  /** Tests the {@code JSON_TABLE} table reference; see
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-2871">[CALCITE-2871]
+   * Implement JSON_TABLE table function</a>. */
+  @Test void testJsonTable() {
+    final String sql = "select * from json_table('{\"a\": 1}', 'lax $'\n"
+        + " columns (a integer path 'lax $.a')) as t";
+    final String expected = "SELECT *\n"
+        + "FROM JSON_TABLE('{\"a\": 1}', 'lax $' "
+        + "COLUMNS (`A` INTEGER PATH 'lax $.a')) AS `T`";
+    sql(sql).ok(expected);
+
+    // The alias, and a column alias list, are parsed like those of any other
+    // table reference; the alias is optional.
+    sql("select * from json_table('{}', '$' columns (a integer))")
+        .ok("SELECT *\n"
+            + "FROM JSON_TABLE('{}', '$' COLUMNS (`A` INTEGER))");
+    sql("select * from json_table('{}', '$' columns (a integer)) as t (x)")
+        .ok("SELECT *\n"
+            + "FROM JSON_TABLE('{}', '$' COLUMNS (`A` INTEGER)) AS `T` (`X`)");
+  }
+
+  /** Tests that the first argument of {@code JSON_TABLE} can refer to a table
+   * that appears earlier in the FROM clause. */
+  @Test void testJsonTableLateral() {
+    final String sql = "select b.id, jt.name\n"
+        + "from bookclub as b,\n"
+        + " json_table(b.jcol, 'lax $' columns (name varchar(30))) as jt";
+    final String expected = "SELECT `B`.`ID`, `JT`.`NAME`\n"
+        + "FROM `BOOKCLUB` AS `B`,\n"
+        + "JSON_TABLE(`B`.`JCOL`, 'lax $' "
+        + "COLUMNS (`NAME` VARCHAR(30))) AS `JT`";
+    sql(sql).ok(expected);
+  }
+
+  /** Tests the four kinds of column of {@code JSON_TABLE}. */
+  @Test void testJsonTableColumns() {
+    // Ordinality, regular (with and without PATH), EXISTS, NESTED.
+    final String sql = "select * from json_table('{}', 'lax $'\n"
+        + " columns (\n"
+        + "  n for ordinality,\n"
+        + "  a integer path 'lax $.a',\n"
+        + "  b varchar(10),\n"
+        + "  c boolean exists path 'lax $.c',\n"
+        + "  d boolean exists,\n"
+        + "  nested path 'lax $.e[*]' columns (\n"
+        + "   f integer path 'lax $.f',\n"
+        + "   nested 'lax $.g[*]' columns (h integer path 'lax $.h')))) as t";
+    final String expected = "SELECT *\n"
+        + "FROM JSON_TABLE('{}', 'lax $' COLUMNS ("
+        + "`N` FOR ORDINALITY, "
+        + "`A` INTEGER PATH 'lax $.a', "
+        + "`B` VARCHAR(10), "
+        + "`C` BOOLEAN EXISTS PATH 'lax $.c', "
+        + "`D` BOOLEAN EXISTS, "
+        + "NESTED PATH 'lax $.e[*]' COLUMNS ("
+        + "`F` INTEGER PATH 'lax $.f', "
+        + "NESTED PATH 'lax $.g[*]' COLUMNS (`H` INTEGER PATH 'lax $.h')))) "
+        + "AS `T`";
+    sql(sql).ok(expected);
+  }
+
+  /** Tests the ON EMPTY and ON ERROR behaviors of {@code JSON_TABLE}
+   * columns. The behaviors that were written are preserved; the defaults
+   * are not filled in. */
+  @Test void testJsonTableBehaviors() {
+    final String sql = "select * from json_table('{}', '$' columns (\n"
+        + " a integer path '$.a' default 10 on empty error on error,\n"
+        + " b integer path '$.b' null on empty,\n"
+        + " c integer path '$.c' error on error,\n"
+        + " d boolean exists path '$.d' unknown on error,\n"
+        + " e boolean exists path '$.e' error on error)) as t";
+    final String expected = "SELECT *\n"
+        + "FROM JSON_TABLE('{}', '$' COLUMNS ("
+        + "`A` INTEGER PATH '$.a' DEFAULT 10 ON EMPTY ERROR ON ERROR, "
+        + "`B` INTEGER PATH '$.b' NULL ON EMPTY, "
+        + "`C` INTEGER PATH '$.c' ERROR ON ERROR, "
+        + "`D` BOOLEAN EXISTS PATH '$.d' UNKNOWN ON ERROR, "
+        + "`E` BOOLEAN EXISTS PATH '$.e' ERROR ON ERROR)) AS `T`";
+    sql(sql).ok(expected);
+  }
+
+  /** NESTED is a non-reserved keyword, so it can be used as a column name,
+   * including as the name of a column in a JSON_TABLE. */
+  @Test void testJsonTableNestedAsIdentifier() {
+    sql("select * from json_table('{}', '$' columns (nested integer path '$.n'))")
+        .ok("SELECT *\n"
+            + "FROM JSON_TABLE('{}', '$' COLUMNS (`NESTED` INTEGER PATH '$.n'))");
+    sql("select nested from t")
+        .ok("SELECT `NESTED`\n"
+            + "FROM `T`");
+  }
+
+  /** Tests the parts of the {@code JSON_TABLE} syntax that are not supported:
+   * the PLAN clause, the PASSING clause, and a path that is not a string
+   * literal. */
+  @Test void testJsonTableUnsupported() {
+    sql("select * from json_table('{}', '$' columns (a integer) ^plan^ default (inner))")
+        .fails("The PLAN clause of JSON_TABLE is not supported");
+    sql("select * from json_table('{}', '$' ^passing^ 1 as x columns (a integer))")
+        .fails("(?s).*Encountered \"passing\" at .*");
+    sql("select * from json_table('{}', ^p^ columns (a integer))")
+        .fails("(?s).*Encountered \"p\" at .*");
+    // At least one column is required.
+    sql("select * from json_table('{}', '$' columns (^)^)")
+        .fails("(?s).*Encountered \"\\)\" at .*");
+  }
+
+  /** Tests that {@code JSON_TABLE} can be converted to MySQL syntax, in
+   * which a path has no mode and must be present, and the default of an
+   * {@code ON EMPTY} or {@code ON ERROR} clause is a JSON string. */
+  @Test void testJsonTableMysql() {
+    final SqlParserFixture f = fixture().withDialect(MysqlSqlDialect.DEFAULT);
+
+    // The example from CALCITE-2871: the modes are removed.
+    f.sql("select bookclub.id, jt.name, jt.type, jt.number\n"
+        + "from bookclub,\n"
+        + " json_table(bookclub.jcol, 'lax $' columns (\n"
+        + "  name varchar(30) path 'lax $.Name',\n"
+        + "  nested path 'lax $.phoneNumber[*]' columns (\n"
+        + "   type varchar(10) path 'lax $.type',\n"
+        + "   number char(12) path 'lax $.number'))) as jt")
+        .ok("SELECT `bookclub`.`id`, `jt`.`name`, `jt`.`type`, `jt`.`number`\n"
+            + "FROM `bookclub`,\n"
+            + "JSON_TABLE(`bookclub`.`jcol`, '$' COLUMNS ("
+            + "`name` VARCHAR(30) PATH '$.Name', "
+            + "NESTED PATH '$.phoneNumber[*]' COLUMNS ("
+            + "`type` VARCHAR(10) PATH '$.type', "
+            + "`number` CHAR(12) PATH '$.number'))) AS `jt`");
+
+    // The mode is optional, and may be in upper case or have no space.
+    f.sql("select * from json_table(j, '$' columns (a int path 'LAX$.a')) as t")
+        .ok("SELECT *\n"
+            + "FROM JSON_TABLE(`j`, '$' COLUMNS (`a` INTEGER PATH '$.a')) AS `t`");
+
+    // MySQL requires a path, so the default path is written. A name that is
+    // not a simple identifier is quoted.
+    f.sql("select * from json_table(j, '$' columns (\n"
+        + " a int,\n"
+        + " `a b` int,\n"
+        + " `a\"b` int,\n"
+        + " c int exists,\n"
+        + " n for ordinality)) as t")
+        .ok("SELECT *\n"
+            + "FROM JSON_TABLE(`j`, '$' COLUMNS ("
+            + "`a` INTEGER PATH '$.a', "
+            + "`a b` INTEGER PATH '$.\"a b\"', "
+            + "`a\"b` INTEGER PATH '$.\"a\\\\\"b\"', "
+            + "`c` INTEGER EXISTS PATH '$.c', "
+            + "`n` FOR ORDINALITY)) AS `t`");
+
+    // ON EMPTY is written before ON ERROR, and NULL and ERROR are unchanged.
+    f.sql("select * from json_table(j, '$' columns (\n"
+        + " a int path '$.a' error on error null on empty,\n"
+        + " b int path '$.b' error on error,\n"
+        + " c int path '$.c' error on empty)) as t")
+        .ok("SELECT *\n"
+            + "FROM JSON_TABLE(`j`, '$' COLUMNS ("
+            + "`a` INTEGER PATH '$.a' NULL ON EMPTY ERROR ON ERROR, "
+            + "`b` INTEGER PATH '$.b' ERROR ON ERROR, "
+            + "`c` INTEGER PATH '$.c' ERROR ON EMPTY)) AS `t`");
+
+    // The default is a JSON string, so a literal is converted to JSON.
+    f.sql("select * from json_table(j, '$' columns (\n"
+        + " a int path '$.a' default 10 on empty default -1.5 on error,\n"
+        + " b boolean path '$.b' default true on empty,\n"
+        + " c varchar(10) path '$.c' default 'x' on error,\n"
+        + " d varchar(10) path '$.d' default 'a\"b\\c' on empty)) as t")
+        .ok("SELECT *\n"
+            + "FROM JSON_TABLE(`j`, '$' COLUMNS ("
+            + "`a` INTEGER PATH '$.a' DEFAULT '10' ON EMPTY "
+            + "DEFAULT '-1.5' ON ERROR, "
+            + "`b` BOOLEAN PATH '$.b' DEFAULT 'true' ON EMPTY, "
+            + "`c` VARCHAR(10) PATH '$.c' DEFAULT '\"x\"' ON ERROR, "
+            + "`d` VARCHAR(10) PATH '$.d' "
+            // The value is a"b\c; the JSON string is "a\"b\\c"; and each
+            // backslash in it is doubled again in a MySQL string literal.
+            + "DEFAULT '\"a\\\\\"b\\\\\\\\c\"' ON EMPTY)) AS `t`");
+  }
+
+  /** Tests that the names of the columns of a {@code JSON_TABLE}, and the
+   * default paths that are derived from them, are written as they are in the
+   * query. This is what the MySQL dialect does for all identifiers: it says
+   * that unquoted identifiers keep their case, and parses accordingly. */
+  @Test void testJsonTableMysqlCase() {
+    final SqlParserFixture f = fixture().withDialect(MysqlSqlDialect.DEFAULT);
+    f.sql("select * from json_table(j, '$' columns (\n"
+        + " Name int, `Odd Name` int, N for ordinality)) as t")
+        .ok("SELECT *\n"
+            + "FROM JSON_TABLE(`j`, '$' COLUMNS ("
+            + "`Name` INTEGER PATH '$.Name', "
+            + "`Odd Name` INTEGER PATH '$.\"Odd Name\"', "
+            + "`N` FOR ORDINALITY)) AS `t`");
+  }
+
+  /** Tests that an alias is generated for a {@code JSON_TABLE} that does not
+   * have one, because MySQL requires it. */
+  @Test void testJsonTableMysqlAlias() {
+    final SqlParserFixture f = fixture().withDialect(MysqlSqlDialect.DEFAULT);
+    final String jt = "JSON_TABLE(`j`, '$' COLUMNS (`a` INTEGER PATH '$.a'))";
+
+    // The alias is named after the position of the JSON_TABLE.
+    f.sql("select * from json_table(j, '$' columns (a int))")
+        .ok("SELECT *\n"
+            + "FROM " + jt + " AS `json_table_1_15`");
+
+    // Each JSON_TABLE has its own alias, in any kind of join.
+    f.sql("select * from t,\n"
+        + " json_table(t.j, '$' columns (a int)),\n"
+        + " json_table(t.k, '$' columns (b int))")
+        .ok("SELECT *\n"
+            + "FROM `t`,\n"
+            + "JSON_TABLE(`t`.`j`, '$' COLUMNS (`a` INTEGER PATH '$.a'))"
+            + " AS `json_table_2_2`,\n"
+            + "JSON_TABLE(`t`.`k`, '$' COLUMNS (`b` INTEGER PATH '$.b'))"
+            + " AS `json_table_3_2`");
+    f.sql("select * from t left join json_table(t.j, '$' columns (a int))"
+        + " on true")
+        .ok("SELECT *\n"
+            + "FROM `t`\n"
+            + "LEFT JOIN JSON_TABLE(`t`.`j`, '$' COLUMNS (`a` INTEGER PATH '$.a'))"
+            + " AS `json_table_1_27` ON TRUE");
+
+    // If there is an alias, it is not changed, and no other is written.
+    f.sql("select * from json_table(j, '$' columns (a int)) as t")
+        .ok("SELECT *\n"
+            + "FROM " + jt + " AS `t`");
+
+    // MySQL does not allow a list of column aliases for a JSON_TABLE (see
+    // testJsonTableMysqlUnsupported), but it is not an error for other tables.
+    f.sql("select * from t as a (x)")
+        .ok("SELECT *\n"
+            + "FROM `t` AS `a` (`x`)");
+  }
+
+  /** Tests that {@code JSON_TABLE} is not converted to MySQL syntax if MySQL
+   * cannot represent it, because that would change its meaning. */
+  @Test void testJsonTableMysqlUnsupported() {
+    // MySQL does not have strict paths.
+    checkJsonTableMysqlUnsupported(
+        "select * from json_table(j, 'strict $' columns (a int)) as t",
+        "does not support strict JSON paths, such as 'strict $'");
+    checkJsonTableMysqlUnsupported(
+        "select * from json_table(j, '$' columns (a int path 'strict $.a')) "
+            + "as t",
+        "does not support strict JSON paths, such as 'strict $.a'");
+    checkJsonTableMysqlUnsupported(
+        "select * from json_table(j, '$' columns ("
+            + "nested path ' Strict $.b' columns (a int))) as t",
+        "does not support strict JSON paths");
+
+    // MySQL does not have ON ERROR for EXISTS columns.
+    checkJsonTableMysqlUnsupported(
+        "select * from json_table(j, '$' columns ("
+            + "a int exists path '$.a' false on error)) as t",
+        "does not support an ON ERROR clause for an EXISTS column");
+
+    // MySQL can only have a JSON string as a default.
+    checkJsonTableMysqlUnsupported(
+        "select * from json_table(j, '$' columns ("
+            + "a int path '$.a' default 1 + 2 on empty)) as t",
+        "does not support a default value of JSON_TABLE that is not a "
+            + "literal");
+    checkJsonTableMysqlUnsupported(
+        "select * from json_table(j, '$' columns ("
+            + "a date path '$.a' default date '2020-01-01' on empty)) as t",
+        "does not support a default value of JSON_TABLE that is not a "
+            + "literal");
+
+    // MySQL does not allow a list of column aliases for a JSON_TABLE (the
+    // names can be changed in the COLUMNS clause); the query is valid in
+    // standard SQL, so it is not rejected until it is converted to MySQL.
+    checkJsonTableMysqlUnsupported(
+        "select * from json_table(j, '$' columns (a int)) as t (x)",
+        "does not support a list of column aliases for a JSON_TABLE, such as "
+            + "'AS t (...)'");
+
+    // MySQL requires a length for VARCHAR; anything else is OK.
+    checkJsonTableMysqlUnsupported(
+        "select * from json_table(j, '$' columns (a int, b varchar)) as t",
+        "does not support a VARCHAR column of JSON_TABLE that does not have "
+            + "a length, such as 'b'");
+    checkJsonTableMysqlUnsupported(
+        "select * from json_table(j, '$' columns ("
+            + "nested path '$.n' columns (c character varying exists))) as t",
+        "does not support a VARCHAR column of JSON_TABLE that does not have "
+            + "a length, such as 'c'");
+    final SqlParserFixture f = fixture().withDialect(MysqlSqlDialect.DEFAULT);
+    f.sql("select * from json_table(j, '$' columns (a varchar(5), b char, "
+        + "c char(3), d decimal(5, 2), e double)) as t")
+        .ok("SELECT *\n"
+            + "FROM JSON_TABLE(`j`, '$' COLUMNS ("
+            + "`a` VARCHAR(5) PATH '$.a', `b` CHAR PATH '$.b', "
+            + "`c` CHAR(3) PATH '$.c', `d` DECIMAL(5, 2) PATH '$.d', "
+            + "`e` DOUBLE PATH '$.e')) AS `t`");
+  }
+
+  private void checkJsonTableMysqlUnsupported(String sql, String message) {
+    final SqlParser.Config config =
+        MysqlSqlDialect.DEFAULT.configureParser(SqlParser.config());
+    final SqlNode node;
+    try {
+      node = SqlParser.create(sql, config).parseQuery();
+    } catch (SqlParseException e) {
+      throw new RuntimeException(e);
+    }
+    final UnsupportedOperationException e =
+        assertThrows(UnsupportedOperationException.class,
+            () -> node.toSqlString(MysqlSqlDialect.DEFAULT));
+    assertThat(e.getMessage(), containsString(message));
   }
 
   @Test void testJsonQuery() {

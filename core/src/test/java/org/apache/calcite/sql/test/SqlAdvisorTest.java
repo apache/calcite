@@ -79,6 +79,7 @@ class SqlAdvisorTest extends SqlValidatorTestCase {
   protected static final List<String> FROM_KEYWORDS =
       Arrays.asList(
           "KEYWORD(()",
+          "KEYWORD(JSON_TABLE)",
           "KEYWORD(LATERAL)",
           "KEYWORD(TABLE)",
           "KEYWORD(UNNEST)");

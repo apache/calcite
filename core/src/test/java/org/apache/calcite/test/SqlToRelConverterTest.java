@@ -5900,6 +5900,62 @@ class SqlToRelConverterTest extends SqlToRelTestBase {
     sql(sql).ok();
   }
 
+  /** Tests that a {@code JSON_TABLE} is expanded into an unnested array of
+   * rows, and an expression for each column; see
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-2871">[CALCITE-2871]
+   * Implement JSON_TABLE table function</a>. */
+  @Test void testJsonTable() {
+    final String sql = "select *\n"
+        + "from json_table('[{\"a\": 1}]', '$[*]' columns (\n"
+        + "  n for ordinality,\n"
+        + "  a integer path '$.a' default 5 on empty,\n"
+        + "  b varchar(5),\n"
+        + "  c boolean exists path '$.c',\n"
+        + "  d integer exists path 'strict $.d' false on error)) as t";
+    sql(sql).ok();
+  }
+
+  /** Tests that each {@code NESTED PATH} clause is an outer, pass-through
+   * unnest of the rows of the level above. */
+  @Test void testJsonTableNested() {
+    final String sql = "select *\n"
+        + "from json_table('[]', '$[*]' columns (\n"
+        + "  a integer path '$.a',\n"
+        + "  nested path '$.b[*]' columns (\n"
+        + "    b integer path '$.b',\n"
+        + "    nested path '$.c[*]' columns (\n"
+        + "      c integer path '$'))))";
+    sql(sql).ok();
+  }
+
+  /** Tests that a {@code JSON_TABLE} can refer to a table on its left; the
+   * reference is a correlation variable. */
+  @Test void testJsonTableLateral() {
+    final String sql = "select dept.deptno, t.a\n"
+        + "from dept, json_table(dept.name, '$' columns (a integer)) as t";
+    sql(sql).ok();
+  }
+
+  /** Tests that the second {@code NESTED PATH} at one level is rejected. */
+  @Test void testJsonTableSiblingNestedPaths() {
+    final String sql = "select *\n"
+        + "from json_table('{}', '$' columns (\n"
+        + "  nested path '$.a' columns (x integer),\n"
+        + "  nested path '$.b' columns (y integer)))";
+    sql(sql).throws_("JSON_TABLE with more than one NESTED PATH clause at the "
+        + "same level is not supported");
+  }
+
+  /** Tests that an EXISTS column of a type that cannot hold the result is
+   * rejected. */
+  @Test void testJsonTableExistsType() {
+    final String sql = "select *\n"
+        + "from json_table('{}', '$' columns (\n"
+        + "  a varchar(5) exists))";
+    sql(sql).throws_("JSON_TABLE does not support an EXISTS column 'A' of type "
+        + "'VARCHAR(5)'");
+  }
+
   @Test void testPivot() {
     final String sql = "SELECT *\n"
         + "FROM (SELECT mgr, deptno, job, sal FROM emp)\n"

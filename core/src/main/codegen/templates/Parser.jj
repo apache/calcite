@@ -72,6 +72,8 @@ import org.apache.calcite.sql.SqlJsonExistsErrorBehavior;
 import org.apache.calcite.sql.SqlJsonEmptyOrError;
 import org.apache.calcite.sql.SqlJsonQueryEmptyOrErrorBehavior;
 import org.apache.calcite.sql.SqlJsonQueryWrapperBehavior;
+import org.apache.calcite.sql.SqlJsonTable;
+import org.apache.calcite.sql.SqlJsonTableColumn;
 import org.apache.calcite.sql.SqlJsonValueEmptyOrErrorBehavior;
 import org.apache.calcite.sql.SqlJsonValueReturning;
 import org.apache.calcite.sql.SqlKind;
@@ -2686,6 +2688,9 @@ SqlNode TableRef3(ExprContext exprContext, boolean lateral) :
             tableRef = unnestOp.createCall(s.end(this), (List<SqlNode>) args);
         }
     |
+        LOOKAHEAD(2)
+        tableRef = JsonTable()
+    |
         [ <LATERAL> { lateral = true; } ]
         tableRef = TableFunctionCall()
         tableRef = addLateral(tableRef, lateral)
@@ -2884,6 +2889,137 @@ SqlNode ImplicitTableFunctionCallArgs(SqlIdentifier name) :
         return SqlStdOperatorTable.COLLECTION_TABLE.createCall(pos,
             call);
     }
+}
+
+/**
+ * Parses a JSON_TABLE table reference:
+ *
+ * <blockquote><pre>
+ * JSON_TABLE(jsonValue, 'rowPath' COLUMNS (column, ...))
+ * </pre></blockquote>
+ *
+ * <p>The alias is not parsed here; as for any other table reference, it is
+ * parsed by the caller.
+ *
+ * <p>Differences from the common syntax of JSON_VALUE, JSON_QUERY and
+ * JSON_EXISTS (see {@link #JsonApiCommonSyntax()}): the path must be a
+ * string literal, and the PASSING clause is rejected rather than being
+ * parsed and ignored, because ignoring it would change the meaning of a
+ * query that is converted back to SQL.
+ *
+ * <p>The PLAN clause (features T824 and T838 of the SQL standard) and the
+ * table-level ON ERROR clause are not supported.
+ */
+SqlNode JsonTable() :
+{
+    final Span s;
+    final SqlNode jsonValue;
+    final SqlNode rowPath;
+    final SqlNodeList columns;
+}
+{
+    <JSON_TABLE> { s = span(); } <LPAREN>
+    jsonValue = Expression(ExprContext.ACCEPT_NON_QUERY)
+    <COMMA>
+    rowPath = JsonPathSpec()
+    columns = JsonTableColumns()
+    [
+        <PLAN> {
+            throw SqlUtil.newContextException(getPos(),
+                RESOURCE.jsonTablePlanNotSupported());
+        }
+    ]
+    <RPAREN> {
+        return new SqlJsonTable(s.end(this), jsonValue, rowPath, columns);
+    }
+}
+
+/** Parses the COLUMNS clause of a JSON_TABLE or a NESTED PATH:
+ * {@code COLUMNS (column, ...)}. */
+SqlNodeList JsonTableColumns() :
+{
+    final Span s;
+    final List<SqlNode> columns = new ArrayList<SqlNode>();
+    SqlNode column;
+}
+{
+    <COLUMNS> { s = span(); } <LPAREN>
+    column = JsonTableColumn() { columns.add(column); }
+    (
+        <COMMA> column = JsonTableColumn() { columns.add(column); }
+    )*
+    <RPAREN> {
+        return new SqlNodeList(columns, s.end(this));
+    }
+}
+
+/** Parses a column definition of a JSON_TABLE:
+ *
+ * <blockquote><pre>
+ * name FOR ORDINALITY
+ * name type [ PATH 'path' ] [ behavior ON EMPTY ] [ behavior ON ERROR ]
+ * name type EXISTS [ PATH 'path' ] [ existsBehavior ON ERROR ]
+ * NESTED [ PATH ] 'path' COLUMNS (column, ...)
+ * </pre></blockquote>
+ *
+ * <p>NESTED is a non-reserved keyword, so a column may be called "nested";
+ * the lookahead distinguishes "NESTED PATH 'p' ..." and "NESTED 'p' ..."
+ * from "nested INTEGER ...".
+ */
+SqlNode JsonTableColumn() :
+{
+    Span s;
+    final SqlIdentifier name;
+    final SqlDataTypeSpec dataType;
+    SqlNode path = null;
+    final List<SqlNode> behaviors = new ArrayList<SqlNode>();
+    List<SqlNode> behavior;
+    SqlJsonExistsErrorBehavior existsBehavior;
+    final SqlNodeList nestedColumns;
+}
+{
+    (
+        LOOKAHEAD(<NESTED> ( <PATH> | JsonPathSpec() ))
+        <NESTED> { s = span(); }
+        [ <PATH> ]
+        path = JsonPathSpec()
+        nestedColumns = JsonTableColumns() {
+            return SqlJsonTableColumn.nested(s.end(this), path, nestedColumns);
+        }
+    |
+        name = SimpleIdentifier() { s = span(); }
+        (
+            <FOR> <ORDINALITY> {
+                return SqlJsonTableColumn.ordinality(s.end(this), name);
+            }
+        |
+            dataType = DataType()
+            (
+                <EXISTS>
+                [ <PATH> path = JsonPathSpec() ]
+                [
+                    existsBehavior = JsonExistsErrorBehavior()
+                    <ON> <ERROR> {
+                        behaviors.add(existsBehavior.symbol(getPos()));
+                        behaviors.add(SqlJsonEmptyOrError.ERROR.symbol(getPos()));
+                    }
+                ] {
+                    return SqlJsonTableColumn.exists(s.end(this), name, dataType,
+                        path, new SqlNodeList(behaviors, s.end(this)));
+                }
+            |
+                [ <PATH> path = JsonPathSpec() ]
+                (
+                    behavior = JsonValueEmptyOrErrorBehavior() {
+                        behaviors.addAll(behavior);
+                    }
+                )* {
+                    return SqlJsonTableColumn.regular(s.end(this), name, dataType,
+                        path, new SqlNodeList(behaviors, s.end(this)));
+                }
+            )
+        )
+    )
 }
 
 SqlNode TableFunctionCall() :
@@ -9060,6 +9196,7 @@ SqlPostfixOperator PostfixRowOperator() :
 |   < COLLATION_SCHEMA: "COLLATION_SCHEMA" >
 |   < COLLECT: "COLLECT" >
 |   < COLUMN: "COLUMN" >
+|   < COLUMNS: "COLUMNS" >
 |   < COLUMN_NAME: "COLUMN_NAME" >
 |   < COMMAND_FUNCTION: "COMMAND_FUNCTION" >
 |   < COMMAND_FUNCTION_CODE: "COMMAND_FUNCTION_CODE" >
@@ -9268,6 +9405,7 @@ SqlPostfixOperator PostfixRowOperator() :
 |   < JSON_QUERY: "JSON_QUERY" >
 |   < JSON_SCOPE: "JSON_SCOPE" >
 |   < JSON_VALUE: "JSON_VALUE" >
+|   < JSON_TABLE: "JSON_TABLE" >
 |   < K: "K" >
 |   < KEY: "KEY" >
 |   < KEY_MEMBER: "KEY_MEMBER" >
@@ -9335,6 +9473,7 @@ SqlPostfixOperator PostfixRowOperator() :
 |   < NATURAL: "NATURAL" >
 |   < NCHAR: "NCHAR" >
 |   < NCLOB: "NCLOB" >
+|   < NESTED: "NESTED" >
 |   < NESTING: "NESTING" >
 |   < NEW: "NEW" >
 |   < NEXT: "NEXT" >
