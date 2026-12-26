@@ -9951,6 +9951,54 @@ public class SqlOperatorTest {
         false);
   }
 
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8093">[CALCITE-8093]
+   * MAP functions throw NullPointerException when an argument is a NULL
+   * literal</a>. */
+  @Test void testMapFunctionsWithNullLiteral() {
+    final SqlOperatorFixture f = fixture().withLibrary(SqlLibrary.SPARK);
+    f.checkNull("map_keys(null)");
+    f.checkType("map_keys(null)", "NULL ARRAY");
+    f.checkNull("map_values(null)");
+    f.checkType("map_values(null)", "NULL ARRAY");
+    f.checkNull("map_entries(null)");
+    f.checkType("map_entries(null)", "RecordType(NULL f0, NULL f1) NOT NULL ARRAY");
+    f.checkNull("map_from_arrays(null, array[1])");
+    f.checkType("map_from_arrays(null, array[1])",
+        "(NULL, INTEGER NOT NULL) MAP");
+    f.checkNull("map_from_arrays(array['a'], null)");
+    f.checkType("map_from_arrays(array['a'], null)",
+        "(CHAR(1) NOT NULL, NULL) MAP");
+    f.checkNull("map_from_arrays(null, null)");
+    f.checkType("map_from_arrays(null, null)", "(NULL, NULL) MAP");
+    // The result is a map, so other functions accept it
+    f.checkNull("map_keys(map_from_arrays(null, array[1]))");
+    f.checkNull("map_contains_key(map_from_arrays(array['a'], null), 'a')");
+
+    // A NULL with a type
+    f.checkNull("map_keys(cast(null as map<int, varchar>))");
+    f.checkType("map_keys(cast(null as map<int, varchar>))",
+        "INTEGER NOT NULL ARRAY");
+    f.checkNull("map_values(cast(null as map<int, varchar>))");
+    f.checkNull("map_entries(cast(null as map<int, varchar>))");
+
+    // As in Spark, these functions need the type of the map or of the entries
+    f.checkFails("^map_contains_key(null, 'a')^",
+        "Cannot apply 'MAP_CONTAINS_KEY' to arguments of type "
+            + "'MAP_CONTAINS_KEY\\(<NULL>, <CHAR\\(1\\)>\\)'\\. .*",
+        false);
+    f.checkFails("^map_contains_key(null, null)^",
+        "Cannot apply 'MAP_CONTAINS_KEY' to arguments of type "
+            + "'MAP_CONTAINS_KEY\\(<NULL>, <NULL>\\)'\\. .*",
+        false);
+    f.checkNull("map_contains_key(map['a', 1], null)");
+    f.checkFails("^map_from_entries(null)^",
+        "Cannot apply 'MAP_FROM_ENTRIES' to arguments of type "
+            + "'MAP_FROM_ENTRIES\\(<NULL>\\)'\\. Supported form\\(s\\): "
+            + "'MAP_FROM_ENTRIES\\(<ARRAY<ROW\\(TWO FIELDS\\)>>\\)'",
+        false);
+  }
+
   /** Tests {@code STR_TO_MAP} function from Spark. */
   @Test void testStrToMapFunc() {
     final SqlOperatorFixture f0 = fixture();
