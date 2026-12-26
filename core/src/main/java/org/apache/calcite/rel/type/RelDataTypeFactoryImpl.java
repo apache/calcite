@@ -72,6 +72,11 @@ public abstract class RelDataTypeFactoryImpl implements RelDataTypeFactory {
 
   /**
    * Global cache for RelDataType.
+   *
+   * <p>Factories with different type systems share this cache, and it returns
+   * the same object for all types that are equal. Therefore the digest of a type
+   * must contain each property that depends on the type system, such as a default
+   * precision.
    */
   private static final Interner<RelDataType> DATATYPE_CACHE =
       Interners.newWeakInterner();
