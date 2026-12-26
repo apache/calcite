@@ -241,6 +241,71 @@ class ServerTest {
     }
   }
 
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7690">[CALCITE-7690]
+   * DELETE on a single-column table fails with "Cannot cast java.lang.Object to
+   * int"</a>. */
+  @Test void testDeleteSingleColumn() throws Exception {
+    // The Java type of these columns is primitive.
+    checkDeleteSingleColumn("smallint not null", "1", "2");
+    checkDeleteSingleColumn("int not null", "1", "2");
+    checkDeleteSingleColumn("bigint not null", "1", "2");
+    checkDeleteSingleColumn("real not null", "1.5", "2.5");
+    checkDeleteSingleColumn("double not null", "1.5", "2.5");
+    checkDeleteSingleColumn("date not null", "date '2020-01-01'",
+        "date '2020-01-02'");
+    checkDeleteSingleColumn("timestamp not null",
+        "timestamp '2020-01-01 00:00:00'", "timestamp '2020-01-02 00:00:00'");
+
+    // The Java type of these columns is a class.
+    checkDeleteSingleColumn("int", "1", "2");
+    checkDeleteSingleColumn("decimal(5, 2) not null", "1.50", "2.50");
+    checkDeleteSingleColumn("varchar(5) not null", "'a'", "'b'");
+    checkDeleteSingleColumn("map<int, int> not null", "map[1, 2]", "map[3, 4]");
+  }
+
+  /** Checks DELETE on a table that has one column of type {@code type} and the
+   * rows {@code value}, {@code value}, {@code other}. */
+  private static void checkDeleteSingleColumn(String type, String value,
+      String other) throws SQLException {
+    try (Connection c = connect();
+         Statement s = c.createStatement()) {
+      s.execute("create table t (i " + type + ")");
+      s.executeUpdate("insert into t values (" + value + "), (" + value + "), ("
+          + other + ")");
+
+      // Deletes both copies of "value", and keeps "other".
+      assertThat(type, s.executeUpdate("delete from t where i = " + value), is(2));
+      try (ResultSet r =
+               s.executeQuery("select count(*), count(*) filter (where i = "
+                   + other + ") from t")) {
+        assertThat(type, r.next(), is(true));
+        assertThat(type, r.getInt(1), is(1));
+        assertThat(type, r.getInt(2), is(1));
+      }
+
+      // No row matches.
+      assertThat(type, s.executeUpdate("delete from t where i = " + value), is(0));
+
+      // Deletes the last row.
+      assertThat(type, s.executeUpdate("delete from t"), is(1));
+    }
+  }
+
+  @Test void testDeleteSingleColumnNull() throws Exception {
+    try (Connection c = connect();
+         Statement s = c.createStatement()) {
+      s.execute("create table t (i int)");
+      s.executeUpdate("insert into t values (1), (cast(null as int))");
+      assertThat(s.executeUpdate("delete from t where i is null"), is(1));
+      try (ResultSet r = s.executeQuery("select i from t")) {
+        assertThat(r.next(), is(true));
+        assertThat(r.getInt(1), is(1));
+        assertThat(r.next(), is(false));
+      }
+    }
+  }
+
   @Test void testDeleteDuplicateRows() throws Exception {
     try (Connection c = connect();
          Statement s = c.createStatement()) {
