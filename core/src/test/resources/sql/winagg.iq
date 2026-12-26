@@ -1836,4 +1836,23 @@ from emp where deptno = 10;
 
 !set hep-rules original
 
+# [CALCITE-8081] Validator does not detect an aggregate nested in LAG, LEAD,
+# FIRST_VALUE, LAST_VALUE or NTH_VALUE
+# Result validated with PostgreSQL 16.
+with t(x) as (values (1), (2), (3))
+select first_value(sum(x)) over () as f,
+  last_value(sum(x)) over () as l,
+  nth_value(sum(x), 1) over () as n,
+  lag(sum(x)) over () as g,
+  lead(sum(x), 1, 7) over () as d
+from t;
++---+---+---+---+---+
+| F | L | N | G | D |
++---+---+---+---+---+
+| 6 | 6 | 6 |   | 7 |
++---+---+---+---+---+
+(1 row)
+
+!ok
+
 # End winagg.iq
