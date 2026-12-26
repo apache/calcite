@@ -12062,6 +12062,7 @@ select dname from dept as d where exists (
 !ok
 
 # [CALCITE-8088] Correlated sub-query in HAVING fails if it is not the first sub-query
+# Result validated with Spark 4.2.1 and DuckDB 2.0.1.
 select deptno from emp group by deptno
 having count(*) > (select count(*) from dept)
   and exists (select 1 from dept
@@ -12076,6 +12077,7 @@ having count(*) > (select count(*) from dept)
 !ok
 
 # Both sub-queries are correlated.
+# Result validated with Spark 4.2.1 and DuckDB 2.0.1.
 select deptno from emp group by deptno
 having exists (select 1 from dept where dept.deptno = emp.deptno)
   and exists (select 1 from dept
@@ -12090,6 +12092,7 @@ having exists (select 1 from dept where dept.deptno = emp.deptno)
 !ok
 
 # Scalar, IN and EXISTS sub-queries, under AND and OR.
+# Result validated with Spark 4.2.1 and DuckDB 2.0.1.
 select deptno from emp group by deptno
 having count(*) > (select count(*) from dept)
   and (deptno in (select deptno from dept
@@ -12109,6 +12112,7 @@ order by deptno;
 
 # The sub-queries use different keys, and the SELECT list also has a
 # correlated sub-query.
+# Result validated with DuckDB 2.0.1.
 select job, deptno,
   (select dname from dept where dept.deptno = emp.deptno) as dname
 from emp group by job, deptno
@@ -12125,6 +12129,8 @@ having exists (select 1 from dept
 !ok
 
 # UNIQUE sub-query
+# Result validated with Spark 4.2.1 and DuckDB 2.0.1, using COUNT(*) <= 1
+# instead of UNIQUE.
 select deptno from emp group by deptno
 having count(*) > (select count(*) from dept)
   and unique (select 1 from dept where dept.deptno = emp.deptno)
