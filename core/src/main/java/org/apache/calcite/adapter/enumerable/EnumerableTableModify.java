@@ -311,12 +311,11 @@ public class EnumerableTableModify extends TableModify
                     sourceRow)));
 
     // Build sink key extractor by reading table fields from each sink row.
-    final ParameterExpression sinkRow = Expressions.parameter(Object.class, "sinkRow");
-    final Expression typedSinkRow =
-        Expressions.convert_(sinkRow, tablePhysType.getJavaRowType());
+    final ParameterExpression sinkRow =
+        Expressions.parameter(tablePhysType.getJavaRowType(), "sinkRow");
     final List<Expression> sinkValues = new ArrayList<>(fieldCount);
     for (int i = 0; i < fieldCount; i++) {
-      sinkValues.add(tablePhysType.fieldReference(typedSinkRow, i, Object.class));
+      sinkValues.add(tablePhysType.fieldReference(sinkRow, i, Object.class));
     }
     final Expression sinkKeySelector =
         Expressions.lambda(
