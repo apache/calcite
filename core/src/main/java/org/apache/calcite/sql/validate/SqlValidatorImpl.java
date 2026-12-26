@@ -295,6 +295,10 @@ public class SqlValidatorImpl implements SqlValidatorWithHints {
 
   private final Map<SqlNode, SqlNode> originalExprs = new HashMap<>();
 
+  /** Maps each identifier that has been resolved to the result. */
+  private final IdentityHashMap<SqlIdentifier, SqlQualified> qualifiedIds =
+      new IdentityHashMap<>();
+
   private @Nullable SqlNode top;
 
   // TODO jvs 11-Dec-2008:  make this local to performUnconditionalRewrites
@@ -7634,6 +7638,16 @@ public class SqlValidatorImpl implements SqlValidatorWithHints {
   public void setOriginal(SqlNode expr, SqlNode original) {
     // Don't overwrite the original original.
     originalExprs.putIfAbsent(expr, original);
+  }
+
+  /** Returns the result of resolving an identifier, or null if it has not been
+   * resolved (for example, because it is the name of a table). */
+  @Nullable SqlQualified getQualified(SqlIdentifier id) {
+    return qualifiedIds.get(id);
+  }
+
+  void setQualified(SqlIdentifier id, SqlQualified qualified) {
+    qualifiedIds.put(id, qualified);
   }
 
   @Nullable SqlValidatorNamespace lookupFieldNamespace(RelDataType rowType, String name) {

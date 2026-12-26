@@ -9103,6 +9103,110 @@ public class SqlValidatorTest extends SqlValidatorTestCase {
     sql(sql).ok();
   }
 
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8096">[CALCITE-8096]
+   * Validator does not reject an ungrouped column of the outer query that is
+   * used in a sub-query</a>.
+   *
+   * <p>Postgres also rejects all these queries. */
+  @Test void testUngroupedColumnInSubQuery() {
+    final String error = "Expression 'DEPT.DEPTNO' is not being grouped";
+    final String maxSal = "(select max(sal) from emp where emp.deptno = ^dept.deptno^)";
+
+    // Each clause that is evaluated after GROUP BY
+    sql("select name, " + maxSal + " from dept group by name").fails(error);
+    sql("select count(*), " + maxSal + " from dept").fails(error);
+    sql("select name from dept group by name having " + maxSal + " > 5").fails(error);
+    sql("select name from dept group by name having exists " + maxSal).fails(error);
+    sql("select name from dept group by name order by " + maxSal).fails(error);
+    // A window function is evaluated after GROUP BY, and so is its argument
+    sql("select sum(" + maxSal + ") over () from dept group by name").fails(error);
+
+    // Each part of the sub-query
+    sql("select name, (select ^dept.deptno^ from emp limit 1)\n"
+        + "from dept group by name").fails(error);
+    sql("select name, (select max(sal) from emp group by ^dept.deptno^)\n"
+        + "from dept group by name").fails(error);
+    sql("select name, (select max(sal) from emp having max(sal) > ^dept.deptno^)\n"
+        + "from dept group by name").fails(error);
+    sql("select name, (select sal from emp order by ^dept.deptno^ limit 1)\n"
+        + "from dept group by name").fails(error);
+    sql("select name, (select count(*) from emp join bonus on emp.sal = ^dept.deptno^)\n"
+        + "from dept group by name").fails(error);
+    sql("select name, (select count(*) from (select 1 from emp where sal = ^dept.deptno^) as t)\n"
+        + "from dept group by name").fails(error);
+    sql("select name, (with t as (select ^dept.deptno^ from emp) select count(*) from t)\n"
+        + "from dept group by name").fails(error);
+    sql("select name, (values (^dept.deptno^)) from dept group by name").fails(error);
+    sql("select name, 5 in (select sal from emp union select ^dept.deptno^ from emp)\n"
+        + "from dept group by name").fails(error);
+    // A sub-query inside the sub-query
+    sql("select name, (select max(sal) from emp where exists "
+        + maxSal + ") from dept group by name").fails(error);
+
+    // The aggregate function uses a column of each query, so it belongs to the
+    // sub-query. A window function always belongs to the sub-query.
+    sql("select name, (select sum(emp.sal + ^dept.deptno^) from emp)\n"
+        + "from dept group by name").fails(error);
+    sql("select name, (select sum(^dept.deptno^) over () from emp limit 1)\n"
+        + "from dept group by name").fails(error);
+    sql("select name, (select sum(emp.sal) over (order by ^dept.deptno^) from emp limit 1)\n"
+        + "from dept group by name").fails(error);
+
+    // Only a column can match a column of the sub-query, not an expression
+    sql("select (select max(sal) from emp where emp.deptno = ^dept.deptno^ + 1)\n"
+        + "from dept group by deptno + 1").fails(error);
+
+    // SELECT DISTINCT restricts the ORDER BY clause in the same way
+    sql("select distinct name from dept order by " + maxSal)
+        .fails("Expression 'DEPT.DEPTNO' is not in the select clause");
+  }
+
+  /** Tests the valid counterparts of
+   * {@link #testUngroupedColumnInSubQuery()}.
+   *
+   * <p>Postgres also accepts these queries, except the last one. */
+  @Test void testGroupedColumnInSubQuery() {
+    final String maxSal = "(select max(sal) from emp where emp.deptno = dept.deptno)";
+
+    // The column is a group key
+    sql("select " + maxSal + " from dept group by deptno").ok();
+    sql("select " + maxSal + " from dept group by rollup(deptno, name)").ok();
+    sql("select deptno from dept group by deptno having " + maxSal + " > 5").ok();
+    sql("select deptno from dept group by deptno order by " + maxSal).ok();
+    sql("select deptno, exists (values (dept.deptno)) from dept group by deptno").ok();
+
+    // The sub-query is a group key
+    sql("select " + maxSal + " from dept group by " + maxSal).ok();
+
+    // The sub-query is evaluated before GROUP BY
+    sql("select name, sum(" + maxSal + ") from dept group by name").ok();
+    sql("select name, count(*) filter (where " + maxSal + " > 5)\n"
+        + "from dept group by name").ok();
+    sql("select name from dept group by name having sum(" + maxSal + ") > 5").ok();
+    sql("select name from dept where " + maxSal + " > 5 group by name").ok();
+
+    // The aggregate function uses only columns of the outer query, so it belongs
+    // to the outer query
+    sql("select name from dept group by name\n"
+        + "having (select sum(dept.deptno) from emp limit 1) > 5").ok();
+
+    // DEPT is a table of the sub-query, not of the outer query
+    sql("select name, (select max(dept.sal) from emp as dept where dept.deptno = 10)\n"
+        + "from dept group by name").ok();
+    // DEPTNO is a table name in the sub-query, not a column of the outer query
+    sql("select name, (select count(*) from emp as deptno) from dept group by name").ok();
+    // E belongs to a query that has no GROUP BY
+    sql("select * from emp as e where exists (\n"
+        + "  select name from dept group by name\n"
+        + "  having (select max(sal) from bonus where bonus.sal = e.deptno) > 1)").ok();
+
+    // Postgres rejects this query: with SELECT DISTINCT, it requires that each
+    // ORDER BY expression is an item of the SELECT clause. Calcite requires that
+    // only for the columns that the expression uses.
+    sql("select distinct name, deptno from dept order by " + maxSal).ok();
+  }
+
   @Test void testGroupExpressionEquivalence() {
     // operator equivalence
     sql("select empno + 1 from emp group by empno + 1").ok();

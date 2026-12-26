@@ -16,6 +16,7 @@
  */
 package org.apache.calcite.sql.validate;
 
+import org.apache.calcite.runtime.CalciteContextException;
 import org.apache.calcite.sql.SqlCall;
 import org.apache.calcite.sql.SqlIdentifier;
 import org.apache.calcite.sql.SqlKind;
@@ -31,6 +32,7 @@ import com.google.common.collect.Iterables;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
 
@@ -162,12 +164,30 @@ class AggChecker extends SqlBasicVisitor<@Nullable Void> {
     if (isOuterReference(firstScope, fqId)) {
       return null;
     }
-    SqlNode originalExpr = validator.getOriginal(id);
+    throw notGroupExpr(id);
+  }
+
+  private CalciteContextException notGroupExpr(SqlIdentifier id) {
+    final SqlNode originalExpr = validator.getOriginal(id);
     final String exprString = originalExpr.toString();
-    throw validator.newValidationError(originalExpr,
+    return validator.newValidationError(originalExpr,
         distinct
             ? RESOURCE.notSelectDistinctExpr(exprString)
             : RESOURCE.notGroupExpr(exprString));
+  }
+
+  /** Checks that each column of the outer query that a sub-query uses is a group
+   * expression. */
+  private void checkSubQuery(SqlCall subQuery) {
+    // Validate the sub-query, which resolves its identifiers.
+    final SqlValidatorNamespace subQueryNs = validator.getNamespace(subQuery);
+    if (subQueryNs != null) {
+      subQueryNs.getRowType();
+    }
+    final SelectScope selectScope =
+        requireNonNull(SqlValidatorUtil.getEnclosingSelectScope(scopes.getLast()),
+            "selectScope");
+    subQuery.accept(new SubQueryAggChecker(selectScope.getChildren()));
   }
 
   /** Returns whether an identifier refers to a scope outside this aggregate. */
@@ -274,8 +294,7 @@ class AggChecker extends SqlBasicVisitor<@Nullable Void> {
     }
 
     if (call.isA(SqlKind.QUERY)) {
-      // Allow queries for now, even though they may contain
-      // references to forbidden columns.
+      checkSubQuery(call);
       return null;
     }
 
@@ -292,4 +311,69 @@ class AggChecker extends SqlBasicVisitor<@Nullable Void> {
     return null;
   }
 
+  /** Visitor over a sub-query that throws if the sub-query uses a column of the
+   * outer query that is not a group expression.
+   *
+   * <p>The outer query is the query that contains the sub-query, and whose
+   * GROUP BY (or SELECT DISTINCT) clause {@link AggChecker} checks. */
+  private class SubQueryAggChecker extends SqlBasicVisitor<@Nullable Void> {
+    /** Items in the FROM clause of the outer query. */
+    private final List<SqlValidatorNamespace> fromItems;
+
+    SubQueryAggChecker(List<SqlValidatorNamespace> fromItems) {
+      this.fromItems = fromItems;
+    }
+
+    /** Returns whether a resolved identifier is a column of the FROM clause of
+     * the outer query, grouped or not. Compares namespaces, not names, because
+     * the sub-query can use the same table alias for another table. */
+    private boolean isOuterColumn(SqlQualified fqId) {
+      return fromItems.stream().anyMatch(ns -> ns == fqId.namespace);
+    }
+
+    /** Returns whether all columns that a call in the sub-query uses are columns
+     * of the outer query. Also returns true if the call uses no columns, for
+     * example {@code COUNT(*)}. */
+    private boolean usesOnlyOuterColumns(SqlCall call) {
+      final List<SqlQualified> otherColumns = new ArrayList<>();
+      call.accept(new SqlBasicVisitor<@Nullable Void>() {
+        @Override public @Nullable Void visit(SqlIdentifier id) {
+          final SqlQualified fqId = validator.getQualified(id);
+          if (fqId != null && !isOuterColumn(fqId)) {
+            otherColumns.add(fqId);
+          }
+          return null;
+        }
+      });
+      return otherColumns.isEmpty();
+    }
+
+    @Override public @Nullable Void visit(SqlIdentifier id) {
+      final SqlQualified fqId = validator.getQualified(id);
+      if (fqId != null
+          && isOuterColumn(fqId)
+          && !isGroupExpr(fqId.identifier)) {
+        throw notGroupExpr(id);
+      }
+      return null;
+    }
+
+    @Override public @Nullable Void visit(SqlCall call) {
+      if (call.getKind() == SqlKind.OVER) {
+        // A window function always belongs to the sub-query.
+        for (SqlNode operand : call.<SqlCall>operand(0).getOperandList()) {
+          operand.accept(this);
+        }
+        call.operand(1).accept(this);
+        return null;
+      }
+      if (call.getOperator().isAggregator() && usesOnlyOuterColumns(call)) {
+        // By the SQL standard, an aggregate function belongs to the query that
+        // its columns belong to. This one belongs to the outer query, so its
+        // arguments need not be group expressions.
+        return null;
+      }
+      return super.visit(call);
+    }
+  }
 }
