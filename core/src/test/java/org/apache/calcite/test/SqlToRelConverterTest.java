@@ -5286,6 +5286,18 @@ class SqlToRelConverterTest extends SqlToRelTestBase {
     sql(sql).withDecorrelate(true).ok();
   }
 
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8089">[CALCITE-8089]
+   * Correlated sub-query that uses two GROUP BY keys uses the wrong key</a>. */
+  @Test void testCorrelatedSubQueryWithTwoGroupKeys() {
+    final String sql = "select deptno, mgr, (select count(*) from emp as e\n"
+        + "  where e.deptno = emp.deptno and e.mgr = emp.mgr) as c\n"
+        + "from emp group by deptno, mgr";
+    // Decorrelate, because a RexSubQuery would show the names of the fields of
+    // the correlation variable, and not their indexes.
+    sql(sql).withExpand(true).withDecorrelate(true).ok();
+  }
+
   /**
    * Test case for decorrelating sub-query that has aggregate with
    * grouping sets.
