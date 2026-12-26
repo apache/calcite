@@ -184,6 +184,9 @@ public class RelMdMaxRowCount
 
   public @Nullable Double getMaxRowCount(Join rel, RelMetadataQuery mq) {
     Double left = mq.getMaxRowCount(rel.getLeft());
+    if (rel.getJoinType() == JoinRelType.ANTI) {
+      return left;
+    }
     Double right = mq.getMaxRowCount(rel.getRight());
     if (left == null || right == null) {
       return null;
