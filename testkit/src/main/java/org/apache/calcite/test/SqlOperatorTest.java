@@ -14666,6 +14666,10 @@ public class SqlOperatorTest {
                         .addAll(frameSet)
                         .addDivision("minute15", 4, "HOUR")
                         .addMultiple("month4", 4, "MONTH")
+                        .addMultiple("hour36", 36, "HOUR")
+                        .addMultiple("hour48", 48, "HOUR")
+                        .addMultiple("millisecond3", 3, "MILLISECOND")
+                        .addDivision("millisecond1_5", 2, "millisecond3")
                         .build();
                   }
                 }));
@@ -14726,6 +14730,66 @@ public class SqlOperatorTest {
         .checkScalar("timestamp_diff(timestamp '2008-12-25 15:30:00', "
                 + "timestamp '2008-12-25 16:30:00', \"minute15\")",
             "-4", "INTEGER NOT NULL");
+
+    // Custom time frames with TIME operands.
+    f.checkScalar("timestampadd(\"hour36\", 1, time '10:20:30')",
+        "22:20:30", "TIME(0) NOT NULL");
+    f.checkScalar("timestampadd(\"hour36\", -1, time '10:20:30')",
+        "22:20:30", "TIME(0) NOT NULL");
+    f.checkScalar("timestampadd(\"hour36\", 2, time '10:20:30')",
+        "10:20:30", "TIME(0) NOT NULL");
+    f.checkScalar("timestampadd(\"hour48\", 1, time '10:20:30')",
+        "10:20:30", "TIME(0) NOT NULL");
+    f.checkScalar("timestampadd(\"minute15\", 1, time '23:50:30')",
+        "00:05:30", "TIME(0) NOT NULL");
+    f.checkScalar("timestampadd(\"month4\", 1, time '10:20:30')",
+        "10:20:30", "TIME(0) NOT NULL");
+    f.checkScalar(
+        "timestampadd(\"millisecond1_5\", 2, time '10:20:30.000')",
+        "10:20:30.003", "TIME(3) NOT NULL");
+    f.checkScalar(
+        "timestampadd(\"millisecond1_5\", -2, time '10:20:30.000')",
+        "10:20:29.997", "TIME(3) NOT NULL");
+    f.checkNull("timestampadd(\"hour36\", 1, cast(null as time))");
+    f.checkNull("timestampadd(\"hour36\", cast(null as integer), "
+        + "time '10:20:30')");
+    f.checkScalar("timestampdiff(\"minute15\", time '10:20:30', "
+            + "time '12:00:30')",
+        "6", "INTEGER NOT NULL");
+    f.checkScalar("timestampdiff(\"minute15\", time '12:00:30', "
+            + "time '10:20:30')",
+        "-6", "INTEGER NOT NULL");
+    f.checkScalar("timestampdiff(\"month4\", time '10:20:30', "
+            + "time '11:20:30')",
+        "0", "INTEGER NOT NULL");
+    f.checkScalar("timestampdiff(\"hour36\", time '10:20:30', "
+            + "time '11:20:30')",
+        "0", "INTEGER NOT NULL");
+    f.checkNull("timestampdiff(\"minute15\", cast(null as time), "
+        + "time '10:20:30')");
+    f.checkNull("timestampdiff(\"minute15\", time '10:20:30', "
+        + "cast(null as time))");
+    f.withLibrary(SqlLibrary.BIG_QUERY)
+        .setFor(SqlLibraryOperators.TIME_DIFF)
+        .checkScalar("time_diff(time '10:20:30', time '12:00:30', "
+                + "\"minute15\")",
+            "-6", "INTEGER NOT NULL");
+    f.withLibrary(SqlLibrary.BIG_QUERY)
+        .setFor(SqlLibraryOperators.TIME_DIFF)
+        .checkScalar("time_diff(time '12:00:30', time '10:20:30', "
+                + "\"minute15\")",
+            "6", "INTEGER NOT NULL");
+    f.withLibrary(SqlLibrary.BIG_QUERY)
+        .setFor(SqlLibraryOperators.TIME_DIFF)
+        .checkScalar("time_diff(time '10:20:30', time '11:20:30', isoweek)",
+            "0", "INTEGER NOT NULL");
+    f.withLibrary(SqlLibrary.BIG_QUERY)
+        .setFor(SqlLibraryOperators.TIME_DIFF)
+        .checkScalar("time_diff(time '11:20:30', time '10:20:30', isoweek)",
+            "0", "INTEGER NOT NULL");
+    f.withLibrary(SqlLibrary.BIG_QUERY)
+        .setFor(SqlLibraryOperators.TIME_DIFF)
+        .checkNull("time_diff(cast(null as time), time '10:20:30', isoweek)");
   }
 
   /** Test case for
@@ -15345,6 +15409,35 @@ public class SqlOperatorTest {
         f.checkScalar("timestampdiff(" + s + ", "
                 + "time '12:42:25', time '12:42:25')",
             "0", "INTEGER NOT NULL"));
+    DAY_VARIANTS.forEach(s ->
+        f.checkScalar("timestampdiff(" + s + ", "
+                + "time '10:20:30', time '11:20:30')",
+            "0", "INTEGER NOT NULL"));
+    WEEK_VARIANTS.forEach(s ->
+        f.checkScalar("timestampdiff(" + s + ", "
+                + "time '11:20:30', time '10:20:30')",
+            "0", "INTEGER NOT NULL"));
+    MONTH_VARIANTS.forEach(s ->
+        f.checkScalar("timestampdiff(" + s + ", "
+                + "time '10:20:30', time '11:20:30')",
+            "0", "INTEGER NOT NULL"));
+    QUARTER_VARIANTS.forEach(s ->
+        f.checkScalar("timestampdiff(" + s + ", "
+                + "time '11:20:30', time '10:20:30')",
+            "0", "INTEGER NOT NULL"));
+    YEAR_VARIANTS.forEach(s ->
+        f.checkScalar("timestampdiff(" + s + ", "
+                + "time '10:20:30', time '11:20:30')",
+            "0", "INTEGER NOT NULL"));
+    f.checkScalar("timestampdiff(millisecond, time '10:20:30', "
+            + "time '10:20:31')",
+        "1000", "INTEGER NOT NULL");
+    f.checkScalar("timestampdiff(microsecond, time '10:20:30', "
+            + "time '10:20:31')",
+        "1000000", "INTEGER NOT NULL");
+    f.checkScalar("timestampdiff(nanosecond, time '10:20:30', "
+            + "time '10:20:31')",
+        "1000000000", "BIGINT NOT NULL");
     // 2 test cases for [CALCITE-7146] TIMESTAMPDIFF accepts arguments with mismatched types
     MONTH_VARIANTS.forEach(s ->
         f.checkScalar("timestampdiff(" + s + ", "

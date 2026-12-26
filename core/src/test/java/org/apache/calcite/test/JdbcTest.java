@@ -1807,6 +1807,35 @@ public class JdbcTest {
   }
 
   /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7951">[CALCITE-7951]
+   * TIMESTAMPADD and TIMESTAMPDIFF accept a time frame larger than DAY for
+   * a TIME operand and return wrong results</a>. */
+  @Test void testTimestampAddDiffTime() {
+    // Existing testTimestampAdd cases preserve TIME for calendar additions
+    // and wrap fixed-duration additions at midnight. Calendar differences
+    // between unequal TIME values are zero; SQL Server DATEDIFF documents
+    // the corresponding result for time-only operands and non-time
+    // dateparts:
+    // https://learn.microsoft.com/en-us/sql/t-sql/functions/datediff-transact-sql
+    // Fixed-duration TIME differences truncate toward zero.
+    CalciteAssert.that()
+        .query("select timestampadd(month, 1, time '10:20:30') as c0,\n"
+            + " timestampadd(isoweek, 1, time '10:20:30') as c1,\n"
+            + " timestampadd(day, 1, time '10:20:30') as c2,\n"
+            + " timestampadd(hour, 2, time '23:20:30') as c3,\n"
+            + " timestampadd(minute, -30, time '10:20:30') as c4,\n"
+            + " timestampdiff(month, time '10:20:30', time '11:20:30') as c5,\n"
+            + " timestampdiff(isoweek, time '10:20:30', time '11:20:30')"
+            + " as c6,\n"
+            + " timestampdiff(day, time '11:20:30', time '10:20:30') as c7,\n"
+            + " timestampdiff(hour, time '10:20:30', time '11:50:30') as c8,\n"
+            + " timestampdiff(minute, time '10:20:30', time '11:50:30') as c9,\n"
+            + " timestampdiff(hour, time '11:50:30', time '10:20:30') as c10")
+        .returns("C0=10:20:30; C1=10:20:30; C2=10:20:30; C3=01:20:30; "
+            + "C4=09:50:30; C5=0; C6=0; C7=0; C8=1; C9=90; C10=-1\n");
+  }
+
+  /** Test case for
    * <a href="https://issues.apache.org/jira/browse/CALCITE-3435">[CALCITE-3435]
    * Enable decimal modulus operation to allow numeric with non-zero scale</a>. */
   @Test void testModOperation() {

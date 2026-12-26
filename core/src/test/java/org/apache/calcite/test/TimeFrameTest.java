@@ -54,6 +54,7 @@ import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.CoreMatchers.notNullValue;
 import static org.hamcrest.CoreMatchers.nullValue;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import static java.util.Objects.requireNonNull;
@@ -249,6 +250,139 @@ public class TimeFrameTest {
         0, is("1971-12-25 00:00:00"));
     f.checkTimestampFloor("1971-12-25 01:23:45", WEEK,
         0, is("1971-12-19 00:00:00"));
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7951">[CALCITE-7951]
+   * TIMESTAMPADD and TIMESTAMPDIFF accept a time frame larger than DAY for
+   * a TIME operand and return wrong results</a>. */
+  @Test void testAddTime() {
+    // Expected values were checked by arithmetic in milliseconds since midnight,
+    // reducing modulo 86_400_000 after truncating the added duration toward zero.
+    // +/-36 hours shifts the clock by 12 hours (37_230_000 -> 80_430_000);
+    // 72, 0 and +/-48 hours leave it unchanged. +/-15 minutes adds/subtracts
+    // 900_000 ms, giving 38_130_000/36_330_000; across midnight,
+    // 85_830_000 + 900_000 wraps to 330_000, and subtraction reverses this.
+    // +/-2 * 1.5 ms gives +/-3 ms; +/-1 * 1.5 ms truncates to +/-1 ms.
+    // +/-1000 microseconds equals +/-1 ms. For the overflow cases,
+    // MAX_VALUE is odd and MIN_VALUE is even, so their multiples of 36 hours
+    // reduce to 12 and 0 hours respectively, without overflowing intermediates.
+    // MONTH and MONTH4 change only the date, preserving the clock time;
+    // see the TIME cases in SqlOperatorTest.testTimestampAdd.
+    // ORPHAN has no conversion to a duration or calendar unit.
+    final TimeFrameSet timeFrameSet = timeFrameSet();
+    final int time = 37_230_000; // 10:20:30
+    assertThat(timeFrameSet.addTime(time, 1, timeFrameSet.get("HOUR36")),
+        is(80_430_000)); // 22:20:30
+    assertThat(timeFrameSet.addTime(time, -1, timeFrameSet.get("HOUR36")),
+        is(80_430_000));
+    assertThat(timeFrameSet.addTime(time, 2, timeFrameSet.get("HOUR36")),
+        is(time));
+    assertThat(timeFrameSet.addTime(time, 0, timeFrameSet.get("HOUR36")),
+        is(time));
+    assertThat(timeFrameSet.addTime(time, 1, timeFrameSet.get("HOUR48")),
+        is(time));
+    assertThat(timeFrameSet.addTime(time, -1, timeFrameSet.get("HOUR48")),
+        is(time));
+    assertThat(timeFrameSet.addTime(time, 1, timeFrameSet.get("MINUTE15")),
+        is(38_130_000)); // 10:35:30
+    assertThat(timeFrameSet.addTime(time, -1, timeFrameSet.get("MINUTE15")),
+        is(36_330_000)); // 10:05:30
+    assertThat(
+        timeFrameSet.addTime(85_830_000, 1,
+        timeFrameSet.get("MINUTE15")), is(330_000)); // 00:05:30
+    assertThat(
+        timeFrameSet.addTime(330_000, -1,
+        timeFrameSet.get("MINUTE15")), is(85_830_000)); // 23:50:30
+    assertThat(timeFrameSet.addTime(time, 1, timeFrameSet.get(MONTH)),
+        is(time));
+    assertThat(timeFrameSet.addTime(time, -1, timeFrameSet.get("MONTH4")),
+        is(time));
+    assertThat(
+        timeFrameSet.addTime(time, 2,
+        timeFrameSet.get("MILLISECOND1_5")), is(time + 3));
+    assertThat(
+        timeFrameSet.addTime(time, -2,
+        timeFrameSet.get("MILLISECOND1_5")), is(time - 3));
+    assertThat(
+        timeFrameSet.addTime(time, 1,
+        timeFrameSet.get("MILLISECOND1_5")), is(time + 1));
+    assertThat(
+        timeFrameSet.addTime(time, -1,
+        timeFrameSet.get("MILLISECOND1_5")), is(time - 1));
+    assertThat(
+        timeFrameSet.addTime(time, 1000,
+        timeFrameSet.get(MICROSECOND)), is(time + 1));
+    assertThat(
+        timeFrameSet.addTime(time, -1000,
+        timeFrameSet.get(MICROSECOND)), is(time - 1));
+    assertThat(
+        timeFrameSet.addTime(time, Integer.MAX_VALUE,
+        timeFrameSet.get("HOUR36")), is(80_430_000));
+    assertThat(
+        timeFrameSet.addTime(time, Integer.MIN_VALUE,
+        timeFrameSet.get("HOUR36")), is(time));
+    assertThrows(IllegalArgumentException.class,
+        () -> timeFrameSet.addTime(time, 1, timeFrameSet.get("ORPHAN")));
+  }
+
+  @Test void testDiffTime() {
+    // Expected differences were checked by dividing (time2 - time) by the
+    // frame duration and truncating toward zero, without wrapping midnight:
+    // +/-90 minutes / 60 gives +/-1; +/-100 minutes / 15 gives +/-6;
+    // (1_000 - 86_399_000) / 3_600_000 gives -23; +/-3 ms / 1.5 gives +/-2.
+    // +/-1 hour contains no whole DAY, WEEK, ISOWEEK or HOUR36; equal times
+    // also give zero. MONTH and MONTH4 give zero because TIME has no date
+    // component (see the TIME cases in SqlOperatorTest.testTimestampDiff).
+    // ORPHAN has no conversion to a duration or calendar unit.
+    final TimeFrameSet timeFrameSet = timeFrameSet();
+    final int time = 37_230_000; // 10:20:30
+    final int time2 = 40_830_000; // 11:20:30
+    for (String frame : new String[] {"MONTH", "MONTH4", "DAY", "WEEK",
+        "ISOWEEK", "HOUR36"}) {
+      assertThat(timeFrameSet.diffTime(time, time2, timeFrameSet.get(frame)),
+          is(0L));
+      assertThat(timeFrameSet.diffTime(time2, time, timeFrameSet.get(frame)),
+          is(0L));
+      assertThat(timeFrameSet.diffTime(time, time, timeFrameSet.get(frame)),
+          is(0L));
+    }
+    assertThat(
+        timeFrameSet.diffTime(time, 42_630_000,
+        timeFrameSet.get(HOUR)), is(1L));
+    assertThat(
+        timeFrameSet.diffTime(42_630_000, time,
+        timeFrameSet.get(HOUR)), is(-1L));
+    assertThat(
+        timeFrameSet.diffTime(time, 43_230_000,
+        timeFrameSet.get("MINUTE15")), is(6L));
+    assertThat(
+        timeFrameSet.diffTime(43_230_000, time,
+        timeFrameSet.get("MINUTE15")), is(-6L));
+    assertThat(
+        timeFrameSet.diffTime(86_399_000, 1_000,
+        timeFrameSet.get(HOUR)), is(-23L));
+    assertThat(
+        timeFrameSet.diffTime(time, time + 3,
+        timeFrameSet.get("MILLISECOND1_5")), is(2L));
+    assertThat(
+        timeFrameSet.diffTime(time + 3, time,
+        timeFrameSet.get("MILLISECOND1_5")), is(-2L));
+    assertThrows(IllegalArgumentException.class,
+        () -> timeFrameSet.diffTime(time, time2, timeFrameSet.get("ORPHAN")));
+  }
+
+  private static TimeFrameSet timeFrameSet() {
+    final TimeFrameSet.Builder b = TimeFrameSet.builder();
+    b.addAll(TimeFrames.CORE);
+    b.addMultiple("MINUTE15", 15, "MINUTE");
+    b.addMultiple("HOUR36", 36, "HOUR");
+    b.addMultiple("HOUR48", 48, "HOUR");
+    b.addMultiple("MONTH4", 4, "MONTH");
+    b.addMultiple("MILLISECOND3", 3, "MILLISECOND");
+    b.addDivision("MILLISECOND1_5", 2, "MILLISECOND3");
+    b.addCore("ORPHAN");
+    return b.build();
   }
 
   @Test void testCanRollUp() {
