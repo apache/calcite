@@ -110,6 +110,7 @@ import org.apache.calcite.util.Holder;
 import org.apache.calcite.util.JsonBuilder;
 import org.apache.calcite.util.Pair;
 import org.apache.calcite.util.Smalls;
+import org.apache.calcite.util.TestUnsafe;
 import org.apache.calcite.util.TestUtil;
 import org.apache.calcite.util.TryThreadLocal;
 import org.apache.calcite.util.Util;
@@ -134,8 +135,10 @@ import org.locationtech.jts.io.WKTReader;
 import java.io.File;
 import java.io.IOException;
 import java.io.PrintWriter;
+import java.io.StringWriter;
 import java.lang.reflect.Method;
 import java.math.BigDecimal;
+import java.nio.file.Paths;
 import java.sql.Array;
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
@@ -8794,6 +8797,28 @@ public class JdbcTest {
         .throws_("No match found for function signature NVL(<NUMERIC>, <NUMERIC>)");
   }
 
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8101">[CALCITE-8101]
+   * Every query fails with SecurityException when the connect string contains
+   * fun=spatial</a>.
+   *
+   * <p>The build sets the system property {@code calcite.model.classes.allowed}
+   * for all tests, and Calcite reads it only once. Therefore this test starts a
+   * JVM that does not set the property. */
+  @Test void testFunSpatialWithDefaultAllowlist() throws Exception {
+    final List<String> command =
+        ImmutableList.of(
+            Paths.get(System.getProperty("java.home"), "bin", "java").toString(),
+            "-Xmx512m",
+            "-cp", System.getProperty("java.class.path"),
+            FunSpatialMain.class.getName());
+    final StringWriter output = new StringWriter();
+    final int status =
+        TestUnsafe.runAppProcess(command, new File("."), null, null, output);
+    assertThat(output.toString(), containsString("allowlist=[], result=[false]"));
+    assertThat(status, is(0));
+  }
+
   @Test void testGeographyRuntimeBoundary() throws SQLException {
     try (Connection connection =
              DriverManager.getConnection("jdbc:calcite:conformance=LENIENT;fun=spatial");
@@ -10778,6 +10803,24 @@ public class JdbcTest {
 
   /** Mock driver that can execute a trivial DDL statement. */
   public static class MockDdlDriver extends org.apache.calcite.jdbc.Driver {
+  }
+
+  /** Program that {@link #testFunSpatialWithDefaultAllowlist} runs. The query
+   * is the smoke test in {@code howto.md}. */
+  public static class FunSpatialMain {
+    public static void main(String[] args) throws SQLException {
+      final String sql = "SELECT NVL(\n"
+          + "  ST_Is3D(ST_PointFromText('POINT(-71.064544 42.28787)')), TRUE)";
+      try (Connection connection =
+               DriverManager.getConnection("jdbc:calcite:fun=spatial,oracle");
+           Statement statement = connection.createStatement();
+           ResultSet result = statement.executeQuery(sql)) {
+        assertTrue(result.next());
+        System.out.println("allowlist=["
+            + CalciteSystemProperty.MODEL_CLASSES_ALLOWED.value()
+            + "], result=[" + result.getBoolean(1) + "]");
+      }
+    }
   }
 
   /** Mock driver that can execute a trivial DDL statement. */
