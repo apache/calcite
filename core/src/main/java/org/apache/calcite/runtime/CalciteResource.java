@@ -303,6 +303,9 @@ public interface CalciteResource {
   @BaseMessage("Windowed aggregate expression is illegal in lambda expression")
   ExInst<SqlValidatorException> windowedAggregateIllegalInLambda();
 
+  @BaseMessage("Lambda expression is illegal here; it can only be an argument of a higher-order function")
+  ExInst<SqlValidatorException> lambdaIllegal();
+
   @BaseMessage("Operand {0} must be a query")
   ExInst<SqlValidatorException> needQueryOp(String a0);
 

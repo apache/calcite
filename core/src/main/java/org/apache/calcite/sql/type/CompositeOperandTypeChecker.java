@@ -130,6 +130,20 @@ public class CompositeOperandTypeChecker implements SqlOperandTypeChecker {
     return false;
   }
 
+  @Override public boolean allowsLambda(int i) {
+    switch (composition) {
+    case SEQUENCE:
+      // Each rule checks a single operand
+      return i < allowedRules.size() && allowedRules.get(i).allowsLambda(0);
+    case REPEAT:
+      return allowedRules.stream().anyMatch(rule -> rule.allowsLambda(0));
+    case AND:
+    case OR:
+    default:
+      return allowedRules.stream().anyMatch(rule -> rule.allowsLambda(i));
+    }
+  }
+
   public ImmutableList<? extends SqlOperandTypeChecker> getRules() {
     return allowedRules;
   }
