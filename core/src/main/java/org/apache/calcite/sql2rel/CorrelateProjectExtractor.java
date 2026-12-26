@@ -16,6 +16,7 @@
  */
 package org.apache.calcite.sql2rel;
 
+import org.apache.calcite.plan.RelOptUtil;
 import org.apache.calcite.rel.RelHomogeneousShuttle;
 import org.apache.calcite.rel.RelNode;
 import org.apache.calcite.rel.core.Correlate;
@@ -136,14 +137,11 @@ public final class CorrelateProjectExtractor extends RelHomogeneousShuttle {
     // Transform the correlated expression from the right side to an expression over the left side
     builder.push(left);
 
-    ImmutableBitSet.Builder requiredColumns = ImmutableBitSet.builder();
     List<RexNode> callsWithCorrelationOverLeft = new ArrayList<>();
     for (RexNode callInRight : callsWithCorrelationInRight) {
-      if (isDirectFieldAccess(callInRight, correlate.getCorrelationId())) {
-        // Direct field accesses stay in the right side and keep reading their
-        // original left column; that column must remain a required column.
-        requiredColumns.set(((RexFieldAccess) callInRight).getField().getIndex());
-      } else {
+      // Direct field accesses stay in the right side and keep reading their
+      // original left column
+      if (!isDirectFieldAccess(callInRight, correlate.getCorrelationId())) {
         callsWithCorrelationOverLeft.add(replaceCorrelationsWithInputRef(callInRight, builder));
       }
     }
@@ -163,19 +161,13 @@ public final class CorrelateProjectExtractor extends RelHomogeneousShuttle {
       }
     }
 
-    // Select the required fields/columns from the left side of the correlation: the columns
-    // read by the direct field accesses plus the newly projected columns, which are at the
-    // end of the left relational expression.
-    List<RexNode> requiredFields =
-        builder.fields(
-            requiredColumns
-                .set(oldLeft, oldLeft + callsWithCorrelationOverLeft.size())
-                .build()
-                .asList());
-
     final int newLeft = builder.fields().size();
     // Transform the expressions in the right side using the mapping constructed earlier.
     right = replaceExpressionsUsingMap(right, transformMapping);
+    // The required columns are the columns that any node of the new right side reads
+    final List<RexNode> requiredFields =
+        builder.fields(
+            RelOptUtil.correlationColumns(correlate.getCorrelationId(), right).asList());
     builder.push(right);
 
     builder.correlate(correlate.getJoinType(), correlate.getCorrelationId(), requiredFields);

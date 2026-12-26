@@ -16,6 +16,9 @@
  */
 package org.apache.calcite.plan;
 
+import org.apache.calcite.plan.hep.HepPlanner;
+import org.apache.calcite.plan.hep.HepProgram;
+import org.apache.calcite.plan.hep.HepRelVertex;
 import org.apache.calcite.rel.RelCollation;
 import org.apache.calcite.rel.RelCollationTraitDef;
 import org.apache.calcite.rel.RelCollations;
@@ -55,6 +58,8 @@ import org.apache.calcite.test.CalciteAssert;
 import org.apache.calcite.test.SmallStack;
 import org.apache.calcite.tools.Frameworks;
 import org.apache.calcite.tools.RelBuilder;
+import org.apache.calcite.util.Holder;
+import org.apache.calcite.util.ImmutableBitSet;
 import org.apache.calcite.util.Pair;
 import org.apache.calcite.util.TestUtil;
 import org.apache.calcite.util.Util;
@@ -87,6 +92,8 @@ import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.hasToString;
 import static org.hamcrest.Matchers.lessThanOrEqualTo;
 import static org.junit.jupiter.api.Assertions.fail;
+
+import static java.util.Objects.requireNonNull;
 
 /**
  * Unit test for {@link RelOptUtil} and other classes in this package.
@@ -1238,6 +1245,32 @@ class RelOptUtilTest {
     final RelNode subset = planner.ensureRegistered(input, null);
     planner.ensureRegistered(LogicalFilter.create(subset, b.literal(true)), subset);
     assertThat(RelOptUtil.isRepeatable(subset), is(false));
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8073">[CALCITE-8073]
+   * RelDecorrelator produces invalid plan</a>. The inputs of a node in a
+   * HepPlanner are vertices; the variables that the plan below them uses must be
+   * found. */
+  @Test void testVariablesUsedBelowHepRelVertex() {
+    final RelBuilder b = relBuilder;
+    final Holder<RexCorrelVariable> v = Holder.empty();
+    b.push(deptScan).variable(v::set).build();
+    final CorrelationId id = v.get().id;
+    final RelNode plan = b.push(empScan)
+        .filter(b.equals(b.field("DEPTNO"), b.field(v.get(), "DEPTNO")))
+        .project(b.field("SAL"))
+        .build();
+    final HepPlanner planner = new HepPlanner(HepProgram.builder().build());
+    planner.setRoot(plan);
+    final RelNode vertex = requireNonNull(planner.getRoot(), "root");
+    assertThat(vertex, instanceOf(HepRelVertex.class));
+
+    // The Filter that uses the variable is below the Project
+    for (RelNode rel : ImmutableList.of(plan, vertex, vertex.stripped())) {
+      assertThat(RelOptUtil.getVariablesUsed(rel), is(ImmutableSet.of(id)));
+      assertThat(RelOptUtil.correlationColumns(id, rel), is(ImmutableBitSet.of(0)));
+    }
   }
 
   /** Dummy sub-class of ConverterRule, to check whether generated descriptions

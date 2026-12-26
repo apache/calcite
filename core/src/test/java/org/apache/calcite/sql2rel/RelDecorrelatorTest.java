@@ -1975,9 +1975,8 @@ public class RelDecorrelatorTest {
     assertThat(decorrelateSql(sql), hasTree(planAfter));
   }
 
-  private RelNode decorrelateSql(String sql) {
-    final FrameworkConfig frameworkConfig = config().build();
-    final RelBuilder builder = RelBuilder.create(frameworkConfig);
+  /** Converts a query to a plan, and replaces each sub-query with a Correlate. */
+  private static RelNode createCorrelates(String sql, RelBuilder builder) {
     final RelOptCluster cluster = builder.getCluster();
     final RelNode originalRel = convertSql(sql);
     final HepProgram hepProgram = HepProgram.builder()
@@ -1989,10 +1988,13 @@ public class RelDecorrelatorTest {
         .build();
     final Program program =
         Programs.of(hepProgram, true, requireNonNull(cluster.getMetadataProvider()));
-    final RelNode before =
-        program.run(cluster.getPlanner(), originalRel, cluster.traitSet(),
-            Collections.emptyList(), Collections.emptyList());
-    return RelDecorrelator.decorrelateQuery(before, builder,
+    return program.run(cluster.getPlanner(), originalRel, cluster.traitSet(),
+        Collections.emptyList(), Collections.emptyList());
+  }
+
+  private RelNode decorrelateSql(String sql) {
+    final RelBuilder builder = RelBuilder.create(config().build());
+    return RelDecorrelator.decorrelateQuery(createCorrelates(sql, builder), builder,
         RuleSets.ofList(Collections.emptyList()), RuleSets.ofList(Collections.emptyList()));
   }
 
@@ -2851,5 +2853,82 @@ public class RelDecorrelatorTest {
         assertThrows(AssertionError.class,
             () -> TopDownGeneralDecorrelator.decorrelateQuery(plan, builder));
     assertThat(e2.getMessage(), containsString("$cor0 is used in LogicalFilter"));
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8073">[CALCITE-8073]
+   * RelDecorrelator produces invalid plan</a>. The Filter below the
+   * inner Aggregate uses $cor1, so RemoveCorrelationForScalarAggregateRule must
+   * not remove the Correlate. */
+  @Test void testScalarAggregateOverNestedCorrelation() {
+    final String sql = "SELECT d.deptno,\n"
+        + "  (SELECT 1 + SUM(d.deptno + x.m)\n"
+        + "   FROM (SELECT MIN(e.sal) AS m FROM emp AS e WHERE e.deptno = d.deptno) AS x) AS c\n"
+        + "FROM dept AS d";
+    final RelBuilder builder = RelBuilder.create(config().build());
+    final RelNode before = createCorrelates(sql, builder);
+    final String planBefore = ""
+        + "LogicalProject(DEPTNO=[$0], C=[$3])\n"
+        + "  LogicalCorrelate(correlation=[$cor1], joinType=[left], requiredColumns=[{0}])\n"
+        + "    LogicalTableScan(table=[[scott, DEPT]])\n"
+        + "    LogicalProject(EXPR$0=[+(1, $0)])\n"
+        + "      LogicalAggregate(group=[{}], agg#0=[SUM($0)])\n"
+        + "        LogicalProject($f0=[+($cor1.DEPTNO, $0)])\n"
+        + "          LogicalAggregate(group=[{}], M=[MIN($0)])\n"
+        + "            LogicalProject(SAL=[$5])\n"
+        + "              LogicalFilter(condition=[=($7, $cor1.DEPTNO)])\n"
+        + "                LogicalTableScan(table=[[scott, EMP]])\n";
+    assertThat(before, hasTree(planBefore));
+
+    final RelNode after = RelDecorrelator.decorrelateQuery(before, builder);
+    final String planAfter = ""
+        + "LogicalProject(DEPTNO=[$0], C=[+(1, $4)])\n"
+        + "  LogicalJoin(condition=[=($0, $3)], joinType=[left])\n"
+        + "    LogicalTableScan(table=[[scott, DEPT]])\n"
+        + "    LogicalAggregate(group=[{0}], agg#0=[SUM($1)])\n"
+        + "      LogicalProject(DEPTNO=[$0], $f0=[+($0, $1)])\n"
+        + "        LogicalAggregate(group=[{0}], M=[MIN($1)])\n"
+        + "          LogicalProject(DEPTNO=[$7], SAL=[$5])\n"
+        + "            LogicalFilter(condition=[IS NOT NULL($7)])\n"
+        + "              LogicalTableScan(table=[[scott, EMP]])\n";
+    assertThat(after, hasTree(planAfter));
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8073">[CALCITE-8073]
+   * RelDecorrelator produces invalid plan</a>. As {@link
+   * #testScalarAggregateOverNestedCorrelation()}, but for
+   * RemoveCorrelationForScalarProjectRule. */
+  @Test void testScalarProjectOverNestedCorrelation() {
+    final String sql = "SELECT d.deptno,\n"
+        + "  (SELECT d.deptno + x.sal\n"
+        + "   FROM (SELECT DISTINCT e.sal FROM emp AS e WHERE e.deptno = d.deptno) AS x) AS c\n"
+        + "FROM dept AS d";
+    final RelBuilder builder = RelBuilder.create(config().build());
+    final RelNode before = createCorrelates(sql, builder);
+    final String planBefore = ""
+        + "LogicalProject(DEPTNO=[$0], C=[$3])\n"
+        + "  LogicalCorrelate(correlation=[$cor1], joinType=[left], requiredColumns=[{0}])\n"
+        + "    LogicalTableScan(table=[[scott, DEPT]])\n"
+        + "    LogicalAggregate(group=[{}], agg#0=[SINGLE_VALUE($0)])\n"
+        + "      LogicalProject(EXPR$0=[+($cor1.DEPTNO, $0)])\n"
+        + "        LogicalAggregate(group=[{0}])\n"
+        + "          LogicalProject(SAL=[$5])\n"
+        + "            LogicalFilter(condition=[=($7, $cor1.DEPTNO)])\n"
+        + "              LogicalTableScan(table=[[scott, EMP]])\n";
+    assertThat(before, hasTree(planBefore));
+
+    final RelNode after = RelDecorrelator.decorrelateQuery(before, builder);
+    final String planAfter = ""
+        + "LogicalProject(DEPTNO=[$0], C=[$4])\n"
+        + "  LogicalJoin(condition=[=($0, $3)], joinType=[left])\n"
+        + "    LogicalTableScan(table=[[scott, DEPT]])\n"
+        + "    LogicalAggregate(group=[{0}], agg#0=[SINGLE_VALUE($1)])\n"
+        + "      LogicalProject(DEPTNO=[$1], EXPR$0=[+($1, $0)])\n"
+        + "        LogicalAggregate(group=[{0, 1}])\n"
+        + "          LogicalProject(SAL=[$5], DEPTNO=[$7])\n"
+        + "            LogicalFilter(condition=[IS NOT NULL($7)])\n"
+        + "              LogicalTableScan(table=[[scott, EMP]])\n";
+    assertThat(after, hasTree(planAfter));
   }
 }

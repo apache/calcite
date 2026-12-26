@@ -291,8 +291,7 @@ public class RelDecorrelator implements ReflectiveVisitor {
 
     // Re-propagate the hints.
     newRootRel = RelOptUtil.propagateRelHints(newRootRel, true);
-    // TODO: check invariant here
-    // CorrelateInvariantChecker.isValid(newRootRel, Litmus.THROW);
+    CorrelateInvariantChecker.isValid(newRootRel, Litmus.THROW);
     return newRootRel;
   }
 

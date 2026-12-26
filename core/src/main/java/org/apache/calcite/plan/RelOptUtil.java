@@ -23,6 +23,7 @@ import org.apache.calcite.config.CalciteSystemProperty;
 import org.apache.calcite.interpreter.Bindables;
 import org.apache.calcite.linq4j.Ord;
 import org.apache.calcite.linq4j.function.Experimental;
+import org.apache.calcite.plan.hep.HepRelVertex;
 import org.apache.calcite.plan.volcano.RelSubset;
 import org.apache.calcite.rel.RelCollations;
 import org.apache.calcite.rel.RelHomogeneousShuttle;
@@ -5149,6 +5150,11 @@ public abstract class RelOptUtil {
     private final VariableUsedVisitor vuv = new VariableUsedVisitor(this);
 
     @Override public RelNode visit(RelNode other) {
+      if (other instanceof HepRelVertex) {
+        // A vertex has no inputs; the plan below it is in its current rel
+        other.stripped().accept(this);
+        return other;
+      }
       other.collectVariablesUsed(vuv.variables);
       other.accept(vuv);
       RelNode result = super.visit(other);
