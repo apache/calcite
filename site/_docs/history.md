@@ -49,6 +49,11 @@ other software versions as specified in gradle.properties.
 #### Breaking Changes
 {: #breaking-1-43-0}
 
+* [<a href="https://issues.apache.org/jira/browse/CALCITE-8100">CALCITE-8100</a>]
+`ACOS` and `ASIN` now fail with "input is out of range" if the argument is less
+than -1 or greater than 1. Previously they returned NaN. A NaN argument still
+returns NaN.
+
 * [<a href="https://issues.apache.org/jira/browse/CALCITE-7988">CALCITE-7988</a>]
 `AsofJoin` has a new abstract method
 `copy(RelTraitSet traitSet, RexNode condition, RexNode matchCondition, RelNode left, RelNode right)`,
