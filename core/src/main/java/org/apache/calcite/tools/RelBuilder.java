@@ -3449,29 +3449,45 @@ public class RelBuilder {
     return join(joinType, condition, ImmutableSet.of());
   }
 
-  /** Creates a {@link Join} with correlating variables. */
+  /** Creates a {@link Join} with correlating variables.
+   *
+   * <p>If {@code variablesSet} contains exactly one variable and the right
+   * input uses it, this method may create a {@link Correlate} instead of a
+   * {@link Join}, and it throws if the left input uses the variable. A
+   * Correlate has no ON clause, so if the condition cannot be represented by a
+   * Correlate, for example because it references both inputs, use
+   * {@link #joinNoCorrelate(JoinRelType, RexNode, Set, List, boolean)}. */
   public RelBuilder join(JoinRelType joinType, RexNode condition,
       Set<CorrelationId> variablesSet) {
+    return join(joinType, condition, variablesSet, ImmutableList.of(), false, true);
+  }
+
+  /**
+   * Creates a join that defines {@code variablesSet} for sub-queries that
+   * remain in {@code condition}. Unlike {@link #join(JoinRelType, RexNode, Set)},
+   * this never creates a {@link Correlate}: a Correlate cannot represent a
+   * condition that references both inputs. The configured join factory creates
+   * the join.
+   *
+   * @param hints Hints to keep from the join being rebuilt
+   * @param semiJoinDone Whether the join was already rewritten to a semi-join
+   */
+  public RelBuilder joinNoCorrelate(JoinRelType joinType, RexNode condition,
+      Set<CorrelationId> variablesSet, List<RelHint> hints, boolean semiJoinDone) {
+    return join(joinType, condition, variablesSet, hints, semiJoinDone, false);
+  }
+
+  /** Creates a join, optionally turning one correlation variable into a Correlate. */
+  private RelBuilder join(JoinRelType joinType, RexNode condition,
+      Set<CorrelationId> variablesSet, List<RelHint> hints, boolean semiJoinDone,
+      boolean allowCorrelate) {
     Frame right = stack.pop();
     final Frame left = stack.pop();
     final RelNode join;
-    final boolean correlate = checkIfCorrelated(variablesSet, joinType, left.rel, right.rel);
+    final boolean correlate = allowCorrelate
+        && checkIfCorrelated(variablesSet, joinType, left.rel, right.rel);
     RexNode postCondition = literal(true);
-    if (config.simplify()) {
-      // Normalize expanded versions IS NOT DISTINCT FROM so that simplifier does not
-      // transform the expression to something unrecognizable
-      if (condition instanceof RexCall) {
-        condition =
-            RelOptUtil.collapseExpandedIsNotDistinctFromExpr((RexCall) condition,
-                getRexBuilder());
-      }
-
-      condition =
-          simplifier.simplifyUnknownAs(condition,
-              joinType == JoinRelType.LEFT_MARK
-                  ? RexUnknownAs.UNKNOWN
-                  : RexUnknownAs.FALSE);
-    }
+    condition = simplifyJoinCondition(joinType, condition);
     if (correlate) {
       final CorrelationId id = Iterables.getOnlyElement(variablesSet);
       // Correlate does not have an ON clause.
@@ -3506,7 +3522,7 @@ public class RelBuilder {
     } else {
       RelNode join0 =
           struct.joinFactory.createJoin(left.rel, right.rel,
-              ImmutableList.of(), condition, variablesSet, joinType, false);
+              hints, condition, variablesSet, joinType, semiJoinDone);
 
       if (join0 instanceof Join && config.pushJoinCondition()) {
         join = RelOptUtil.pushDownJoinConditions((Join) join0, this);
@@ -3521,6 +3537,26 @@ public class RelBuilder {
     stack.push(new Frame(join, fields));
     filter(postCondition);
     return this;
+  }
+
+  /** Simplifies a join condition when simplification is enabled. */
+  private RexNode simplifyJoinCondition(JoinRelType joinType, RexNode condition) {
+    if (config.simplify()) {
+      // Normalize expanded versions IS NOT DISTINCT FROM so that simplifier does not
+      // transform the expression to something unrecognizable
+      if (condition instanceof RexCall) {
+        condition =
+            RelOptUtil.collapseExpandedIsNotDistinctFromExpr((RexCall) condition,
+                getRexBuilder());
+      }
+
+      condition =
+          simplifier.simplifyUnknownAs(condition,
+              joinType == JoinRelType.LEFT_MARK
+                  ? RexUnknownAs.UNKNOWN
+                  : RexUnknownAs.FALSE);
+    }
+    return condition;
   }
 
   /** Creates a {@link Correlate}
