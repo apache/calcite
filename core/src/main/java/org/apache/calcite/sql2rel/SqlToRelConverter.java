@@ -218,6 +218,7 @@ import java.util.Deque;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -4211,6 +4212,9 @@ public class SqlToRelConverter {
     }
 
     final RexNode havingExpr;
+    // Correlation variables that the sub-queries in the HAVING clause use, and
+    // that the filter sets
+    final Set<CorrelationId> havingVariables = new LinkedHashSet<>();
     final PairList<RexNode, String> projects = PairList.of();
 
     try {
@@ -4299,7 +4303,9 @@ public class SqlToRelConverter {
         SqlNode newHaving = pushDownNotForIn(bb.scope, having);
         replaceSubQueries(bb, newHaving, RelOptUtil.Logic.UNKNOWN_AS_FALSE);
         RexNode having0 = bb.convertExpression(newHaving);
-        havingExpr = simplifyPredicate(having0);
+        havingExpr =
+            normalizeCorrelations(bb, simplifyPredicate(having0),
+                havingVariables);
       } else {
         havingExpr = relBuilder.literal(true);
       }
@@ -4350,17 +4356,7 @@ public class SqlToRelConverter {
 
     // implement HAVING (we have already checked that it is non-trivial)
     relBuilder.push(bb.root());
-    // Set the correlation variables used in this sub-query to the filter node,
-    // same logic is being used for the filter generated in where clause.
-    Set<CorrelationId> variableSet = new HashSet<>();
-    RexSubQuery subQ = RexUtil.SubQueryFinder.find(havingExpr);
-    if (subQ != null) {
-      CorrelationUse p = getCorrelationUse(bb, subQ.rel);
-      if (p != null) {
-        variableSet.add(p.id);
-      }
-    }
-    relBuilder.filter(variableSet, havingExpr);
+    relBuilder.filter(havingVariables, havingExpr);
 
     // implement the SELECT list
     relBuilder.project(projects.leftList(), projects.rightList())
@@ -4391,6 +4387,26 @@ public class SqlToRelConverter {
     selectList.forEach(e ->
         bb.columnMonotonicities.add(
             bb.scope.getMonotonicity(e)));
+  }
+
+  /** Normalizes the correlation variables of every sub-query in an expression,
+   * so that each sub-query uses at most one variable of the current scope, and
+   * adds these variables to {@code variables}. */
+  private RexNode normalizeCorrelations(Blackboard bb, RexNode node,
+      Set<CorrelationId> variables) {
+    return node.accept(new RexShuttle() {
+      @Override public RexNode visitSubQuery(RexSubQuery subQuery) {
+        // An operand, such as "x" in "x IN (SELECT ...)", may itself contain
+        // a sub-query
+        final RexNode e = super.visitSubQuery(subQuery);
+        final CorrelationUse p = getCorrelationUse(bb, subQuery.rel);
+        if (p == null) {
+          return e;
+        }
+        variables.add(p.id);
+        return p.r == subQuery.rel ? e : ((RexSubQuery) e).clone(p.r);
+      }
+    });
   }
 
   /**

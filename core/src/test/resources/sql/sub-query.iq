@@ -12060,3 +12060,81 @@ select dname from dept as d where exists (
 (1 row)
 
 !ok
+
+# [CALCITE-8088] Correlated sub-query in HAVING fails if it is not the first sub-query
+select deptno from emp group by deptno
+having count(*) > (select count(*) from dept)
+  and exists (select 1 from dept
+              where dept.deptno = emp.deptno and dept.loc = 'DALLAS');
++--------+
+| DEPTNO |
++--------+
+|     20 |
++--------+
+(1 row)
+
+!ok
+
+# Both sub-queries are correlated.
+select deptno from emp group by deptno
+having exists (select 1 from dept where dept.deptno = emp.deptno)
+  and exists (select 1 from dept
+              where dept.deptno = emp.deptno and dept.loc = 'DALLAS');
++--------+
+| DEPTNO |
++--------+
+|     20 |
++--------+
+(1 row)
+
+!ok
+
+# Scalar, IN and EXISTS sub-queries, under AND and OR.
+select deptno from emp group by deptno
+having count(*) > (select count(*) from dept)
+  and (deptno in (select deptno from dept
+                  where dept.deptno = emp.deptno and dept.loc = 'CHICAGO')
+    or exists (select 1 from dept
+               where dept.deptno = emp.deptno and dept.loc = 'DALLAS'))
+order by deptno;
++--------+
+| DEPTNO |
++--------+
+|     20 |
+|     30 |
++--------+
+(2 rows)
+
+!ok
+
+# The sub-queries use different keys, and the SELECT list also has a
+# correlated sub-query.
+select job, deptno,
+  (select dname from dept where dept.deptno = emp.deptno) as dname
+from emp group by job, deptno
+having exists (select 1 from dept
+               where dept.deptno = emp.deptno and dept.loc = 'DALLAS')
+  and (select max(e.sal) from emp as e where e.job = emp.job) < 2000;
++-------+--------+----------+
+| JOB   | DEPTNO | DNAME    |
++-------+--------+----------+
+| CLERK |     20 | RESEARCH |
++-------+--------+----------+
+(1 row)
+
+!ok
+
+# UNIQUE sub-query
+select deptno from emp group by deptno
+having count(*) > (select count(*) from dept)
+  and unique (select 1 from dept where dept.deptno = emp.deptno)
+order by deptno;
++--------+
+| DEPTNO |
++--------+
+|     20 |
+|     30 |
++--------+
+(2 rows)
+
+!ok
