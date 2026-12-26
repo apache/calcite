@@ -10151,6 +10151,10 @@ public class SqlOperatorTest {
         isWithin(1.0472d, 0.0001d));
     f.checkScalarApprox("acos(cast(0.5 as decimal(1, 1)))", "DOUBLE NOT NULL",
         isWithin(1.0472d, 0.0001d));
+    f.checkFails("acos(2)", "input is out of range", true);
+    f.checkFails("acos(-2)", "input is out of range", true);
+    f.checkFails("acos(cast(1.1 as double))", "input is out of range", true);
+    f.checkScalarApprox("acos(cast('NaN' as double))", "DOUBLE NOT NULL", "NaN");
     f.checkNull("acos(cast(null as integer))");
     f.checkNull("acos(cast(null as double))");
   }
@@ -10196,6 +10200,10 @@ public class SqlOperatorTest {
         isWithin(0.5236d, 0.0001d));
     f.checkScalarApprox("asin(cast(0.5 as decimal(1, 1)))", "DOUBLE NOT NULL",
         isWithin(0.5236d, 0.0001d));
+    f.checkFails("asin(2)", "input is out of range", true);
+    f.checkFails("asin(-2)", "input is out of range", true);
+    f.checkFails("asin(cast(1.1 as double))", "input is out of range", true);
+    f.checkScalarApprox("asin(cast('NaN' as double))", "DOUBLE NOT NULL", "NaN");
     f.checkNull("asin(cast(null as integer))");
     f.checkNull("asin(cast(null as double))");
   }

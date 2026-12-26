@@ -1747,8 +1747,8 @@ Note:
 | FLOOR(numeric)            | Rounds *numeric* down, returning the largest integer that is less than or equal to *numeric*
 | RAND([seed])              | Generates a random double between 0 and 1 inclusive, optionally initializing the random number generator with *seed*
 | RAND_INTEGER([seed, ] numeric) | Generates a random integer between 0 and *numeric* - 1 inclusive, optionally initializing the random number generator with *seed*
-| ACOS(numeric)             | Returns the arc cosine of *numeric*
-| ASIN(numeric)             | Returns the arc sine of *numeric*
+| ACOS(numeric)             | Returns the arc cosine of *numeric*. Returns NaN if *numeric* is NaN. Fails if *numeric* is less than -1.0 or greater than 1.0.
+| ASIN(numeric)             | Returns the arc sine of *numeric*. Returns NaN if *numeric* is NaN. Fails if *numeric* is less than -1.0 or greater than 1.0.
 | ATAN(numeric)             | Returns the arc tangent of *numeric*
 | ATAN2(numeric, numeric)   | Returns the arc tangent of the *numeric* coordinates
 | CBRT(numeric)             | Returns the cube root of *numeric*

@@ -4628,11 +4628,14 @@ public class SqlFunctions {
   // ACOS
   /** SQL <code>ACOS</code> operator applied to BigDecimal values. */
   public static double acos(BigDecimal b0) {
-    return Math.acos(b0.doubleValue());
+    return acos(b0.doubleValue());
   }
 
   /** SQL <code>ACOS</code> operator applied to double values. */
   public static double acos(double b0) {
+    if (b0 < -1.0 || b0 > 1.0) {
+      throw new IllegalArgumentException("input is out of range");
+    }
     return Math.acos(b0);
   }
 
@@ -4667,11 +4670,14 @@ public class SqlFunctions {
   // ASIN
   /** SQL <code>ASIN</code> operator applied to BigDecimal values. */
   public static double asin(BigDecimal b0) {
-    return Math.asin(b0.doubleValue());
+    return asin(b0.doubleValue());
   }
 
   /** SQL <code>ASIN</code> operator applied to double values. */
   public static double asin(double b0) {
+    if (b0 < -1.0 || b0 > 1.0) {
+      throw new IllegalArgumentException("input is out of range");
+    }
     return Math.asin(b0);
   }
 
