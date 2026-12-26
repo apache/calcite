@@ -11717,6 +11717,30 @@ order by e.ename;
 
 !ok
 
+# [CALCITE-7882] Both EXISTS clauses are correlated through the join's
+# variable, with the first depending on both sides and the second on the left.
+# Result validated against PostgreSQL 18.6.
+select e.ename, d.dname
+from emp as e join dept as d
+on exists (select 1 from emp as s where s.mgr = e.empno and s.deptno = d.deptno)
+  and exists (select 1 from emp as s where s.mgr = e.empno)
+order by e.ename, d.dname;
++-------+------------+
+| ENAME | DNAME      |
++-------+------------+
+| BLAKE | SALES      |
+| CLARK | ACCOUNTING |
+| FORD  | RESEARCH   |
+| JONES | RESEARCH   |
+| KING  | ACCOUNTING |
+| KING  | RESEARCH   |
+| KING  | SALES      |
+| SCOTT | RESEARCH   |
++-------+------------+
+(8 rows)
+
+!ok
+
 # [CALCITE-7887] SubQueryRemoveRule fails for a sub-query inside a window function
 # SELECT list with a sub-query correlated to the current scope followed by
 # one correlated to an outer scope. SubQueryRemoveRule used to rewrite one
