@@ -257,6 +257,19 @@ public class TimeFrameTest {
    * TIMESTAMPADD and TIMESTAMPDIFF accept a time frame larger than DAY for
    * a TIME operand and return wrong results</a>. */
   @Test void testAddTime() {
+    // Expected values were checked by arithmetic in milliseconds since midnight,
+    // reducing modulo 86_400_000 after truncating the added duration toward zero.
+    // +/-36 hours shifts the clock by 12 hours (37_230_000 -> 80_430_000);
+    // 72, 0 and +/-48 hours leave it unchanged. +/-15 minutes adds/subtracts
+    // 900_000 ms, giving 38_130_000/36_330_000; across midnight,
+    // 85_830_000 + 900_000 wraps to 330_000, and subtraction reverses this.
+    // +/-2 * 1.5 ms gives +/-3 ms; +/-1 * 1.5 ms truncates to +/-1 ms.
+    // +/-1000 microseconds equals +/-1 ms. For the overflow cases,
+    // MAX_VALUE is odd and MIN_VALUE is even, so their multiples of 36 hours
+    // reduce to 12 and 0 hours respectively, without overflowing intermediates.
+    // MONTH and MONTH4 change only the date, preserving the clock time;
+    // see the TIME cases in SqlOperatorTest.testTimestampAdd.
+    // ORPHAN has no conversion to a duration or calendar unit.
     final TimeFrameSet timeFrameSet = timeFrameSet();
     final int time = 37_230_000; // 10:20:30
     assertThat(timeFrameSet.addTime(time, 1, timeFrameSet.get("HOUR36")),
@@ -314,6 +327,14 @@ public class TimeFrameTest {
   }
 
   @Test void testDiffTime() {
+    // Expected differences were checked by dividing (time2 - time) by the
+    // frame duration and truncating toward zero, without wrapping midnight:
+    // +/-90 minutes / 60 gives +/-1; +/-100 minutes / 15 gives +/-6;
+    // (1_000 - 86_399_000) / 3_600_000 gives -23; +/-3 ms / 1.5 gives +/-2.
+    // +/-1 hour contains no whole DAY, WEEK, ISOWEEK or HOUR36; equal times
+    // also give zero. MONTH and MONTH4 give zero because TIME has no date
+    // component (see the TIME cases in SqlOperatorTest.testTimestampDiff).
+    // ORPHAN has no conversion to a duration or calendar unit.
     final TimeFrameSet timeFrameSet = timeFrameSet();
     final int time = 37_230_000; // 10:20:30
     final int time2 = 40_830_000; // 11:20:30
