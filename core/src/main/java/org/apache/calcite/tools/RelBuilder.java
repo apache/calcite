@@ -3487,21 +3487,7 @@ public class RelBuilder {
     final boolean correlate = allowCorrelate
         && checkIfCorrelated(variablesSet, joinType, left.rel, right.rel);
     RexNode postCondition = literal(true);
-    if (config.simplify()) {
-      // Normalize expanded versions IS NOT DISTINCT FROM so that simplifier does not
-      // transform the expression to something unrecognizable
-      if (condition instanceof RexCall) {
-        condition =
-            RelOptUtil.collapseExpandedIsNotDistinctFromExpr((RexCall) condition,
-                getRexBuilder());
-      }
-
-      condition =
-          simplifier.simplifyUnknownAs(condition,
-              joinType == JoinRelType.LEFT_MARK
-                  ? RexUnknownAs.UNKNOWN
-                  : RexUnknownAs.FALSE);
-    }
+    condition = simplifyJoinCondition(joinType, condition);
     if (correlate) {
       final CorrelationId id = Iterables.getOnlyElement(variablesSet);
       // Correlate does not have an ON clause.
@@ -3551,6 +3537,26 @@ public class RelBuilder {
     stack.push(new Frame(join, fields));
     filter(postCondition);
     return this;
+  }
+
+  /** Simplifies a join condition when simplification is enabled. */
+  private RexNode simplifyJoinCondition(JoinRelType joinType, RexNode condition) {
+    if (config.simplify()) {
+      // Normalize expanded versions IS NOT DISTINCT FROM so that simplifier does not
+      // transform the expression to something unrecognizable
+      if (condition instanceof RexCall) {
+        condition =
+            RelOptUtil.collapseExpandedIsNotDistinctFromExpr((RexCall) condition,
+                getRexBuilder());
+      }
+
+      condition =
+          simplifier.simplifyUnknownAs(condition,
+              joinType == JoinRelType.LEFT_MARK
+                  ? RexUnknownAs.UNKNOWN
+                  : RexUnknownAs.FALSE);
+    }
+    return condition;
   }
 
   /** Creates a {@link Correlate}
