@@ -257,7 +257,8 @@ public class TimeFrameTest {
    * TIMESTAMPADD and TIMESTAMPDIFF accept a time frame larger than DAY for
    * a TIME operand and return wrong results</a>. */
   @Test void testAddTime() {
-    // Expected values were checked by arithmetic in milliseconds since midnight,
+    // An independent Python program checked the expected values for these
+    // test inputs using arithmetic in milliseconds since midnight,
     // reducing modulo 86_400_000 after truncating the added duration toward zero.
     // +/-36 hours shifts the clock by 12 hours (37_230_000 -> 80_430_000);
     // 72, 0 and +/-48 hours leave it unchanged. +/-15 minutes adds/subtracts
@@ -327,7 +328,8 @@ public class TimeFrameTest {
   }
 
   @Test void testDiffTime() {
-    // Expected differences were checked by dividing (time2 - time) by the
+    // An independent Python program checked the expected differences for
+    // these test inputs by dividing (time2 - time) by the
     // frame duration and truncating toward zero, without wrapping midnight:
     // +/-90 minutes / 60 gives +/-1; +/-100 minutes / 15 gives +/-6;
     // (1_000 - 86_399_000) / 3_600_000 gives -23; +/-3 ms / 1.5 gives +/-2.
