@@ -505,6 +505,10 @@ public class SubQueryRemoveRule
         // the join requires them to equal the operands before k. For example,
         // the term for x2 in "(x0, x1, x2) < SOME (SELECT a0, a1, a2 FROM s)"
         // groups by a0, a1 and joins on "x0 = q.a0 AND x1 = q.a1".
+        // Look up the generated aggregate fields by ordinal rather than by name,
+        // because a prefix column may be named "m", "c", "d", or "trueLiteral".
+        final int aggOffset =
+            builder.peek().getRowType().getFieldCount() + prefixLength;
         builder.push(rel)
             .aggregate(builder.groupKey(ImmutableBitSet.range(prefixLength)),
                 builder.aggregateCall(minMax, builder.field(column)).as("m"),
@@ -518,21 +522,22 @@ public class SubQueryRemoveRule
               builder.equals(operands.get(i), builder.field(2, 1, i)));
         }
         builder.join(JoinRelType.LEFT, builder.and(prefixEquals), variablesSet);
+        final RexNode m = builder.field(aggOffset);
+        final RexNode c = builder.field(aggOffset + 1);
+        final RexNode d = builder.field(aggOffset + 2);
+        final RexNode indicatorField = builder.field(aggOffset + 3);
         caseRexNode =
             builder.call(SqlStdOperatorTable.CASE,
-                builder.isNull(builder.field(qAlias, indicator)),
+                builder.isNull(indicatorField),
                 literalFalse,
-                builder.equals(builder.field(qAlias, "c"), builder.literal(0)),
+                builder.equals(c, builder.literal(0)),
                 literalFalse,
                 builder.call(SqlStdOperatorTable.IS_TRUE,
-                    builder.call(RexUtil.op(comparisonKind),
-                        operand, builder.field(qAlias, "m"))),
+                    builder.call(RexUtil.op(comparisonKind), operand, m)),
                 literalTrue,
-                builder.greaterThan(builder.field(qAlias, "c"),
-                    builder.field(qAlias, "d")),
+                builder.greaterThan(c, d),
                 literalUnknown,
-                builder.call(RexUtil.op(comparisonKind),
-                    operand, builder.field(qAlias, "m")));
+                builder.call(RexUtil.op(comparisonKind), operand, m));
         break;
 
       case NOT_EQUALS:

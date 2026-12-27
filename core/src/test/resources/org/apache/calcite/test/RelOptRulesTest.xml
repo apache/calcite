@@ -20712,6 +20712,88 @@ LogicalProject(EMPNO=[$0], ENAME=[$1], JOB=[$2], MGR=[$3], HIREDATE=[$4], SAL=[$
 ]]>
     </Resource>
   </TestCase>
+  <TestCase name="testSomeWithCollidingPrefixColumns">
+    <Resource name="sql">
+      <![CDATA[select (0, 0, 0, 0, 2) < some (
+  select "c", "m", "d", "trueLiteral", x
+  from (values (0, 0, 0, 0, 10)) as s("c", "m", "d", "trueLiteral", x))]]>
+    </Resource>
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalProject(EXPR$0=[< SOME(0, 0, 0, 0, 2, {
+LogicalProject(c=[$0], m=[$1], d=[$2], trueLiteral=[$3], X=[$4])
+  LogicalValues(tuples=[[{ 0, 0, 0, 0, 10 }]])
+})])
+  LogicalValues(tuples=[[{ 0 }]])
+]]>
+    </Resource>
+    <Resource name="planAfter">
+      <![CDATA[
+LogicalProject(EXPR$0=[CAST(OR(CASE(=($2, 0), false, IS TRUE(<(0, $1)), true, >($2, $3), null:BOOLEAN, <(0, $1)), CASE(IS NULL($8), false, =($6, 0), false, IS TRUE(<(0, $5)), true, >($6, $7), null:BOOLEAN, <(0, $5)), CASE(IS NULL($14), false, =($12, 0), false, IS TRUE(<(0, $11)), true, >($12, $13), null:BOOLEAN, <(0, $11)), CASE(IS NULL($21), false, =($19, 0), false, IS TRUE(<(0, $18)), true, >($19, $20), null:BOOLEAN, <(0, $18)), CASE(IS NULL($29), false, =($27, 0), false, IS TRUE(<(2, $26)), true, >($27, $28), null:BOOLEAN, <(2, $26)))):BOOLEAN NOT NULL])
+  LogicalJoin(condition=[AND(=(0, $22), =(0, $23), =(0, $24), =(0, $25))], joinType=[left])
+    LogicalJoin(condition=[AND(=(0, $15), =(0, $16), =(0, $17))], joinType=[left])
+      LogicalJoin(condition=[AND(=(0, $9), =(0, $10))], joinType=[left])
+        LogicalJoin(condition=[=(0, $4)], joinType=[left])
+          LogicalJoin(condition=[true], joinType=[inner])
+            LogicalValues(tuples=[[{ 0 }]])
+            LogicalProject(m=[$0], c=[$1], d=[$1])
+              LogicalAggregate(group=[{}], m=[MAX($0)], c=[COUNT()])
+                LogicalProject(c=[$0])
+                  LogicalValues(tuples=[[{ 0, 0, 0, 0, 10 }]])
+          LogicalProject(c=[$0], m=[$1], c0=[$2], d=[$2], trueLiteral=[$3])
+            LogicalAggregate(group=[{0}], m=[MAX($1)], c=[COUNT()], trueLiteral=[LITERAL_AGG(true)])
+              LogicalProject(c=[$0], m=[$1])
+                LogicalValues(tuples=[[{ 0, 0, 0, 0, 10 }]])
+        LogicalProject(c=[$0], m=[$1], m0=[$2], c0=[$3], d=[$3], trueLiteral=[$4])
+          LogicalAggregate(group=[{0, 1}], m=[MAX($2)], c=[COUNT()], trueLiteral=[LITERAL_AGG(true)])
+            LogicalProject(c=[$0], m=[$1], d=[$2])
+              LogicalValues(tuples=[[{ 0, 0, 0, 0, 10 }]])
+      LogicalProject(c=[$0], m=[$1], d=[$2], m0=[$3], c0=[$4], d0=[$4], trueLiteral=[$5])
+        LogicalAggregate(group=[{0, 1, 2}], m=[MAX($3)], c=[COUNT()], trueLiteral=[LITERAL_AGG(true)])
+          LogicalProject(c=[$0], m=[$1], d=[$2], trueLiteral=[$3])
+            LogicalValues(tuples=[[{ 0, 0, 0, 0, 10 }]])
+    LogicalProject(c=[$0], m=[$1], d=[$2], trueLiteral=[$3], m0=[$4], c0=[$5], d0=[$5], trueLiteral0=[$6])
+      LogicalAggregate(group=[{0, 1, 2, 3}], m=[MAX($4)], c=[COUNT()], trueLiteral=[LITERAL_AGG(true)])
+        LogicalProject(c=[$0], m=[$1], d=[$2], trueLiteral=[$3], X=[$4])
+          LogicalValues(tuples=[[{ 0, 0, 0, 0, 10 }]])
+]]>
+    </Resource>
+  </TestCase>
+  <TestCase name="testSomeWithCollidingPrefixColumnsNullable">
+    <Resource name="sql">
+      <![CDATA[select (0, 10) < some (
+  select "d", x
+  from (values (0, 2), (0, cast(null as int))) as s("d", x)
+  where x is not null)]]>
+    </Resource>
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalProject(EXPR$0=[< SOME(0, 10, {
+LogicalProject(d=[$0], X=[$1])
+  LogicalFilter(condition=[IS NOT NULL($1)])
+    LogicalValues(tuples=[[{ 0, 2 }, { 0, null }]])
+})])
+  LogicalValues(tuples=[[{ 0 }]])
+]]>
+    </Resource>
+    <Resource name="planAfter">
+      <![CDATA[
+LogicalProject(EXPR$0=[OR(CASE(=($2, 0), false, IS TRUE(<(0, $1)), true, >($2, $3), null:BOOLEAN, <(0, $1)), CASE(IS NULL($8), false, =($6, 0), false, IS TRUE(<(10, $5)), true, >($6, $7), null:BOOLEAN, <(10, $5)))])
+  LogicalJoin(condition=[=(0, $4)], joinType=[left])
+    LogicalJoin(condition=[true], joinType=[inner])
+      LogicalValues(tuples=[[{ 0 }]])
+      LogicalProject(m=[$0], c=[$1], d=[$1])
+        LogicalAggregate(group=[{}], m=[MAX($0)], c=[COUNT()])
+          LogicalProject(d=[$0])
+            LogicalFilter(condition=[IS NOT NULL($1)])
+              LogicalValues(tuples=[[{ 0, 2 }, { 0, null }]])
+    LogicalAggregate(group=[{0}], m=[MAX($1)], c=[COUNT()], d=[COUNT($1)], trueLiteral=[LITERAL_AGG(true)])
+      LogicalProject(d=[$0], X=[$1])
+        LogicalFilter(condition=[IS NOT NULL($1)])
+          LogicalValues(tuples=[[{ 0, 2 }, { 0, null }]])
+]]>
+    </Resource>
+  </TestCase>
   <TestCase name="testSomeWithEquality">
     <Resource name="sql">
       <![CDATA[select * from emp e1

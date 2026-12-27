@@ -1049,4 +1049,132 @@ select 1 = any(split('1,2', ',')) as b, 3 = any(split('1,2', ',')) as c;
 
 !ok
 
+# [CALCITE-8109] SubQueryRemoveRule returns wrong results when multi-column SOME
+# subquery has prefix column named c, m, or d
+# All results below were validated with PostgreSQL 17.12.
+# DuckDB 2.0.1 also matched the non-NULL uncorrelated queries (it orders NULL
+# fields inside ROW comparisons instead of returning UNKNOWN, and does not yet
+# support correlated multi-column ANY/ALL).
+!use scott
+SELECT (0, 2) < SOME (SELECT "c", x FROM (VALUES (0, 10)) AS s("c", x));
++--------+
+| EXPR$0 |
++--------+
+| true   |
++--------+
+(1 row)
+
+!ok
+
+SELECT (0, 2) < SOME (SELECT "m", x FROM (VALUES (0, 10)) AS s("m", x));
++--------+
+| EXPR$0 |
++--------+
+| true   |
++--------+
+(1 row)
+
+!ok
+
+SELECT (0, 10) < SOME (SELECT "d", x FROM (VALUES (0, 2), (0, CAST(NULL AS INT))) AS s("d", x) WHERE x IS NOT NULL);
++--------+
+| EXPR$0 |
++--------+
+| false  |
++--------+
+(1 row)
+
+!ok
+
+SELECT (CAST('a' AS VARCHAR), 2) < SOME (SELECT "c", x FROM (VALUES (CAST('a' AS VARCHAR), 10)) AS s("c", x));
++--------+
+| EXPR$0 |
++--------+
+| true   |
++--------+
+(1 row)
+
+!ok
+
+SELECT
+  (CAST(NULL AS INT), 2) < SOME (SELECT "c", x FROM (VALUES (0, 10), (CAST(NULL AS INT), 20)) AS s("c", x)) AS null_lhs,
+  (0, 2) < SOME (SELECT "c", x FROM (VALUES (0, 10), (CAST(NULL AS INT), 20)) AS s("c", x)) AS null_prefix,
+  (5, 10) < SOME (SELECT "d", x FROM (VALUES (5, 2), (5, CAST(NULL AS INT))) AS s("d", x)) AS null_x;
++----------+-------------+--------+
+| NULL_LHS | NULL_PREFIX | NULL_X |
++----------+-------------+--------+
+|          | true        |        |
++----------+-------------+--------+
+(1 row)
+
+!ok
+
+SELECT
+  (0, 10) <= SOME (SELECT "c", x FROM (VALUES (0, 10)) AS s("c", x)) AS le_some,
+  (0, 10) > SOME (SELECT "c", x FROM (VALUES (0, 2)) AS s("c", x)) AS gt_some,
+  (0, 2) >= SOME (SELECT "m", x FROM (VALUES (0, 10)) AS s("m", x)) AS ge_some,
+  (0, 2) >= ALL (SELECT "c", x FROM (VALUES (0, 10)) AS s("c", x)) AS ge_all,
+  (0, 2) < SOME (SELECT "c", x FROM (VALUES (0, 10)) AS s("c", x) WHERE x > 100) AS empty_some;
++---------+---------+---------+--------+------------+
+| LE_SOME | GT_SOME | GE_SOME | GE_ALL | EMPTY_SOME |
++---------+---------+---------+--------+------------+
+| true    | true    | false   | false  | false      |
++---------+---------+---------+--------+------------+
+(1 row)
+
+!ok
+
+SELECT (0, 0, 2) < SOME (SELECT "c", "m", x FROM (VALUES (0, 0, 10)) AS s("c", "m", x));
++--------+
+| EXPR$0 |
++--------+
+| true   |
++--------+
+(1 row)
+
+!ok
+
+SELECT
+  (0, 2) < SOME (SELECT "trueLiteral", x FROM (VALUES (0, 10)) AS s("trueLiteral", x)) AS matched,
+  (1, 2) < SOME (SELECT "trueLiteral", x FROM (VALUES (0, 10)) AS s("trueLiteral", x)) AS unmatched,
+  (false, 2) < SOME (SELECT "trueLiteral", x FROM (VALUES (false, 10)) AS s("trueLiteral", x)) AS bool_prefix;
++---------+-----------+-------------+
+| MATCHED | UNMATCHED | BOOL_PREFIX |
++---------+-----------+-------------+
+| true    | false     | true        |
++---------+-----------+-------------+
+(1 row)
+
+!ok
+
+SELECT t.x, t.y
+FROM (VALUES (0, 2), (0, 20)) AS t(x, y)
+WHERE (t.x, t.y) < SOME (SELECT "c", x FROM (VALUES (0, 10)) AS s("c", x));
++---+---+
+| X | Y |
++---+---+
+| 0 | 2 |
++---+---+
+(1 row)
+
+!ok
+
+WITH t(x, y) AS (VALUES (0, 2), (0, 20)),
+     s("c", "m", x) AS (VALUES (0, 0, 10))
+SELECT t.x, t.y,
+  (t.x, t.y) < SOME (SELECT s."c", s.x FROM s WHERE s."c" = t.x) AS lt_c,
+  (t.x, t.y) < SOME (SELECT s."m", s.x FROM s WHERE s."m" = t.x) AS lt_m,
+  (t.x, t.y) >= ALL (SELECT s."c", s.x FROM s WHERE s."c" = t.x) AS ge_all
+FROM t
+ORDER BY t.x, t.y;
++---+----+-------+-------+--------+
+| X | Y  | LT_C  | LT_M  | GE_ALL |
++---+----+-------+-------+--------+
+| 0 |  2 | true  | true  | false  |
+| 0 | 20 | false | false | true   |
++---+----+-------+-------+--------+
+(2 rows)
+
+!ok
+
 # End some.iq
