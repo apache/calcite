@@ -33,6 +33,8 @@ import org.apache.calcite.rel.core.TableModify;
 import org.apache.calcite.rel.core.TableScan;
 import org.apache.calcite.rel.core.Union;
 import org.apache.calcite.rel.core.Values;
+import org.apache.calcite.util.Bug;
+import org.apache.calcite.util.Util;
 
 import org.jspecify.annotations.Nullable;
 
@@ -172,6 +174,9 @@ public class RelMdMinRowCount
   }
 
   public Double getMinRowCount(RelSubset rel, RelMetadataQuery mq) {
+    // FIXME [CALCITE-1048] Derive a tighter lower bound from the subset's
+    // members while handling cyclic metadata dependencies.
+    Util.discard(Bug.CALCITE_1048_FIXED);
     return 0D;
   }
 
