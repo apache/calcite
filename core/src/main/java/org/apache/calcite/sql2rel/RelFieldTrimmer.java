@@ -48,7 +48,6 @@ import org.apache.calcite.rel.logical.LogicalTableModify;
 import org.apache.calcite.rel.logical.LogicalValues;
 import org.apache.calcite.rel.metadata.RelMetadataQuery;
 import org.apache.calcite.rel.type.RelDataType;
-import org.apache.calcite.rel.type.RelDataTypeFactory;
 import org.apache.calcite.rel.type.RelDataTypeField;
 import org.apache.calcite.rel.type.RelDataTypeImpl;
 import org.apache.calcite.rex.RexBuilder;
@@ -65,6 +64,7 @@ import org.apache.calcite.sql.SqlExplainFormat;
 import org.apache.calcite.sql.SqlExplainLevel;
 import org.apache.calcite.sql.SqlKind;
 import org.apache.calcite.sql.validate.SqlValidator;
+import org.apache.calcite.sql.validate.SqlValidatorUtil;
 import org.apache.calcite.tools.RelBuilder;
 import org.apache.calcite.util.Bug;
 import org.apache.calcite.util.ImmutableBitSet;
@@ -365,33 +365,6 @@ public class RelFieldTrimmer implements ReflectiveVisitor {
   }
 
   protected TrimResult result(RelNode r, final Mapping mapping) {
-    final RexBuilder rexBuilder = relBuilder.getRexBuilder();
-    for (final CorrelationId correlation : r.getVariablesSet()) {
-      r =
-          r.accept(new CorrelationReferenceFinder() {
-            @Override protected RexNode handle(RexFieldAccess fieldAccess) {
-              final RexCorrelVariable v =
-                  (RexCorrelVariable) fieldAccess.getReferenceExpr();
-              if (v.id.equals(correlation)
-                  && v.getType().getFieldCount() == mapping.getSourceCount()) {
-                final int old = fieldAccess.getField().getIndex();
-                final int new_ = mapping.getTarget(old);
-                final RelDataTypeFactory.Builder typeBuilder =
-                    relBuilder.getTypeFactory().builder();
-                for (int target : Util.range(mapping.getTargetCount())) {
-                  typeBuilder.add(
-                      v.getType().getFieldList().get(mapping.getSource(target)));
-                }
-                final RexNode newV =
-                    rexBuilder.makeCorrel(typeBuilder.build(), v.id);
-                if (old != new_) {
-                  return rexBuilder.makeFieldAccess(newV, new_);
-                }
-              }
-              return fieldAccess;
-            }
-          });
-    }
     return new TrimResult(r, mapping);
   }
 
@@ -491,12 +464,7 @@ public class RelFieldTrimmer implements ReflectiveVisitor {
     // Build new project expressions, and populate the mapping.
     final List<RexNode> newProjects = new ArrayList<>();
     final RexVisitor<RexNode> shuttle =
-        new RexPermuteInputsShuttle(inputMapping, newInput) {
-          @Override public RexNode visitSubQuery(RexSubQuery subQuery) {
-            subQuery = (RexSubQuery) super.visitSubQuery(subQuery);
-            return trimSubQuery(subQuery);
-          }
-        };
+        createInputRemapper(calc, inputMapping, newInput.getRowType(), newInput);
     final Mapping mapping =
         Mappings.create(
             MappingType.INVERSE_SURJECTION,
@@ -574,27 +542,8 @@ public class RelFieldTrimmer implements ReflectiveVisitor {
 
     // Build new project expressions, and populate the mapping.
     final List<RexNode> newProjects = new ArrayList<>();
-    final RexVisitor<RexNode> shuttle;
-
-    if (!project.getVariablesSet().isEmpty()) {
-      shuttle = new RexPermuteInputsShuttle(inputMapping, newInput) {
-        @Override public RexNode visitSubQuery(RexSubQuery subQuery) {
-          subQuery = (RexSubQuery) super.visitSubQuery(subQuery);
-          subQuery = trimSubQuery(subQuery);
-
-          return RelOptUtil.remapCorrelatesInSuqQuery(relBuilder.getRexBuilder(),
-            subQuery, project.getVariablesSet().iterator().next(),
-              newInput.getRowType(), inputMapping);
-        }
-      };
-    } else {
-      shuttle = new RexPermuteInputsShuttle(inputMapping, newInput) {
-        @Override public RexNode visitSubQuery(RexSubQuery subQuery) {
-          subQuery = (RexSubQuery) super.visitSubQuery(subQuery);
-          return trimSubQuery(subQuery);
-        }
-      };
-    }
+    final RexVisitor<RexNode> shuttle =
+        createInputRemapper(project, inputMapping, newInput.getRowType(), newInput);
 
     final Mapping mapping =
         Mappings.create(
@@ -617,6 +566,24 @@ public class RelFieldTrimmer implements ReflectiveVisitor {
     relBuilder.project(newProjects, newRowType.getFieldNames(), false, project.getVariablesSet());
     final RelNode newProject = relBuilder.build();
     return result(newProject, mapping, project);
+  }
+
+  /** Remaps input references and the correlated references in sub-queries
+   * against the same trimmed inputs. */
+  private RexVisitor<RexNode> createInputRemapper(RelNode rel, Mapping inputMapping,
+      RelDataType correlRowType, RelNode... inputs) {
+    return new RexPermuteInputsShuttle(inputMapping, inputs) {
+      @Override public RexNode visitSubQuery(RexSubQuery subQuery) {
+        subQuery = (RexSubQuery) super.visitSubQuery(subQuery);
+        subQuery = trimSubQuery(subQuery);
+        for (CorrelationId id : rel.getVariablesSet()) {
+          subQuery =
+              RelOptUtil.remapCorrelatesInSuqQuery(relBuilder.getRexBuilder(),
+                  subQuery, id, correlRowType, inputMapping);
+        }
+        return subQuery;
+      }
+    };
   }
 
   /** Trims the fields of the relational expression wrapped by a sub-query.
@@ -730,14 +697,8 @@ public class RelFieldTrimmer implements ReflectiveVisitor {
       return result(filter, Mappings.createIdentity(fieldCount));
     }
 
-    // Build new project expressions, and populate the mapping.
     final RexVisitor<RexNode> shuttle =
-        new RexPermuteInputsShuttle(inputMapping, newInput) {
-          @Override public RexNode visitSubQuery(RexSubQuery subQuery) {
-            subQuery = (RexSubQuery) super.visitSubQuery(subQuery);
-            return trimSubQuery(subQuery);
-          }
-        };
+        createInputRemapper(filter, inputMapping, newInput.getRowType(), newInput);
     RexNode newConditionExpr =
         conditionExpr.accept(shuttle);
 
@@ -998,21 +959,21 @@ public class RelFieldTrimmer implements ReflectiveVisitor {
     }
 
     // Build new join.
+    final RelNode newLeft = newInputs.get(0);
+    final RelNode newRight = newInputs.get(1);
+    final RelDataType correlRowType =
+        SqlValidatorUtil.createJoinType(relBuilder.getTypeFactory(),
+            newLeft.getRowType(), newRight.getRowType(),
+            null, ImmutableList.of());
     final RexVisitor<RexNode> shuttle =
-        new RexPermuteInputsShuttle(
-            mapping, newInputs.get(0), newInputs.get(1)) {
-          @Override public RexNode visitSubQuery(RexSubQuery subQuery) {
-            subQuery = (RexSubQuery) super.visitSubQuery(subQuery);
-            return trimSubQuery(subQuery);
-          }
-        };
+        createInputRemapper(join, mapping, correlRowType, newLeft, newRight);
     RexNode newConditionExpr =
         conditionExpr.accept(shuttle);
     RexNode newMatchConditionExpr =
         matchConditionExpr != null ? matchConditionExpr.accept(shuttle) : null;
 
-    relBuilder.push(newInputs.get(0));
-    relBuilder.push(newInputs.get(1));
+    relBuilder.push(newLeft);
+    relBuilder.push(newRight);
 
     switch (join.getJoinType()) {
     case SEMI:

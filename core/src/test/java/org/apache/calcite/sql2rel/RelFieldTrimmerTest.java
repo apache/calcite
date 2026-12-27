@@ -16,6 +16,7 @@
  */
 package org.apache.calcite.sql2rel;
 
+import org.apache.calcite.plan.RelOptUtil;
 import org.apache.calcite.plan.RelTraitDef;
 import org.apache.calcite.plan.hep.HepPlanner;
 import org.apache.calcite.plan.hep.HepProgram;
@@ -44,6 +45,7 @@ import org.apache.calcite.tools.Frameworks;
 import org.apache.calcite.tools.Programs;
 import org.apache.calcite.tools.RelBuilder;
 import org.apache.calcite.util.Holder;
+import org.apache.calcite.util.ImmutableBitSet;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableSet;
@@ -60,6 +62,7 @@ import static org.apache.calcite.test.Matchers.hasFieldNames;
 import static org.apache.calcite.test.Matchers.hasTree;
 
 import static org.hamcrest.CoreMatchers.instanceOf;
+import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -795,6 +798,7 @@ class RelFieldTrimmerTest {
         + "      LogicalTableScan(table=[[scott, EMP]])\n";
 
     assertThat(trimmed, hasTree(expected));
+    assertThat(RelOptUtil.correlationColumns(v.get().id, trimmed), is(ImmutableBitSet.of(1)));
   }
 
   /**
@@ -847,6 +851,7 @@ class RelFieldTrimmerTest {
         + "    LogicalProject(EMPNO=[$0], MGR=[$3], SAL=[$5])\n"
         + "      LogicalTableScan(table=[[scott, EMP]])\n";
     assertThat(trimmed, hasTree(expected));
+    assertThat(RelOptUtil.correlationColumns(v.get().id, trimmed), is(ImmutableBitSet.of(1)));
   }
 
   /** Test case for
@@ -910,6 +915,7 @@ class RelFieldTrimmerTest {
         + "    LogicalProject(DEPTNO=[$0], DNAME=[$1])\n"
         + "      LogicalTableScan(table=[[scott, DEPT]])\n";
     assertThat(trimmed, hasTree(expected));
+    assertThat(RelOptUtil.correlationColumns(v.get().id, trimmed), is(ImmutableBitSet.of(2)));
   }
 
   /** Test case for
