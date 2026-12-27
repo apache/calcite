@@ -106,8 +106,8 @@ public class RelMdMinRowCount
     return mq.getMinRowCount(rel.getInput());
   }
 
-  public @Nullable Double getMinRowCount(Sample rel, RelMetadataQuery mq) {
-    return mq.getMinRowCount(rel.getInput());
+  public Double getMinRowCount(Sample rel, RelMetadataQuery mq) {
+    return 0D;
   }
 
   public Double getMinRowCount(Sort rel, RelMetadataQuery mq) {

@@ -42,4 +42,20 @@ select deptno from "scott".dept tablesample system(100);
 
 !ok
 
+# [CALCITE-8102] Incorrect RelMdMinRowCount for Sample can cause wrong query results
+# Seed 10 discards the single row produced by COUNT(*).
+select exists (
+  select *
+  from (select count(*) from "scott".dept)
+  tablesample bernoulli(1) repeatable(10)
+) as e;
++-------+
+| E     |
++-------+
+| false |
++-------+
+(1 row)
+
+!ok
+
 # End tablesample.iq
