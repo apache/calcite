@@ -3939,6 +3939,34 @@ LogicalProject(EMPNO=[$0], ENAME=[$1], EXPR$0=[$9], CURRENT_TIMESTAMP=[$10])
 ]]>
     </Resource>
   </TestCase>
+  <TestCase name="testCrossJoinWithWindowSingleRowOnLeft">
+    <Resource name="sql">
+      <![CDATA[select v.c, e.empno from (select count(*) over () as c from (values (1)) as u(a)) v cross join emp e]]>
+    </Resource>
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalProject(C=[$0], EMPNO=[$1])
+  LogicalJoin(condition=[true], joinType=[inner])
+    LogicalProject(C=[COUNT() OVER ()])
+      LogicalValues(tuples=[[{ 1 }]])
+    LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+  </TestCase>
+  <TestCase name="testCrossJoinWithWindowSingleRowOnRight">
+    <Resource name="sql">
+      <![CDATA[select e.empno, v.c from emp e cross join (select count(*) over () as c from (values (1)) as u(a)) v]]>
+    </Resource>
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalProject(EMPNO=[$0], C=[$9])
+  LogicalJoin(condition=[true], joinType=[inner])
+    LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+    LogicalProject(C=[COUNT() OVER ()])
+      LogicalValues(tuples=[[{ 1 }]])
+]]>
+    </Resource>
+  </TestCase>
   <TestCase name="testCustomColumnResolvingInCorrelatedSubQuery">
     <Resource name="sql">
       <![CDATA[select *

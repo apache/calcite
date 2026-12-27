@@ -1836,4 +1836,106 @@ from emp where deptno = 10;
 
 !set hep-rules original
 
+# [CALCITE-8106] SingleValuesOptimizationRules should not remove JOIN with
+# window function over single-row VALUES
+select t.x, v.c
+from (values (10), (20)) as t(x)
+join (select count(*) over () as c from (values (1)) as u(a)) as v on true
+order by t.x;
++----+---+
+| X  | C |
++----+---+
+| 10 | 1 |
+| 20 | 1 |
++----+---+
+(2 rows)
+
+!ok
+
+select t.x, v.rn
+from (values (10), (20)) as t(x)
+join (select row_number() over () as rn from (values (1)) as u(a)) as v on true
+order by t.x;
++----+----+
+| X  | RN |
++----+----+
+| 10 |  1 |
+| 20 |  1 |
++----+----+
+(2 rows)
+
+!ok
+
+select v.c, t.x
+from (select count(*) over () as c from (values (1)) as u(a)) as v
+join (values (10), (20)) as t(x) on true
+order by t.x;
++---+----+
+| C | X  |
++---+----+
+| 1 | 10 |
+| 1 | 20 |
++---+----+
+(2 rows)
+
+!ok
+
+select t.x, v.c
+from (values (10), (20)) as t(x)
+left join (select count(*) over () as c from (values (1)) as u(a)) as v
+  on t.x = 10
+order by t.x;
++----+---+
+| X  | C |
++----+---+
+| 10 | 1 |
+| 20 |   |
++----+---+
+(2 rows)
+
+!ok
+
+select v.c, t.x
+from (select count(*) over () as c from (values (1)) as u(a)) as v
+right join (values (10), (20)) as t(x)
+  on t.x = 10
+order by t.x;
++---+----+
+| C | X  |
++---+----+
+| 1 | 10 |
+|   | 20 |
++---+----+
+(2 rows)
+
+!ok
+
+select t.x, v.c
+from (values (1), (2)) as t(x)
+join (select count(*) over () as c from (values (1)) as u(a)) as v
+  on t.x = v.c
+order by t.x;
++---+---+
+| X | C |
++---+---+
+| 1 | 1 |
++---+---+
+(1 row)
+
+!ok
+
+select t.x, v.s
+from (values (10), (20)) as t(x)
+join (select sum(a) over () + 1 as s from (values (5)) as u(a)) as v on true
+order by t.x;
++----+---+
+| X  | S |
++----+---+
+| 10 | 6 |
+| 20 | 6 |
++----+---+
+(2 rows)
+
+!ok
+
 # End winagg.iq
