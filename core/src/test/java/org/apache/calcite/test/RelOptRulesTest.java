@@ -10271,6 +10271,40 @@ class RelOptRulesTest extends RelOptTestBase {
   }
 
   /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8109">[CALCITE-8109]
+   * SubQueryRemoveRule returns wrong results when multi-column SOME subquery
+   * has prefix column named c, m, or d</a>.
+   *
+   * <p>Covers prefix columns named {@code c}, {@code m}, {@code d}, and
+   * {@code trueLiteral} with non-null columns (where {@code COUNT(*)} and
+   * {@code COUNT(x)} are deduplicated behind a project). */
+  @Test void testSomeWithCollidingPrefixColumns() {
+    final String sql = "select (0, 0, 0, 0, 2) < some (\n"
+        + "  select \"c\", \"m\", \"d\", \"trueLiteral\", x\n"
+        + "  from (values (0, 0, 0, 0, 10)) as s(\"c\", \"m\", \"d\", \"trueLiteral\", x))";
+    sql(sql)
+        .withSubQueryRules()
+        .withRelBuilderSimplify(false)
+        .check();
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8109">[CALCITE-8109]
+   * SubQueryRemoveRule returns wrong results when multi-column SOME subquery
+   * has prefix column named c, m, or d</a>, with a nullable compared column
+   * so {@code COUNT(*)} and {@code COUNT(x)} remain distinct aggregate calls. */
+  @Test void testSomeWithCollidingPrefixColumnsNullable() {
+    final String sql = "select (0, 10) < some (\n"
+        + "  select \"d\", x\n"
+        + "  from (values (0, 2), (0, cast(null as int))) as s(\"d\", x)\n"
+        + "  where x is not null)";
+    sql(sql)
+        .withSubQueryRules()
+        .withRelBuilderSimplify(false)
+        .check();
+  }
+
+  /** Test case for
    * <a href="https://issues.apache.org/jira/browse/CALCITE-1546">[CALCITE-1546]
    * Sub-queries connected by OR</a>. */
   @Test void testWhereOrSubQuery() {
