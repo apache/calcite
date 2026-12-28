@@ -48,6 +48,7 @@ import com.google.common.collect.ImmutableList;
 import org.jspecify.annotations.Nullable;
 
 import java.util.List;
+import java.util.Locale;
 
 import static java.util.Objects.requireNonNull;
 
@@ -70,12 +71,10 @@ public class SqlSpatialTypeOperatorTable implements SqlOperatorTable {
     SchemaPlus schema = rootSchema.plus();
 
     // Register the spatial functions.
-    ModelHandler.addFunctions(schema, null, ImmutableList.of(),
-        SpatialTypeFunctions.class.getName(), "*", true);
+    addFunctions(schema, SpatialTypeFunctions.class);
 
     // Register the sql spatial functions.
-    ModelHandler.addFunctions(schema, null, ImmutableList.of(),
-        SqlSpatialTypeFunctions.class.getName(), "*", true);
+    addFunctions(schema, SqlSpatialTypeFunctions.class);
 
     // Register the spatial aggregate functions.
     schema.add("ST_UNION",
@@ -96,6 +95,16 @@ public class SqlSpatialTypeOperatorTable implements SqlOperatorTable {
         .addAll(catalogReader.getOperatorList())
         .add(GEOGRAPHY_IS_EMPTY, GEOGRAPHY_GEOMETRY_TYPE)
         .build());
+  }
+
+  /** Adds the public methods of a built-in class to a schema as functions with
+   * upper-case names.
+   *
+   * <p>{@link ModelHandler#addFunctions} is not applicable here. It rejects each
+   * class that is not in the allowlist for models, which is empty by default. */
+  private static void addFunctions(SchemaPlus schema, Class<?> clazz) {
+    ScalarFunctionImpl.functions(clazz).forEach((name, function) ->
+        schema.add(name.toUpperCase(Locale.ROOT), function));
   }
 
   private static SqlOperator geographyAccessor(String name, String method,
