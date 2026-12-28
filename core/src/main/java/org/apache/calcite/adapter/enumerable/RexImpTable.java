@@ -1178,6 +1178,9 @@ public class RexImpTable implements RexImplementorTable {
       define(CAST, new CastImplementor());
       define(SAFE_CAST, new CastImplementor());
       define(TRY_CAST, new CastImplementor());
+      // The table function scan supplies the cursor value through its input getter.
+      define(SqlStdOperatorTable.CURSOR,
+          (translator, call, arguments) -> arguments.get(0));
 
       define(CONVERT, new ConvertImplementor());
       define(TRANSLATE, new TranslateImplementor());
