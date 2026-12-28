@@ -12377,6 +12377,35 @@ order by empid;
 
 !ok
 
+# [CALCITE-2971] Correlated sub-query in JOIN is failing
+# Result validated with PostgreSQL
+select e.ename, d.deptno
+from emp as e
+left join dept as d on exists (
+  select 1 from emp as b where b.empno = d.deptno + 7349)
+order by e.ename;
++--------+--------+
+| ENAME  | DEPTNO |
++--------+--------+
+| ADAMS  |     20 |
+| ALLEN  |     20 |
+| BLAKE  |     20 |
+| CLARK  |     20 |
+| FORD   |     20 |
+| JAMES  |     20 |
+| JONES  |     20 |
+| KING   |     20 |
+| MARTIN |     20 |
+| MILLER |     20 |
+| SCOTT  |     20 |
+| SMITH  |     20 |
+| TURNER |     20 |
+| WARD   |     20 |
++--------+--------+
+(14 rows)
+
+!ok
+
 # [CALCITE-8049] RexImplicationChecker fails on a predicate that contains a sub-query
 # Result validated with DuckDB, Spark and PostgreSQL
 select count(*) as c from (
