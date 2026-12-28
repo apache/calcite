@@ -4353,8 +4353,10 @@ public class SqlToRelConverter {
     // Set the correlation variables used in this sub-query to the filter node,
     // same logic is being used for the filter generated in where clause.
     Set<CorrelationId> variableSet = new HashSet<>();
-    RexSubQuery subQ = RexUtil.SubQueryFinder.find(havingExpr);
-    if (subQ != null) {
+    final RexUtil.SubQueryCollector subQueryCollector =
+        new RexUtil.SubQueryCollector(true);
+    havingExpr.accept(subQueryCollector);
+    for (RexSubQuery subQ : subQueryCollector.getSubQueries()) {
       CorrelationUse p = getCorrelationUse(bb, subQ.rel);
       if (p != null) {
         variableSet.add(p.id);

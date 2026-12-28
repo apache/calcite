@@ -11815,6 +11815,466 @@ order by e.ename;
 
 !ok
 
+# [CALCITE-7897] Sub-queries nested inside a sub-query of a JOIN condition.
+# The nested one references the other input of the join than the enclosing one.
+# This sql program was validated in PostgreSQL 18.6.
+select l.a, r.b
+from (values (0, 1), (1, 2), (2, 3)) as l(k, a)
+join (values (0, 1), (1, 2), (5, 3)) as r(k, b)
+on exists (select 1 from (values (0), (1), (2)) as s(v) where s.v = l.k
+  and exists (select 1 from (values (0), (1)) as t(x) where t.x = r.k))
+order by l.a, r.b;
++---+---+
+| A | B |
++---+---+
+| 1 | 1 |
+| 1 | 2 |
+| 2 | 1 |
+| 2 | 2 |
+| 3 | 1 |
+| 3 | 2 |
++---+---+
+(6 rows)
+
+!ok
+
+# [CALCITE-7897] Only the nested sub-query references the inputs of the join;
+# it also references the enclosing sub-query.
+# This sql program was validated in PostgreSQL 18.6.
+select l.a, r.b
+from (values (0, 1), (1, 2), (2, 3)) as l(k, a)
+join (values (0, 1), (1, 2), (5, 3)) as r(k, b)
+on exists (select 1 from (values (0), (1), (2)) as s(v)
+  where exists (select 1 from (values (1), (2), (3)) as t(x)
+    where t.x = s.v and t.x = l.k + r.k))
+order by l.a, r.b;
++---+---+
+| A | B |
++---+---+
+| 1 | 2 |
+| 2 | 1 |
+| 2 | 2 |
+| 3 | 1 |
++---+---+
+(4 rows)
+
+!ok
+
+# [CALCITE-7897] A nested IN whose operand references the left input.
+# This sql program was validated in PostgreSQL 18.6.
+select l.a, r.b
+from (values (0, 1), (1, 2), (2, 3)) as l(k, a)
+join (values (0, 1), (1, 2), (5, 3)) as r(k, b)
+on exists (select 1 from (values (0), (1), (2)) as s(v) where s.v = r.k
+  and l.k in (select x from (values (0), (1)) as t(x) where t.x <= s.v))
+order by l.a, r.b;
++---+---+
+| A | B |
++---+---+
+| 1 | 1 |
+| 1 | 2 |
+| 2 | 2 |
++---+---+
+(3 rows)
+
+!ok
+
+# [CALCITE-7897] Three levels, alternating between the inputs.
+# This sql program was validated in PostgreSQL 18.6.
+select l.a, r.b
+from (values (0, 1), (1, 2), (2, 3)) as l(k, a)
+join (values (0, 1), (1, 2), (5, 3)) as r(k, b)
+on exists (select 1 from (values (0), (1), (2)) as s(v) where s.v = l.k
+  and exists (select 1 from (values (0), (1)) as t(x) where t.x = r.k
+    and exists (select 1 from (values (1), (2)) as u(y) where u.y = l.a)))
+order by l.a, r.b;
++---+---+
+| A | B |
++---+---+
+| 1 | 1 |
+| 1 | 2 |
+| 2 | 1 |
+| 2 | 2 |
++---+---+
+(4 rows)
+
+!ok
+
+# [CALCITE-7897] A scalar sub-query whose nested EXISTS references the left input.
+# This sql program was validated in PostgreSQL 18.6.
+select l.a, r.b
+from (values (0, 1), (1, 2), (2, 3)) as l(k, a)
+left join (values (0, 1), (1, 2), (5, 3)) as r(k, b)
+on r.b = (select max(v) from (values (1), (2), (3)) as s(v)
+  where exists (select 1 from (values (0), (1)) as t(x) where t.x = l.k))
+order by l.a, r.b nulls last;
++---+---+
+| A | B |
++---+---+
+| 1 | 3 |
+| 2 | 3 |
+| 3 |   |
++---+---+
+(3 rows)
+
+!ok
+
+# [CALCITE-7897] COUNT over a sub-query whose nested EXISTS references the right input.
+# This sql program was validated in PostgreSQL 18.6.
+select l.a, r.b
+from (values (0, 1), (1, 2), (2, 3)) as l(k, a)
+join (values (0, 1), (1, 2), (5, 3)) as r(k, b)
+on (select count(*) from (values (0), (1), (2)) as s(v) where s.v <= l.k
+  and exists (select 1 from (values (0), (1)) as t(x) where t.x = r.k)) >= 2
+order by l.a, r.b;
++---+---+
+| A | B |
++---+---+
+| 2 | 1 |
+| 2 | 2 |
+| 3 | 1 |
+| 3 | 2 |
++---+---+
+(4 rows)
+
+!ok
+
+# [CALCITE-7897] An uncorrelated scalar sub-query in the operand of an IN
+# sub-query that references the left input.
+# This sql program was validated in PostgreSQL 18.6.
+select l.a, r.b
+from (values (0, 1), (1, 2), (2, 3)) as l(k, a)
+join (values (0, 1), (1, 2), (5, 3)) as r(k, b)
+on r.b + (select max(v) from (values (1)) as s(v))
+  in (select x from (values (2), (3)) as t(x) where t.x > l.k)
+order by l.a, r.b;
++---+---+
+| A | B |
++---+---+
+| 1 | 1 |
+| 1 | 2 |
+| 2 | 1 |
+| 2 | 2 |
+| 3 | 2 |
++---+---+
+(5 rows)
+
+!ok
+
+# [CALCITE-7897] Correlated sub-queries in the operand of another sub-query.
+# The correlation variables of the nested sub-query are not bound by the
+# rewrite of the enclosing one; these fail or return wrong results.
+# The operand references the left input, the IN sub-query the right input.
+# This sql program was validated in PostgreSQL 18.6.
+select l.a, r.b
+from (values (0, 1), (1, 2), (2, 3)) as l(k, a)
+join (values (0, 1), (1, 2), (5, 3)) as r(k, b)
+on (select max(v) from (values (0), (1), (2)) as s(v) where s.v <= l.k)
+  in (select x from (values (0), (1), (2), (5)) as t(x) where t.x = r.k)
+order by l.a, r.b;
++---+---+
+| A | B |
++---+---+
+| 1 | 1 |
+| 2 | 2 |
++---+---+
+(2 rows)
+
+!ok
+
+# [CALCITE-7897] The operand references both inputs, the IN sub-query is
+# uncorrelated.
+# This sql program was validated in PostgreSQL 18.6.
+select l.a, r.b
+from (values (0, 1), (1, 2), (2, 3)) as l(k, a)
+join (values (0, 1), (1, 2), (5, 3)) as r(k, b)
+on (select count(*) from (values (0), (1), (2)) as s(v) where s.v between l.k and r.k)
+  in (select x from (values (1), (2)) as t(x))
+order by l.a, r.b;
++---+---+
+| A | B |
++---+---+
+| 1 | 1 |
+| 1 | 2 |
+| 2 | 2 |
+| 2 | 3 |
+| 3 | 3 |
++---+---+
+(5 rows)
+
+!ok
+
+# [CALCITE-7897] Nested sub-queries in WHERE.
+# This sql program was validated in PostgreSQL 18.6.
+select l.a, r.b
+from (values (0, 1), (1, 2), (2, 3)) as l(k, a),
+  (values (0, 1), (1, 2), (5, 3)) as r(k, b)
+where (select max(v) from (values (0), (1), (2)) as s(v) where s.v <= l.k)
+  in (select x from (values (0), (1), (2), (5)) as t(x) where t.x = r.k)
+order by l.a, r.b;
++---+---+
+| A | B |
++---+---+
+| 1 | 1 |
+| 2 | 2 |
++---+---+
+(2 rows)
+
+!ok
+
+# [CALCITE-7897] Nested sub-queries in WHERE; the operand references both
+# inputs and the IN sub-query is uncorrelated.
+# This sql program was validated in PostgreSQL 18.6.
+select l.a, r.b
+from (values (0, 1), (1, 2), (2, 3)) as l(k, a),
+  (values (0, 1), (1, 2), (5, 3)) as r(k, b)
+where (select count(*) from (values (0), (1), (2)) as s(v) where s.v between l.k and r.k)
+  in (select x from (values (1), (2)) as t(x))
+order by l.a, r.b;
++---+---+
+| A | B |
++---+---+
+| 1 | 1 |
+| 1 | 2 |
+| 2 | 2 |
+| 2 | 3 |
+| 3 | 3 |
++---+---+
+(5 rows)
+
+!ok
+
+# [CALCITE-7897] Nested sub-queries in WHERE; the operand and the IN
+# sub-query are both correlated.
+# This sql program was validated in PostgreSQL 18.6.
+select l.a
+from (values (0, 1), (1, 2), (2, 3)) as l(k, a)
+where (select max(v) from (values (0), (1), (2)) as s(v) where s.v <= l.k)
+  in (select x from (values (0), (2)) as t(x) where t.x >= l.a - 1)
+order by l.a;
++---+
+| A |
++---+
+| 1 |
+| 3 |
++---+
+(2 rows)
+
+!ok
+
+# [CALCITE-7897] SQL equivalents of ANTI and LEFT_MARK row-preservation
+# semantics. The core parser has no ANTI or LEFT_MARK JOIN syntax; these
+# result tests do not directly cover matchJoin with those join types and ON
+# RexSubQuery. Direct coverage of that rule shape requires a RelBuilder test.
+
+# [CALCITE-7897] ANTI equivalent: a false left-only EXISTS prevents a match,
+# but must not discard the left row. Duplicate and null-key left rows are
+# preserved.
+# This sql program was validated in PostgreSQL 18.6.
+select l.k
+from (values (1), (2), (2), (cast(null as integer))) as l(k)
+where not exists (
+  select 1 from (values (1), (2)) as r(k)
+  where r.k = l.k
+    and exists (select 1 from (values (1)) as s(k) where s.k = l.k))
+order by l.k nulls last;
++---+
+| K |
++---+
+| 2 |
+| 2 |
+|   |
++---+
+(3 rows)
+
+!ok
+
+# [CALCITE-7897] ANTI equivalent: UNKNOWN in a left-only IN is not an ON
+# match, so the row survives, unlike WHERE NOT IN, which rejects UNKNOWN.
+# This sql program was validated in PostgreSQL 18.6.
+select l.k
+from (values (1), (2), (3), (cast(null as integer))) as l(k)
+where not exists (
+  select 1 from (values (1), (2)) as r(k)
+  where r.k = l.k
+    and l.k in (select s.k
+      from (values (1), (cast(null as integer))) as s(k)))
+order by l.k nulls last;
++---+
+| K |
++---+
+| 2 |
+| 3 |
+|   |
++---+
+(3 rows)
+
+!ok
+
+# [CALCITE-7897] EXISTS marker equivalent: FALSE produces a marker, not a
+# discarded row.
+# This sql program was validated in PostgreSQL 18.6.
+select l.k,
+  case when exists (
+    select 1 from (values (1), (2)) as r(k)
+    where r.k = l.k
+      and exists (select 1 from (values (1)) as s(k) where s.k = l.k))
+    then 'T' else 'F' end as m
+from (values (1), (2), (2), (cast(null as integer))) as l(k)
+order by l.k nulls last;
++---+---+
+| K | M |
++---+---+
+| 1 | T |
+| 2 | F |
+| 2 | F |
+|   | F |
++---+---+
+(4 rows)
+
+!ok
+
+# [CALCITE-7897] IN marker equivalent for a nonempty right input: marking the
+# condition (l.k = r.k AND left-only IN) preserves TRUE, FALSE and UNKNOWN
+# distinctly.
+# This sql program was validated in PostgreSQL 18.6.
+select k, case when m then 'T' when not m then 'F' else 'U' end as m
+from (
+  select l.k,
+    l.k in (select r.k from (values (1), (2), (4)) as r(k))
+      and l.k in (select s.k
+        from (values (1), (cast(null as integer))) as s(k)) as m
+  from (values (1), (2), (3), (cast(null as integer))) as l(k)) as t
+order by k nulls last;
++---+---+
+| K | M |
++---+---+
+| 1 | T |
+| 2 | U |
+| 3 | F |
+|   | U |
++---+---+
+(4 rows)
+
+!ok
+
+# [CALCITE-7897] A correlated scalar sub-query in the operand of an IN
+# sub-query, in the SELECT list. The scalar sub-query must be rewritten
+# before the enclosing IN.
+# This sql program was validated in PostgreSQL 18.6.
+select l.a,
+  (select max(v) from (values (0), (1), (2)) as s(v) where s.v <= l.k)
+    in (select x from (values (0), (2)) as t(x)) as b
+from (values (0, 1), (1, 2), (2, 3)) as l(k, a)
+order by l.a;
++---+-------+
+| A | B     |
++---+-------+
+| 1 | true  |
+| 2 | false |
+| 3 | true  |
++---+-------+
+(3 rows)
+
+!ok
+
+# [CALCITE-7897] A correlated EXISTS nested in a scalar sub-query in the
+# operand of an IN sub-query, in the SELECT list.
+# This sql program was validated in PostgreSQL 18.6.
+select l.a,
+  (select count(*) from (values (0), (1)) as s(v)
+     where exists (select 1 from (values (1), (2)) as t(x) where t.x = s.v + l.k))
+  in (select y from (values (0), (2)) as u(y)) as b
+from (values (0, 1), (1, 2), (2, 3)) as l(k, a)
+order by l.a;
++---+-------+
+| A | B     |
++---+-------+
+| 1 | false |
+| 2 | true  |
+| 3 | false |
++---+-------+
+(3 rows)
+
+!ok
+
+# [CALCITE-7897] A correlated scalar sub-query in the operand of an IN
+# sub-query, in HAVING.
+# This sql program was validated in PostgreSQL 18.6.
+select l.k, count(*) as c
+from (values (0, 1), (1, 2), (2, 3)) as l(k, a)
+group by l.k
+having (select max(v) from (values (0), (1), (2)) as s(v) where s.v <= l.k)
+  in (select x from (values (0), (2)) as t(x))
+order by l.k;
++---+---+
+| K | C |
++---+---+
+| 0 | 1 |
+| 2 | 1 |
++---+---+
+(2 rows)
+
+!ok
+
+# [CALCITE-7897] An uncorrelated scalar sub-query in the operand of a
+# correlated IN sub-query, in HAVING.
+# This sql program was validated in PostgreSQL 18.6.
+select l.k, count(*) as c
+from (values (0, 1), (1, 2), (2, 3)) as l(k, a)
+group by l.k
+having (select max(v) from (values (0), (1), (2)) as s(v))
+  in (select x from (values (0), (1), (2), (5)) as t(x) where t.x = l.k)
+order by l.k;
++---+---+
+| K | C |
++---+---+
+| 2 | 1 |
++---+---+
+(1 row)
+
+!ok
+
+# The next 2 queries re-run CALCITE-7897 cases with expand true.
+!set expand true
+
+# [CALCITE-7897] Nested correlated sub-queries in WHERE, expand true.
+# This sql program was validated in PostgreSQL 18.6.
+select l.a
+from (values (0, 1), (1, 2), (2, 3)) as l(k, a)
+where (select max(v) from (values (0), (1), (2)) as s(v) where s.v <= l.k)
+  in (select x from (values (0), (2)) as t(x) where t.x >= l.a - 1)
+order by l.a;
++---+
+| A |
++---+
+| 1 |
+| 3 |
++---+
+(2 rows)
+
+!ok
+
+# [CALCITE-7897] Correlated scalar sub-query in the operand of an IN
+# sub-query, in HAVING, expand true.
+# This sql program was validated in PostgreSQL 18.6.
+select l.k, count(*) as c
+from (values (0, 1), (1, 2), (2, 3)) as l(k, a)
+group by l.k
+having (select max(v) from (values (0), (1), (2)) as s(v) where s.v <= l.k)
+  in (select x from (values (0), (2)) as t(x))
+order by l.k;
++---+---+
+| K | C |
++---+---+
+| 0 | 1 |
+| 2 | 1 |
++---+---+
+(2 rows)
+
+!ok
+!set expand false
+
 # [CALCITE-2136] SubQueryRemoveRule.Project generated error plan
 # This sql program was validated in PostgreSQL
 select t1.ename as name,
