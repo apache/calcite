@@ -21,6 +21,7 @@ import org.apache.calcite.adapter.java.ReflectiveSchema;
 import org.apache.calcite.adapter.jdbc.JdbcSchema;
 import org.apache.calcite.config.CalciteConnectionProperty;
 import org.apache.calcite.config.Lex;
+import org.apache.calcite.jdbc.CalciteConnection;
 import org.apache.calcite.plan.RelOptPlanner;
 import org.apache.calcite.prepare.Prepare;
 import org.apache.calcite.runtime.Hook;
@@ -36,8 +37,10 @@ import org.apache.calcite.test.schemata.hr.HrSchema;
 import org.apache.calcite.util.Smalls;
 import org.apache.calcite.util.TestUtil;
 import org.apache.calcite.util.TryThreadLocal;
+import org.apache.calcite.util.Util;
 
 import org.hsqldb.jdbcDriver;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 
 import java.sql.Connection;
@@ -46,12 +49,15 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
 
+import static org.hamcrest.CoreMatchers.containsString;
 import static org.hamcrest.CoreMatchers.equalTo;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.CoreMatchers.not;
@@ -1452,6 +1458,145 @@ class JdbcAdapterTest {
         throw TestUtil.rethrow(e);
       }
     });
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7250">[CALCITE-7250]
+   * Unexpected deletion of all table records for DELETE ... WHERE EXISTS
+   * &lt;subquery&gt;</a>. */
+  @Test void testDeleteWithSubQuery() throws SQLException {
+    checkModify("delete from tab1 b where exists (\n"
+            + " select 1 from tab2 a where a.c2 = 2 and a.c1 = b.c1)",
+        "DELETE FROM \"TAB1\"\n"
+            + "WHERE EXISTS (SELECT 1\n"
+            + "FROM (SELECT \"C1\"\n"
+            + "FROM \"TAB2\"\n"
+            + "WHERE \"C2\" = 2 AND \"C1\" IS NOT NULL\n"
+            + "GROUP BY \"C1\") AS \"t0\"\n"
+            + "WHERE \"TAB1\".\"C1\" = \"t0\".\"C1\")",
+        "1:1, 4:9, null:2");
+    // With a further condition on the target table
+    checkModify("delete from tab1 b where b.c2 = 2 and exists (\n"
+            + " select 1 from tab2 a where a.c2 = 2 and a.c1 = b.c1)",
+        null, "1:1, 4:9, null:2");
+    checkModify("delete from tab1 where c1 in (\n"
+            + " select c1 from tab2 where c2 = 2)",
+        null, "1:1, 4:9, null:2");
+    // The sub-query reads the target table
+    checkModify("delete from tab1 b where exists (\n"
+            + " select 1 from tab2 a where a.c1 < b.c1 and a.c2 <> b.c2)",
+        null, "1:1, null:2");
+    checkModify("delete from tab1 where c1 = (select max(c1) from tab1)",
+        null, "1:1, 2:2, 3:2, null:2");
+    // The sub-query is not correlated; it returns some rows, then none
+    checkModify("delete from tab1 where exists (select 1 from tab2)",
+        null, "");
+    checkModify("delete from tab1 where exists (\n"
+            + " select 1 from tab2 where c2 = 77)",
+        null, "1:1, 2:2, 3:2, 4:9, null:2");
+  }
+
+  /** As {@link #testDeleteWithSubQuery()} but for UPDATE. */
+  @Test void testUpdateWithSubQuery() throws SQLException {
+    checkModify("update tab1 b set c2 = b.c2 + 10 where exists (\n"
+            + " select 1 from tab2 a where a.c2 = 2 and a.c1 = b.c1)",
+        "UPDATE \"TAB1\" SET \"C2\" = \"C2\" + 10\n"
+            + "WHERE EXISTS (SELECT 1\n"
+            + "FROM (SELECT \"C1\"\n"
+            + "FROM \"TAB2\"\n"
+            + "WHERE \"C2\" = 2 AND \"C1\" IS NOT NULL\n"
+            + "GROUP BY \"C1\") AS \"t0\"\n"
+            + "WHERE \"TAB1\".\"C1\" = \"t0\".\"C1\")",
+        "1:1, 2:12, 3:12, 4:9, null:2");
+  }
+
+  /** Tests that a DELETE or UPDATE whose row condition does not fit into a
+   * WHERE clause fails, and changes no rows. */
+  @Test void testModifyWithUnsupportedSubQuery() throws SQLException {
+    checkModifyFails("delete from tab1 b where not exists (\n"
+        + " select 1 from tab2 a where a.c1 = b.c1)");
+    checkModifyFails("delete from tab1 where c1 not in (\n"
+        + " select c1 from tab2 where c1 is not null)");
+    checkModifyFails("delete from tab1 b where b.c2 = 9 or exists (\n"
+        + " select 1 from tab2 a where a.c1 = b.c1)");
+    checkModifyFails("update tab1 b set c2 = 0 where not exists (\n"
+        + " select 1 from tab2 a where a.c1 = b.c1)");
+    // The new value comes from a sub-query
+    checkModifyFails("update tab1 b set c2 = (\n"
+        + " select max(c2) from tab2 a where a.c1 = b.c1) where c1 = 2");
+  }
+
+  /** Tests DELETE and UPDATE without a sub-query. */
+  @Test void testModifyWithoutSubQuery() throws SQLException {
+    checkModify("delete from tab1", "DELETE FROM \"TAB1\"", "");
+    checkModify("delete from tab1 where false",
+        "DELETE FROM \"TAB1\"\nWHERE 1 = 0", "1:1, 2:2, 3:2, 4:9, null:2");
+    checkModify("delete from tab1 where c1 is null",
+        "DELETE FROM \"TAB1\"\nWHERE \"C1\" IS NULL", "1:1, 2:2, 3:2, 4:9");
+    checkModify("update tab1 set c2 = 0", "UPDATE \"TAB1\" SET \"C2\" = 0",
+        "1:0, 2:0, 3:0, 4:0, null:0");
+  }
+
+  private static void checkModifyFails(String sql) throws SQLException {
+    try {
+      checkModify(sql, null, "");
+    } catch (SQLException e) {
+      assertThat(TestUtil.printStackTrace(e),
+          containsString("Cannot convert the row condition of"));
+      return;
+    }
+    throw new AssertionError("expected failure: " + sql);
+  }
+
+  /** Runs a DML statement on table {@code TAB1} of a new database, and checks
+   * the SQL that the database receives (unless null), and the
+   * {@code C1:C2} values of the rows that are in the table afterwards. If the
+   * statement throws, checks that the table has not changed. */
+  private static void checkModify(String sql, @Nullable String expectedSql,
+      String expectedRows) throws SQLException {
+    final String url = MultiJdbcSchemaJoinTest.TempDb.INSTANCE.getUrl();
+    try (Connection db = DriverManager.getConnection(url, "", "");
+         Statement dbStatement = db.createStatement();
+         Connection connection = DriverManager.getConnection("jdbc:calcite:");
+         Statement statement = connection.createStatement()) {
+      dbStatement.execute("create table tab1 (c1 int, c2 int)");
+      dbStatement.execute("create table tab2 (c1 int, c2 int)");
+      dbStatement.execute("insert into tab1\n"
+          + "values (1, 1), (2, 2), (3, 2), (4, 9), (null, 2)");
+      dbStatement.execute("insert into tab2\n"
+          + "values (2, 2), (2, 2), (3, 2), (1, 1), (null, 2)");
+      final SchemaPlus rootSchema =
+          connection.unwrap(CalciteConnection.class).getRootSchema();
+      rootSchema.add("DB",
+          JdbcSchema.create(rootSchema, "DB",
+              JdbcSchema.dataSource(url, "org.hsqldb.jdbcDriver", "", ""),
+              null, null));
+      connection.setSchema("DB");
+
+      final List<String> sqlList = new ArrayList<>();
+      try (Hook.Closeable ignore =
+               Hook.QUERY_PLAN.addThread((Consumer<String>) sqlList::add)) {
+        statement.executeUpdate(sql);
+      } catch (SQLException e) {
+        assertThat(sql, rows(dbStatement), is("1:1, 2:2, 3:2, 4:9, null:2"));
+        throw e;
+      }
+      assertThat(sql, rows(dbStatement), is(expectedRows));
+      if (expectedSql != null) {
+        assertThat(Util.toLinux(sqlList.get(0)), is(expectedSql));
+      }
+    }
+  }
+
+  private static String rows(Statement statement) throws SQLException {
+    final List<String> rows = new ArrayList<>();
+    try (ResultSet r =
+             statement.executeQuery("select c1, c2 from tab1 order by c1 nulls last")) {
+      while (r.next()) {
+        rows.add(r.getString(1) + ":" + r.getString(2));
+      }
+    }
+    return String.join(", ", rows);
   }
 
   /** Test case for

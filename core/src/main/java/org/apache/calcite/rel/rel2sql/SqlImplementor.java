@@ -136,11 +136,11 @@ import java.util.Deque;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.function.IntFunction;
@@ -179,7 +179,10 @@ public abstract class SqlImplementor {
    * see {@link #toSql(RexProgram, RexLiteral, SqlDialect)}. */
   public final boolean preserveLiteralTypes;
 
-  protected final Set<String> aliasSet = new LinkedHashSet<>();
+  /** Table aliases in use. Case-insensitive, because in some databases an alias
+   * "t0" would hide a table "T0" of an enclosing query. */
+  protected final Set<String> aliasSet =
+      new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
 
   protected final Map<CorrelationId, Context> correlTableMap = new HashMap<>();
 
@@ -238,7 +241,7 @@ public abstract class SqlImplementor {
   }
 
   /** Creates a relational expression that has {@code r} as its input. */
-  private static RelNode holder(RelNode r) {
+  static RelNode holder(RelNode r) {
     return new SingleRel(r.getCluster(), r.getTraitSet(), r) {
     };
   }
@@ -2606,6 +2609,11 @@ public abstract class SqlImplementor {
     }
 
     private boolean hasConflictTableAlias(SqlNode node) {
+      // Hints and TABLESAMPLE do not change the implicit alias of a table
+      while (node.getKind() == SqlKind.TABLE_REF
+          || node.getKind() == SqlKind.TABLESAMPLE) {
+        node = ((SqlCall) node).operand(0);
+      }
       if (!(node instanceof SqlIdentifier)) {
         return false;
       }
@@ -2623,7 +2631,8 @@ public abstract class SqlImplementor {
               .collect(Collectors.toList());
 
       for (AliasContext aliasContext : aliasContexts) {
-        if (aliasContext.aliases.containsKey(Util.last(identifier.names))) {
+        if (aliasContext.aliases.keySet().stream()
+            .anyMatch(Util.last(identifier.names)::equalsIgnoreCase)) {
           return true;
         }
       }

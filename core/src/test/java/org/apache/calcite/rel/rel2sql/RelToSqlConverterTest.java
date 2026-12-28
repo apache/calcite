@@ -23,6 +23,7 @@ import org.apache.calcite.plan.RelOptRule;
 import org.apache.calcite.plan.RelTraitDef;
 import org.apache.calcite.plan.hep.HepPlanner;
 import org.apache.calcite.plan.hep.HepProgramBuilder;
+import org.apache.calcite.prepare.Prepare;
 import org.apache.calcite.rel.RelCollations;
 import org.apache.calcite.rel.RelFieldCollation;
 import org.apache.calcite.rel.RelFieldCollation.Direction;
@@ -30,6 +31,7 @@ import org.apache.calcite.rel.RelFieldCollation.NullDirection;
 import org.apache.calcite.rel.RelNode;
 import org.apache.calcite.rel.core.CorrelationId;
 import org.apache.calcite.rel.core.JoinRelType;
+import org.apache.calcite.rel.core.TableModify;
 import org.apache.calcite.rel.hint.HintPredicates;
 import org.apache.calcite.rel.hint.HintStrategyTable;
 import org.apache.calcite.rel.hint.RelHint;
@@ -38,6 +40,7 @@ import org.apache.calcite.rel.logical.LogicalFilter;
 import org.apache.calcite.rel.logical.LogicalJoin;
 import org.apache.calcite.rel.logical.LogicalProject;
 import org.apache.calcite.rel.logical.LogicalSort;
+import org.apache.calcite.rel.logical.LogicalTableModify;
 import org.apache.calcite.rel.rules.AggregateGroupingSetsToUnionRule;
 import org.apache.calcite.rel.rules.AggregateJoinTransposeRule;
 import org.apache.calcite.rel.rules.AggregateProjectMergeRule;
@@ -63,6 +66,9 @@ import org.apache.calcite.rex.RexWindowExclusion;
 import org.apache.calcite.runtime.FlatLists;
 import org.apache.calcite.runtime.Hook;
 import org.apache.calcite.schema.SchemaPlus;
+import org.apache.calcite.schema.Table;
+import org.apache.calcite.schema.impl.AbstractSchema;
+import org.apache.calcite.schema.impl.AbstractTable;
 import org.apache.calcite.sql.SqlCall;
 import org.apache.calcite.sql.SqlDialect;
 import org.apache.calcite.sql.SqlDialect.DatabaseProduct;
@@ -118,6 +124,7 @@ import org.apache.calcite.util.Util;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
+import com.google.common.collect.Iterables;
 
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
@@ -128,8 +135,10 @@ import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.UnaryOperator;
@@ -146,6 +155,8 @@ import static org.hamcrest.Matchers.hasToString;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import static java.util.Objects.requireNonNull;
 
 /**
  * Tests for {@link RelToSqlConverter}.
@@ -11507,6 +11518,437 @@ class RelToSqlConverterTest {
     sql(sql1).ok(expected1);
   }
 
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7250">[CALCITE-7250]
+   * Unexpected deletion of all table records for DELETE ... WHERE EXISTS
+   * &lt;subquery&gt;</a>. */
+  @Test void testModifyWithSubQueryRemoved() {
+    final RuleSet rules = RuleSets.ofList(CoreRules.FILTER_SUB_QUERY_TO_CORRELATE);
+    final String where = "\nwhere \"product_id\" in (\n"
+        + "  select \"product_id\" from \"foodmart\".\"sales_fact_1997\"\n"
+        + "  where \"store_id\" = 1)";
+    final String expectedWhere = "\nWHERE EXISTS (SELECT 1\n"
+        + "FROM (SELECT \"product_id\"\n"
+        + "FROM \"foodmart\".\"sales_fact_1997\"\n"
+        + "WHERE \"store_id\" = 1\n"
+        + "GROUP BY \"product_id\") AS \"t1\"\n"
+        + "WHERE \"product\".\"product_id\" = \"t1\".\"product_id\")";
+    sql("delete from \"foodmart\".\"product\"" + where)
+        .optimize(rules, null)
+        .ok("DELETE FROM \"foodmart\".\"product\"" + expectedWhere);
+    sql("update \"foodmart\".\"product\"\n"
+        + "set \"product_name\" = \"brand_name\" || '_'" + where)
+        .optimize(rules, null)
+        .ok("UPDATE \"foodmart\".\"product\""
+            + " SET \"product_name\" = \"brand_name\" || '_'" + expectedWhere);
+  }
+
+  /** Tests DELETE where the target table is one input of an inner join. */
+  @Test void testDeleteWithJoin() {
+    // Filters below and above the join
+    deleteEmp(b -> b.scan("EMP")
+        .filter(b.equals(b.field("JOB"), b.literal("CLERK")))
+        .scan("DEPT")
+        .join(JoinRelType.INNER,
+            b.equals(b.field(2, 0, "DEPTNO"), b.field(2, 1, "DEPTNO")))
+        .filter(b.equals(b.field("LOC"), b.field("ENAME")))
+        .project(Util.first(b.fields(), 8))
+        .build())
+        .ok("DELETE FROM \"scott\".\"EMP\"\n"
+            + "WHERE EXISTS (SELECT 1\n"
+            + "FROM \"scott\".\"DEPT\"\n"
+            + "WHERE \"EMP\".\"ENAME\" = \"DEPT\".\"LOC\""
+            + " AND \"EMP\".\"DEPTNO\" = \"DEPT\".\"DEPTNO\""
+            + " AND \"EMP\".\"JOB\" = 'CLERK')");
+
+    // Target table is the right input, as after JoinCommuteRule
+    deleteEmp(b -> b.scan("DEPT")
+        .scan("EMP")
+        .join(JoinRelType.INNER,
+            b.equals(b.field(2, 0, "DEPTNO"), b.field(2, 1, "DEPTNO")))
+        .project(Util.last(b.fields(), 8))
+        .build())
+        .ok("DELETE FROM \"scott\".\"EMP\"\n"
+            + "WHERE EXISTS (SELECT 1\n"
+            + "FROM \"scott\".\"DEPT\"\n"
+            + "WHERE \"EMP\".\"DEPTNO\" = \"DEPT\".\"DEPTNO\")")
+        .withDb2()
+        .ok("DELETE FROM scott.EMP\n"
+            + "WHERE EXISTS (SELECT 1\n"
+            + "FROM scott.DEPT AS DEPT\n"
+            + "WHERE EMP.DEPTNO = DEPT.DEPTNO)");
+
+    // Two joins; the target table is in the middle
+    deleteEmp(b -> b.scan("DEPT")
+        .scan("EMP")
+        .join(JoinRelType.INNER,
+            b.equals(b.field(2, 0, "DEPTNO"), b.field(2, 1, "DEPTNO")))
+        .scan("BONUS")
+        .join(JoinRelType.INNER,
+            b.equals(b.field(2, 0, "ENAME"), b.field(2, 1, "ENAME")))
+        .project(b.fields().subList(3, 11))
+        .build())
+        .ok("DELETE FROM \"scott\".\"EMP\"\n"
+            + "WHERE EXISTS (SELECT 1\n"
+            + "FROM \"scott\".\"DEPT\"\n"
+            + "CROSS JOIN \"scott\".\"BONUS\"\n"
+            + "WHERE \"EMP\".\"ENAME\" = \"BONUS\".\"ENAME\""
+            + " AND \"EMP\".\"DEPTNO\" = \"DEPT\".\"DEPTNO\")");
+
+    // The other input is also the target table; if i is 0, delete employees who
+    // have a manager; if i is 8, delete managers
+    final Function<Integer, Sql> selfJoin = i ->
+        deleteEmp(b -> b.scan("EMP")
+            .scan("EMP")
+            .join(JoinRelType.INNER,
+                b.equals(b.field(2, 0, "MGR"), b.field(2, 1, "EMPNO")))
+            .project(b.fields().subList(i, i + 8))
+            .build());
+    selfJoin.apply(0)
+        .ok("DELETE FROM \"scott\".\"EMP\"\n"
+            + "WHERE EXISTS (SELECT 1\n"
+            + "FROM \"scott\".\"EMP\" AS \"EMP0\"\n"
+            + "WHERE \"EMP\".\"MGR\" = \"EMP0\".\"EMPNO\")");
+    selfJoin.apply(8)
+        .ok("DELETE FROM \"scott\".\"EMP\"\n"
+            + "WHERE EXISTS (SELECT 1\n"
+            + "FROM \"scott\".\"EMP\" AS \"EMP0\"\n"
+            + "WHERE \"EMP\".\"EMPNO\" = \"EMP0\".\"MGR\")");
+    // Fields come from both inputs, so the target row is not known
+    selfJoin.apply(4).throwsRowCondition();
+
+    // The fields that are not literals come from the right input, but the source
+    // row is not a row of the right input
+    final Function<BiFunction<RelBuilder, List<RexNode>, List<RexNode>>, Sql> selfJoin2 = f ->
+        deleteEmp(b -> b.scan("EMP")
+            .filter(b.equals(b.field("JOB"), b.literal("CLERK")))
+            .scan("EMP")
+            .join(JoinRelType.INNER,
+                b.equals(b.field(2, 0, "ENAME"), b.field(2, 1, "ENAME")))
+            .project(f.apply(b, Util.last(b.fields(), 8)), ImmutableList.of(), true)
+            .build());
+    // JOB is a literal
+    selfJoin2.apply((b, fields) ->
+        ImmutableList.<RexNode>builder()
+            .addAll(Util.first(fields, 2))
+            .add(b.literal("CLERK"))
+            .addAll(Util.skip(fields, 3))
+            .build())
+        .throwsRowCondition();
+    // Too few fields
+    selfJoin2.apply((b, fields) -> Util.first(fields, 7)).throwsRowCondition();
+    // ENAME and JOB are swapped
+    selfJoin2.apply((b, fields) ->
+        ImmutableList.<RexNode>builder()
+            .add(fields.get(0), fields.get(2), fields.get(1))
+            .addAll(Util.skip(fields, 3))
+            .build())
+        .throwsRowCondition();
+
+    // RAND in a filter is still evaluated once per row of EMP
+    deleteEmp(b -> b.scan("EMP")
+        .filter(b.lessThan(b.call(SqlStdOperatorTable.RAND), b.literal(0.5)))
+        .scan("DEPT")
+        .join(JoinRelType.INNER,
+            b.equals(b.field(2, 0, "DEPTNO"), b.field(2, 1, "DEPTNO")))
+        .project(Util.first(b.fields(), 8))
+        .build())
+        .ok("DELETE FROM \"scott\".\"EMP\" AS \"t\"\n"
+            + "WHERE RAND() < 5E-1 AND EXISTS (SELECT 1\n"
+            + "FROM \"scott\".\"DEPT\"\n"
+            + "WHERE \"t\".\"DEPTNO\" = \"DEPT\".\"DEPTNO\")");
+  }
+
+  /** Tests that table aliases differ in more than case. In a database with
+   * case-insensitive identifiers, the condition of an EXISTS would otherwise
+   * compare a column with itself, and DELETE would remove all rows. */
+  @Test void testTableAliasesThatDifferOnlyInCase() throws Exception {
+    final SchemaPlus rootSchema = Frameworks.createRootSchema(false);
+    final Table table = new AbstractTable() {
+      @Override public RelDataType getRowType(RelDataTypeFactory typeFactory) {
+        return typeFactory.builder().add("C", SqlTypeName.INTEGER).build();
+      }
+    };
+    rootSchema.add("T1", table);
+    rootSchema.add("emp", table);
+    rootSchema.add("S", new AbstractSchema()).add("EMP", table);
+
+    // Sub-query is in the WHERE clause
+    final RelNode rel =
+        parse("delete from \"emp\" as b\n"
+            + "where exists (select 1 from s.emp as a where a.c = b.c)", rootSchema);
+    assertThat(toSql(rel),
+        isLinux("DELETE FROM \"emp\"\n"
+            + "WHERE EXISTS (SELECT *\n"
+            + "FROM \"S\".\"EMP\" AS \"EMP0\"\n"
+            + "WHERE \"C\" = \"emp\".\"C\")"));
+    final RelNode rel2 =
+        parse("select * from \"emp\" as b\n"
+            + "where exists (select 1 from s.emp as a where a.c = b.c)", rootSchema);
+    assertThat(toSql(rel2),
+        isLinux("SELECT *\n"
+            + "FROM \"emp\" AS \"emp\"\n"
+            + "WHERE EXISTS (SELECT *\n"
+            + "FROM \"S\".\"EMP\" AS \"EMP0\"\n"
+            + "WHERE \"C\" = \"emp\".\"C\")"));
+
+    // Sub-query has become a join, and has a generated alias
+    final HepPlanner planner =
+        new HepPlanner(
+            new HepProgramBuilder()
+                .addRuleInstance(CoreRules.FILTER_SUB_QUERY_TO_CORRELATE)
+                .build());
+    planner.setRoot(
+        parse("delete from t1\n"
+            + "where c in (select c from s.emp where c > 1)", rootSchema));
+    assertThat(toSql(planner.findBestExp()),
+        isLinux("DELETE FROM \"T1\"\n"
+            + "WHERE EXISTS (SELECT 1\n"
+            + "FROM (SELECT \"C\"\n"
+            + "FROM \"S\".\"EMP\"\n"
+            + "WHERE \"C\" > 1\n"
+            + "GROUP BY \"C\") AS \"t2\"\n"
+            + "WHERE \"T1\".\"C\" = \"t2\".\"C\")"));
+  }
+
+  /** Tests that a sub-query that reads the target table of a DELETE gives it an
+   * alias, also if there is a hint or TABLESAMPLE. Otherwise the condition would
+   * compare a column with itself. */
+  @Test void testDeleteWithSubQueryOnHintedOrSampledTarget() throws Exception {
+    final SchemaPlus schema =
+        CalciteAssert.addSchema(Frameworks.createRootSchema(true),
+            CalciteAssert.SchemaSpec.JDBC_FOODMART);
+    final String sql = "delete from \"store\" as b\n"
+        + "where exists (select 1 from \"store\" %s\n"
+        + "  where \"store\".\"store_id\" = b.\"region_id\")";
+    final String expected = "DELETE FROM \"foodmart\".\"store\"\n"
+        + "WHERE EXISTS (SELECT *\n"
+        + "FROM \"foodmart\".\"store\"%s AS \"t\"\n"
+        + "WHERE \"store_id\" = \"store\".\"region_id\")";
+    assertThat(toSql(parse(String.format(Locale.ROOT, sql, "/*+ h(a='b') */"), schema)),
+        isLinux(String.format(Locale.ROOT, expected, "")));
+    assertThat(toSql(parse(String.format(Locale.ROOT, sql, "tablesample bernoulli(50)"), schema)),
+        isLinux(
+            String.format(Locale.ROOT, expected, " TABLESAMPLE BERNOULLI(50.0)")));
+  }
+
+  private static RelNode parse(String sql, SchemaPlus schema) throws Exception {
+    return sqlToRel(sql, schema, SqlParser.Config.DEFAULT, ImmutableSet.of(),
+        SqlToRelConverter.config().withTrimUnusedFields(false)
+            .withHintStrategyTable(
+                HintStrategyTable.builder()
+                    .hintStrategy("H", HintPredicates.TABLE_SCAN)
+                    .build()),
+        CalciteSqlDialect.DEFAULT, StandardConvertletTable.INSTANCE);
+  }
+
+  /** Tests DELETE with a source that is not a join but which needs more than
+   * one filter, or a filter on renamed columns. */
+  @Test void testDeleteWithNestedFilters() {
+    deleteEmp(b -> {
+      b.scan("EMP")
+          .filter(b.equals(b.field("JOB"), b.literal("CLERK")));
+      // RelBuilder would merge the filters
+      final RelNode input = b.build();
+      return LogicalFilter.create(input,
+          b.push(input).equals(b.field("DEPTNO"), b.literal(10)));
+    })
+        .ok("DELETE FROM \"scott\".\"EMP\"\n"
+            + "WHERE \"DEPTNO\" = 10 AND \"JOB\" = 'CLERK'");
+
+    // Filter where the names of columns ENAME and JOB are swapped
+    final UnaryOperator<RelBuilder> swap = b ->
+        b.project(
+            Iterables.concat(b.fields(ImmutableList.of(0, 2, 1)),
+                Util.skip(b.fields(), 3)),
+            b.peek().getRowType().getFieldNames(), true);
+    deleteEmp(b ->
+        swap.apply(
+            swap.apply(b.scan("EMP"))
+                .filter(b.equals(b.field("ENAME"), b.literal("CLERK"))))
+            .build())
+        .ok("DELETE FROM \"scott\".\"EMP\"\n"
+            + "WHERE \"JOB\" = 'CLERK'");
+  }
+
+  /** Tests DELETE where the scan of the target table has a hint. */
+  @Test void testDeleteWithHint() {
+    deleteEmp(b -> b.scan("EMP")
+        .hints(RelHint.builder("PLACEHOLDERS").hintOption("a", "b").build())
+        .filter(b.equals(b.field("DEPTNO"), b.literal(10)))
+        .build())
+        .ok("DELETE FROM \"scott\".\"EMP\"\n"
+            + "WHERE \"DEPTNO\" = 10");
+  }
+
+  /** Tests DELETE where the source is already a semi-join. */
+  @Test void testDeleteWithSemiJoin() {
+    final Function<RelBuilder, RelBuilder> semiJoin = b ->
+        b.scan("DEPT")
+            .join(JoinRelType.SEMI,
+                b.equals(b.field(2, 0, "DEPTNO"), b.field(2, 1, "DEPTNO")));
+    deleteEmp(b -> semiJoin.apply(b.scan("EMP")).build())
+        .ok("DELETE FROM \"scott\".\"EMP\"\n"
+            + "WHERE EXISTS (SELECT 1\n"
+            + "FROM \"scott\".\"DEPT\"\n"
+            + "WHERE \"EMP\".\"DEPTNO\" = \"DEPT\".\"DEPTNO\")");
+    // The condition uses an alias, therefore DELETE must declare it
+    deleteEmp(b ->
+        semiJoin.apply(b.scan("EMP")
+            .filter(b.equals(b.field("JOB"), b.literal("CLERK")))).build())
+        .ok("DELETE FROM \"scott\".\"EMP\" AS \"t\"\n"
+            + "WHERE \"JOB\" = 'CLERK' AND EXISTS (SELECT 1\n"
+            + "FROM \"scott\".\"DEPT\"\n"
+            + "WHERE \"t\".\"DEPTNO\" = \"DEPT\".\"DEPTNO\")");
+    deleteEmp(RelToSqlConverterTest::filterOnSemiJoin).throwsRowCondition();
+
+    // The left input of the semi-join is an aggregate, whose GROUP BY and HAVING
+    // are not part of the WHERE clause
+    deleteEmp(b ->
+        semiJoin.apply(b.scan("EMP")
+            .aggregate(b.groupKey(b.fields()), b.countStar("C"))
+            .filter(b.greaterThan(b.field("C"), b.literal(1))))
+            .project(Util.first(b.fields(), 8))
+            .build())
+        .throwsRowCondition();
+    deleteEmp(b -> semiJoin.apply(maxOfAllFields(b.scan("EMP"))).build())
+        .throwsRowCondition();
+  }
+
+  /** Creates a global aggregate that has the same fields as its input. */
+  private static RelBuilder maxOfAllFields(RelBuilder b) {
+    final List<String> names = b.peek().getRowType().getFieldNames();
+    return b.aggregate(b.groupKey(),
+        names.stream().map(name -> b.max(name, b.field(name)))
+            .collect(Collectors.toList()));
+  }
+
+  private static RelNode filterOnSemiJoin(RelBuilder b) {
+    return b.scan("EMP")
+        .scan("DEPT")
+        .join(JoinRelType.SEMI,
+            b.equals(b.field(2, 0, "DEPTNO"), b.field(2, 1, "DEPTNO")))
+        .filter(b.equals(b.field("JOB"), b.literal("CLERK")))
+        .build();
+  }
+
+  /** Tests that a filter on a semi-join does not replace the EXISTS
+   * condition. */
+  @Test void testFilterOnSemiJoin() {
+    relFn(RelToSqlConverterTest::filterOnSemiJoin)
+        .ok("SELECT *\n"
+            + "FROM (SELECT *\n"
+            + "FROM \"scott\".\"EMP\"\n"
+            + "WHERE EXISTS (SELECT 1\n"
+            + "FROM \"scott\".\"DEPT\"\n"
+            + "WHERE \"EMP\".\"DEPTNO\" = \"DEPT\".\"DEPTNO\")) AS \"t\"\n"
+            + "WHERE \"JOB\" = 'CLERK'");
+  }
+
+  /** Tests that DELETE and UPDATE fail if WHERE cannot express which rows to
+   * modify; the statement would modify other rows. */
+  @Test void testModifyWithUnsupportedSource() {
+    deleteEmp(b -> b.scan("EMP")
+        .scan("DEPT")
+        .join(JoinRelType.LEFT,
+            b.equals(b.field(2, 0, "DEPTNO"), b.field(2, 1, "DEPTNO")))
+        .filter(b.isNull(b.field("DNAME")))
+        .project(Util.first(b.fields(), 8))
+        .build())
+        .throwsRowCondition();
+    deleteEmp(b -> b.scan("EMP").limit(0, 5).build())
+        .throwsRowCondition();
+    deleteEmp(b -> b.scan("EMP").limit(5, -1).build())
+        .throwsRowCondition();
+    deleteEmp(b -> b.scan("EMP")
+        .aggregate(b.groupKey(b.fields()), b.countStar("C"))
+        .filter(b.greaterThan(b.field("C"), b.literal(1)))
+        .project(Util.first(b.fields(), 8))
+        .build())
+        .throwsRowCondition();
+    deleteEmp(b -> b.scan("EMP")
+        .filter(b.equals(b.field("DEPTNO"), b.literal(10)))
+        .scan("EMP")
+        .filter(b.equals(b.field("DEPTNO"), b.literal(20)))
+        .union(true)
+        .build())
+        .throwsRowCondition();
+    deleteEmp(b -> maxOfAllFields(b.scan("EMP")).build())
+        .throwsRowCondition();
+    // Not the target table
+    deleteEmp(b -> b.scan("DEPT").build())
+        .throwsRowCondition();
+    // RAND is evaluated once per row of EMP, not once per joined row
+    deleteEmp(b -> b.scan("EMP")
+        .project(
+            Iterables.concat(b.fields(),
+                ImmutableList.of(b.call(SqlStdOperatorTable.RAND))),
+            ImmutableList.of(), true)
+        .scan("DEPT")
+        .join(JoinRelType.INNER,
+            b.lessThan(b.field(2, 0, 8), b.literal(0.5)))
+        .project(Util.first(b.fields(), 8))
+        .build())
+        .throwsRowCondition();
+    // ROW_NUMBER is evaluated over all rows of EMP, and is not valid in WHERE
+    deleteEmp(b -> b.scan("EMP")
+        .project(
+            Iterables.concat(b.fields(),
+                ImmutableList.of(
+                    b.aggregateCall(SqlStdOperatorTable.ROW_NUMBER)
+                        .over()
+                        .orderBy(b.field("EMPNO"))
+                        .toRex())))
+        .scan("DEPT")
+        .join(JoinRelType.INNER,
+            b.equals(b.field(2, 0, 8), b.field(2, 1, "DEPTNO")))
+        .project(Util.first(b.fields(), 8))
+        .build())
+        .throwsRowCondition();
+    // RAND is evaluated once per joined row, but EXISTS might evaluate it once
+    deleteEmp(b -> b.scan("EMP")
+        .scan("DEPT")
+        .join(JoinRelType.INNER,
+            b.lessThan(b.call(SqlStdOperatorTable.RAND), b.literal(0.5)))
+        .project(Util.first(b.fields(), 8))
+        .build())
+        .throwsRowCondition();
+    // The new value is not a function of the target row
+    modifyEmp(TableModify.Operation.UPDATE, b -> b.scan("EMP")
+        .scan("DEPT")
+        .join(JoinRelType.INNER,
+            b.equals(b.field(2, 0, "DEPTNO"), b.field(2, 1, "DEPTNO")))
+        .project(
+            Iterables.concat(Util.first(b.fields(), 8),
+                ImmutableList.of(b.field("DNAME"))))
+        .build())
+        .throwsRowCondition();
+  }
+
+  private Sql deleteEmp(Function<RelBuilder, RelNode> source) {
+    return modifyEmp(TableModify.Operation.DELETE, source);
+  }
+
+  /** Initiates a test case that modifies table EMP; UPDATE sets ENAME to the
+   * last field of the source. */
+  private Sql modifyEmp(TableModify.Operation operation,
+      Function<RelBuilder, RelNode> source) {
+    final boolean update = operation == TableModify.Operation.UPDATE;
+    return relFn(b -> {
+      final RelNode scan = b.scan("EMP").build();
+      final RelNode input = source.apply(b);
+      return LogicalTableModify.create(requireNonNull(scan.getTable()),
+          (Prepare.CatalogReader) requireNonNull(b.getRelOptSchema()),
+          input, operation,
+          update ? ImmutableList.of("ENAME") : null,
+          update
+              ? ImmutableList.of(
+                  Util.last(b.getRexBuilder().identityProjects(input.getRowType())))
+              : null,
+          false);
+    });
+  }
+
   /**
    * Test case for <a href="https://issues.apache.org/jira/browse/CALCITE-7220">[CALCITE-7220]
    * RelToSqlConverter throws exception for UPDATE with self-referencing column in SET</a>.
@@ -13396,6 +13838,14 @@ class RelToSqlConverterTest {
         assertThat(e.getMessage(), is(errorMessage));
         return this;
       }
+    }
+
+    /** Checks that a DELETE or UPDATE fails because its row condition cannot be
+     * converted. */
+    void throwsRowCondition() {
+      final RuntimeException e = assertThrows(RuntimeException.class, this::exec);
+      assertThat(TestUtil.printStackTrace(e),
+          containsString("Cannot convert the row condition of"));
     }
 
     String exec() {
