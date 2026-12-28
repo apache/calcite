@@ -12634,6 +12634,33 @@ from (values ('R')) as tab (v);
 
 !ok
 
+# [CALCITE-5429] Correlated subquery over aggregate with grouping throws an error
+# Result validated with PostgreSQL
+select deptno, (
+  select dname from dept where dept.deptno = emp.deptno) as dname
+from emp
+group by deptno
+order by deptno;
++--------+------------+
+| DEPTNO | DNAME      |
++--------+------------+
+|     10 | ACCOUNTING |
+|     20 | RESEARCH   |
+|     30 | SALES      |
++--------+------------+
+(3 rows)
+
+!ok
+
+# As above, but the sub-query references a column that is not grouped.
+# PostgreSQL also rejects this query.
+select (
+  select dname from dept where dept.deptno = emp.empno) as dname
+from emp
+group by deptno;
+Identifier 'EMP.EMPNO' is not a group expr
+!error
+
 # [CALCITE-8049] RexImplicationChecker fails on a predicate that contains a sub-query
 # Result validated with DuckDB, Spark and PostgreSQL
 select count(*) as c from (
