@@ -12610,6 +12610,30 @@ order by id;
 
 !ok
 
+# [CALCITE-4691] Incorrect handling of NOT IN and NULL values
+# Result validated with PostgreSQL
+select 'R' as r from (values ('R')) as tab (v) where v not in ('S', null);
++---+
+| R |
++---+
++---+
+(0 rows)
+
+!ok
+
+# As above, but in the SELECT clause. N is UNKNOWN, and F is FALSE.
+# Result validated with PostgreSQL
+select v, v not in ('S', null) as n, v not in ('R', null) as f
+from (values ('R')) as tab (v);
++---+---+-------+
+| V | N | F     |
++---+---+-------+
+| R |   | false |
++---+---+-------+
+(1 row)
+
+!ok
+
 # [CALCITE-8049] RexImplicationChecker fails on a predicate that contains a sub-query
 # Result validated with DuckDB, Spark and PostgreSQL
 select count(*) as c from (
