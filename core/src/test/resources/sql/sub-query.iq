@@ -12359,3 +12359,55 @@ select dname from dept as d where exists (
 (1 row)
 
 !ok
+
+# [CALCITE-8112] `RelDecorrelator` loses rows with `NULL` in the correlated column when the sub-query has a `LEFT JOIN`
+# Checked in Postgres
+select count(*) as c
+from emp as e
+where exists (
+  select *
+  from dept as d
+  left join emp as e2 on e2.mgr = e.mgr);
++----+
+| C  |
++----+
+| 14 |
++----+
+(1 row)
+
+!ok
+
+# [CALCITE-8112] `RelDecorrelator` loses rows with `NULL` in the correlated column when the sub-query has a `LEFT JOIN`
+# Checked in Postgres
+select count(*) as c
+from emp as m
+right join emp as e on m.empno = e.mgr
+where exists (
+  select *
+  from emp as e2
+  where e2.mgr is not distinct from e.mgr);
++----+
+| C  |
++----+
+| 14 |
++----+
+(1 row)
+
+!ok
+
+# [CALCITE-8112] `RelDecorrelator` loses rows with `NULL` in the correlated column when the sub-query has a `LEFT JOIN`
+# Checked in Postgres
+select count(*) as c
+from emp as e
+where not exists (
+  select *
+  from (select * from dept as d where d.deptno = e.deptno) as d
+  left join emp as e2 on e2.deptno = d.deptno and e2.mgr = e.mgr);
++---+
+| C |
++---+
+| 0 |
++---+
+(1 row)
+
+!ok
