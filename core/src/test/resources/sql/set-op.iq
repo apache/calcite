@@ -424,4 +424,38 @@ select case when deptno = 20 then null else row(1, row(2, 3)) end from dept;
 
 !ok
 
+# [CALCITE-3216] ClassCastException when running aggregate function and window function over Union
+# Result validated with PostgreSQL
+select id, count(*) over (partition by id) as c
+from (
+  select id from (values (cast(1 as smallint))) as t (id)
+  union
+  select id from (values (2)) as t (id)) as u
+order by id;
++----+---+
+| ID | C |
++----+---+
+|  1 | 1 |
+|  2 | 1 |
++----+---+
+(2 rows)
+
+!ok
+
+# As above, but with UNION ALL and aggregate functions.
+# Result validated with PostgreSQL
+select count(*) as c, sum(id) as s
+from (
+  select id from (values (cast(1 as smallint))) as t (id)
+  union all
+  select id from (values (2)) as t (id)) as u;
++---+---+
+| C | S |
++---+---+
+| 2 | 3 |
++---+---+
+(1 row)
+
+!ok
+
 # End set-op.iq
