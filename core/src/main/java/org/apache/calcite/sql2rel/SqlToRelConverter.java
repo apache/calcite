@@ -4404,6 +4404,11 @@ public class SqlToRelConverter {
           return e;
         }
         variables.add(p.id);
+        // p.r is the plan of the sub-query after its correlation variables have
+        // been merged, and their fields mapped to the row type of the aggregate.
+        // If it is a new plan, the sub-query must use it, and RexSubQuery is
+        // immutable. This happens for UNIQUE, ARRAY, MAP and MULTISET; the plans
+        // of the other sub-queries were rewritten when they were converted.
         return p.r == subQuery.rel ? e : ((RexSubQuery) e).clone(p.r);
       }
     });
