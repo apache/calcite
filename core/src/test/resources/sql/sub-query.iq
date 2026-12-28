@@ -12345,6 +12345,38 @@ EnumerableSort(sort0=[$2], dir0=[ASC])
 !plan
 !}
 
+# [CALCITE-1605] Wrong result/plan for correlated subquery with windowing
+# Result validated with PostgreSQL
+with emps (empid, name) as (values (1, 'A'), (2, 'B'), (3, 'C'))
+select * from emps
+where empid - 1 in (
+  select min(e.empid) over () from emps as e where e.empid = emps.empid);
++-------+------+
+| EMPID | NAME |
++-------+------+
++-------+------+
+(0 rows)
+
+!ok
+
+# As above, but every row matches.
+# Result validated with PostgreSQL
+with emps (empid, name) as (values (1, 'A'), (2, 'B'), (3, 'C'))
+select * from emps
+where empid in (
+  select min(e.empid) over () from emps as e where e.empid = emps.empid)
+order by empid;
++-------+------+
+| EMPID | NAME |
++-------+------+
+|     1 | A    |
+|     2 | B    |
+|     3 | C    |
++-------+------+
+(3 rows)
+
+!ok
+
 # [CALCITE-8049] RexImplicationChecker fails on a predicate that contains a sub-query
 # Result validated with DuckDB, Spark and PostgreSQL
 select count(*) as c from (
