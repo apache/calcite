@@ -12661,6 +12661,70 @@ group by deptno;
 Identifier 'EMP.EMPNO' is not a group expr
 !error
 
+# [CALCITE-5645] Correlated scalar sub-query returns incorrect results when the correlating variable is NULL
+# Result validated with PostgreSQL
+with emp1 as (
+  select ename, case when job = 'ANALYST' then null else deptno end as deptno
+  from emp)
+select ename, deptno, (
+  select count(*) from emp1 as e2
+  where e2.deptno is not distinct from e1.deptno) as c
+from emp1 as e1
+order by ename;
++--------+--------+---+
+| ENAME  | DEPTNO | C |
++--------+--------+---+
+| ADAMS  |     20 | 3 |
+| ALLEN  |     30 | 6 |
+| BLAKE  |     30 | 6 |
+| CLARK  |     10 | 3 |
+| FORD   |        | 2 |
+| JAMES  |     30 | 6 |
+| JONES  |     20 | 3 |
+| KING   |     10 | 3 |
+| MARTIN |     30 | 6 |
+| MILLER |     10 | 3 |
+| SCOTT  |        | 2 |
+| SMITH  |     20 | 3 |
+| TURNER |     30 | 6 |
+| WARD   |     30 | 6 |
++--------+--------+---+
+(14 rows)
+
+!ok
+
+# As above, but the sub-query only tests whether the correlating variable is NULL.
+# Result validated with PostgreSQL
+with emp1 as (
+  select ename, case when job = 'ANALYST' then null else deptno end as deptno
+  from emp)
+select ename, deptno, (
+  select count(*) from emp1 as e2
+  where e1.deptno is null) as c
+from emp1 as e1
+order by ename;
++--------+--------+----+
+| ENAME  | DEPTNO | C  |
++--------+--------+----+
+| ADAMS  |     20 |  0 |
+| ALLEN  |     30 |  0 |
+| BLAKE  |     30 |  0 |
+| CLARK  |     10 |  0 |
+| FORD   |        | 14 |
+| JAMES  |     30 |  0 |
+| JONES  |     20 |  0 |
+| KING   |     10 |  0 |
+| MARTIN |     30 |  0 |
+| MILLER |     10 |  0 |
+| SCOTT  |        | 14 |
+| SMITH  |     20 |  0 |
+| TURNER |     30 |  0 |
+| WARD   |     30 |  0 |
++--------+--------+----+
+(14 rows)
+
+!ok
+
 # [CALCITE-8049] RexImplicationChecker fails on a predicate that contains a sub-query
 # Result validated with DuckDB, Spark and PostgreSQL
 select count(*) as c from (
