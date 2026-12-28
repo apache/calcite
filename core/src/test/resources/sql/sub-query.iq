@@ -12783,6 +12783,36 @@ order by e.ename;
 
 !ok
 
+# [CALCITE-7913] LATERAL sub-query that references the outer query fails with "Unable to implement"
+# Result validated with PostgreSQL
+select *
+from (values (2)) as b (y),
+  lateral (select * from (values (3)) as c (z)
+    where c.z > b.y
+    and exists (select 1 from (values (4)) as d (w) where d.w > b.y)) as l;
++---+---+
+| Y | Z |
++---+---+
+| 2 | 3 |
++---+---+
+(1 row)
+
+!ok
+
+# As above, but with a scalar sub-query in the SELECT clause.
+# Result validated with PostgreSQL
+select r.p
+from (values (1)) as t (x)
+cross join lateral (select t.x + (select t.x) as p) as r;
++---+
+| P |
++---+
+| 2 |
++---+
+(1 row)
+
+!ok
+
 # [CALCITE-8049] RexImplicationChecker fails on a predicate that contains a sub-query
 # Result validated with DuckDB, Spark and PostgreSQL
 select count(*) as c from (
