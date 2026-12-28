@@ -12406,6 +12406,47 @@ order by e.ename;
 
 !ok
 
+# [CALCITE-4100] Join plan with select MAX subquery drops MAX operator
+# Result validated with PostgreSQL
+select e.ename, e.deptno, d.deptno as d
+from emp as e
+left join dept as d on e.sal = (
+  select max(b.sal) from emp as b where b.deptno = e.deptno)
+order by e.ename, d.deptno;
++--------+--------+----+
+| ENAME  | DEPTNO | D  |
++--------+--------+----+
+| ADAMS  |     20 |    |
+| ALLEN  |     30 |    |
+| BLAKE  |     30 | 10 |
+| BLAKE  |     30 | 20 |
+| BLAKE  |     30 | 30 |
+| BLAKE  |     30 | 40 |
+| CLARK  |     10 |    |
+| FORD   |     20 | 10 |
+| FORD   |     20 | 20 |
+| FORD   |     20 | 30 |
+| FORD   |     20 | 40 |
+| JAMES  |     30 |    |
+| JONES  |     20 |    |
+| KING   |     10 | 10 |
+| KING   |     10 | 20 |
+| KING   |     10 | 30 |
+| KING   |     10 | 40 |
+| MARTIN |     30 |    |
+| MILLER |     10 |    |
+| SCOTT  |     20 | 10 |
+| SCOTT  |     20 | 20 |
+| SCOTT  |     20 | 30 |
+| SCOTT  |     20 | 40 |
+| SMITH  |     20 |    |
+| TURNER |     30 |    |
+| WARD   |     30 |    |
++--------+--------+----+
+(26 rows)
+
+!ok
+
 # [CALCITE-8049] RexImplicationChecker fails on a predicate that contains a sub-query
 # Result validated with DuckDB, Spark and PostgreSQL
 select count(*) as c from (
