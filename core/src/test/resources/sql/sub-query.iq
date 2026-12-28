@@ -12725,6 +12725,64 @@ order by ename;
 
 !ok
 
+# [CALCITE-6504] JOIN_SUB_QUERY_TO_CORRELATE/Join SubQueryRemoveRule produces incorrect tree when using correlated sub-query in on clause of equi-join
+# Result validated with PostgreSQL
+select e.ename, d.dname
+from emp as e
+join dept as d on d.deptno = (
+  select max(b.deptno) from dept as b where b.deptno = e.deptno)
+order by e.ename;
++--------+------------+
+| ENAME  | DNAME      |
++--------+------------+
+| ADAMS  | RESEARCH   |
+| ALLEN  | SALES      |
+| BLAKE  | SALES      |
+| CLARK  | ACCOUNTING |
+| FORD   | RESEARCH   |
+| JAMES  | SALES      |
+| JONES  | RESEARCH   |
+| KING   | ACCOUNTING |
+| MARTIN | SALES      |
+| MILLER | ACCOUNTING |
+| SCOTT  | RESEARCH   |
+| SMITH  | RESEARCH   |
+| TURNER | SALES      |
+| WARD   | SALES      |
++--------+------------+
+(14 rows)
+
+!ok
+
+# As above, but the sub-query references the right input of the join.
+# Result validated with PostgreSQL
+select e.ename, d.dname
+from dept as d
+join emp as e on d.deptno = (
+  select max(b.deptno) from dept as b where b.deptno = e.deptno)
+order by e.ename;
++--------+------------+
+| ENAME  | DNAME      |
++--------+------------+
+| ADAMS  | RESEARCH   |
+| ALLEN  | SALES      |
+| BLAKE  | SALES      |
+| CLARK  | ACCOUNTING |
+| FORD   | RESEARCH   |
+| JAMES  | SALES      |
+| JONES  | RESEARCH   |
+| KING   | ACCOUNTING |
+| MARTIN | SALES      |
+| MILLER | ACCOUNTING |
+| SCOTT  | RESEARCH   |
+| SMITH  | RESEARCH   |
+| TURNER | SALES      |
+| WARD   | SALES      |
++--------+------------+
+(14 rows)
+
+!ok
+
 # [CALCITE-8049] RexImplicationChecker fails on a predicate that contains a sub-query
 # Result validated with DuckDB, Spark and PostgreSQL
 select count(*) as c from (
