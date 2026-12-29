@@ -653,4 +653,38 @@ OFFSET 1 ROWS FETCH NEXT 2 ROWS ONLY;
 
 !ok
 
+# Test case for [CALCITE-8121] Query with LIMIT returns wrong rows if a lossy CAST is followed by another ORDER BY key
+# Rows that tie on a lossy cast are ordered by the next sort key.
+# Result validated with PostgreSQL 16.
+!use scott
+SELECT CAST(ts AS DATE) AS d, name
+FROM (VALUES (TIMESTAMP '2020-01-01 10:00:00', 'b'),
+    (TIMESTAMP '2020-01-01 11:00:00', 'a'),
+    (TIMESTAMP '2020-01-02 09:00:00', 'c')) AS t(ts, name)
+ORDER BY d, name
+LIMIT 1;
++------------+------+
+| D          | NAME |
++------------+------+
+| 2020-01-01 | a    |
++------------+------+
+(1 row)
+
+!ok
+
+# As previous, but casting DECIMAL to INTEGER.
+# Result validated with PostgreSQL 16.
+SELECT CAST(x AS INTEGER) AS i, y
+FROM (VALUES (1.1, 2), (1.2, 1), (2.5, 0)) AS t(x, y)
+ORDER BY i, y
+LIMIT 1;
++---+---+
+| I | Y |
++---+---+
+| 1 | 1 |
++---+---+
+(1 row)
+
+!ok
+
 # End sort.iq

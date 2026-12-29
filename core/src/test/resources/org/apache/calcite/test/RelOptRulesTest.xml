@@ -21573,6 +21573,62 @@ LogicalProject(DEPTNO=[$0])
 ]]>
     </Resource>
   </TestCase>
+  <TestCase name="testSortProjectTransposeLosslessCast">
+    <Resource name="sql">
+      <![CDATA[select cast(empno as bigint) as e, ename
+from sales.emp
+order by e, ename]]>
+    </Resource>
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalSort(sort0=[$0], sort1=[$1], dir0=[ASC], dir1=[ASC])
+  LogicalProject(E=[CAST($0):BIGINT NOT NULL], ENAME=[$1])
+    LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+    <Resource name="planAfter">
+      <![CDATA[
+LogicalProject(E=[CAST($0):BIGINT NOT NULL], ENAME=[$1])
+  LogicalSort(sort0=[$0], sort1=[$1], dir0=[ASC], dir1=[ASC])
+    LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+  </TestCase>
+  <TestCase name="testSortProjectTransposeLossyCast">
+    <Resource name="sql">
+      <![CDATA[select cast(hiredate as date) as d, ename
+from sales.emp
+order by d, ename]]>
+    </Resource>
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalSort(sort0=[$0], sort1=[$1], dir0=[ASC], dir1=[ASC])
+  LogicalProject(D=[CAST($4):DATE NOT NULL], ENAME=[$1])
+    LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+  </TestCase>
+  <TestCase name="testSortProjectTransposeLossyCastLastKey">
+    <Resource name="sql">
+      <![CDATA[select cast(hiredate as date) as d, ename
+from sales.emp
+order by ename, d]]>
+    </Resource>
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalSort(sort0=[$1], sort1=[$0], dir0=[ASC], dir1=[ASC])
+  LogicalProject(D=[CAST($4):DATE NOT NULL], ENAME=[$1])
+    LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+    <Resource name="planAfter">
+      <![CDATA[
+LogicalProject(D=[CAST($4):DATE NOT NULL], ENAME=[$1])
+  LogicalSort(sort0=[$1], sort1=[$4], dir0=[ASC], dir1=[ASC])
+    LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+  </TestCase>
   <TestCase name="testSortRemovalAllKeysConstant">
     <Resource name="sql">
       <![CDATA[select count(*) as c

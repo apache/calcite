@@ -34,6 +34,7 @@ import org.apache.calcite.rex.RexCallBinding;
 import org.apache.calcite.rex.RexNode;
 import org.apache.calcite.rex.RexUtil;
 import org.apache.calcite.sql.SqlKind;
+import org.apache.calcite.sql.type.SqlTypeUtil;
 import org.apache.calcite.sql.validate.SqlMonotonicity;
 import org.apache.calcite.tools.RelBuilderFactory;
 import org.apache.calcite.util.mapping.Mappings;
@@ -43,6 +44,7 @@ import com.google.common.collect.ImmutableMap;
 
 import org.immutables.value.Value;
 
+import java.util.List;
 import java.util.Map;
 
 import static java.util.Objects.requireNonNull;
@@ -124,7 +126,10 @@ public class SortProjectTransposeRule
     final Mappings.TargetMapping map =
         RelOptUtil.permutationIgnoreCast(
             project.getProjects(), project.getInput().getRowType());
-    for (RelFieldCollation fc : sort.getCollation().getFieldCollations()) {
+    final List<RelFieldCollation> fieldCollations =
+        sort.getCollation().getFieldCollations();
+    for (int i = 0; i < fieldCollations.size(); i++) {
+      final RelFieldCollation fc = fieldCollations.get(i);
       if (map.getTargetOpt(fc.getFieldIndex()) < 0) {
         return;
       }
@@ -137,6 +142,16 @@ public class SortProjectTransposeRule
             RexCallBinding.create(cluster.getTypeFactory(), cast,
                 ImmutableList.of(RelCollations.of(newFc)));
         if (cast.getOperator().getMonotonicity(binding) == SqlMonotonicity.NOT_MONOTONIC) {
+          return;
+        }
+        // A lossy cast, such as TIMESTAMP to DATE, can make different values
+        // equal. Rows that tie on the cast are ordered by the following sort
+        // keys, but would not tie on the operand of the cast. Therefore we can
+        // only push a lossy cast if it is the last sort key.
+        if (i < fieldCollations.size() - 1
+            && !RexUtil.isLosslessCast(cast)
+            && !SqlTypeUtil.equalSansNullability(cluster.getTypeFactory(),
+                cast.getType(), cast.getOperands().get(0).getType())) {
           return;
         }
       }
