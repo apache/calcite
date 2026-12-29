@@ -790,4 +790,37 @@ ORDER BY d.deptno;
 
 !ok
 
+# UNION matches the fields of structs by position, not by name; the names are
+# those of the first input
+# Result validated with Spark 4.3.0.
+SELECT s, s['a'] AS a, s['b'] AS b
+FROM (
+  SELECT named_struct('a', 1, 'b', 2) AS s
+  UNION
+  SELECT named_struct('b', 3, 'a', 4)) AS t
+ORDER BY a;
++--------+---+---+
+| S      | A | B |
++--------+---+---+
+| {1, 2} | 1 | 2 |
+| {3, 4} | 3 | 4 |
++--------+---+---+
+(2 rows)
+
+!ok
+
+# As above, but the structs are duplicates, although their field names differ
+# Result validated with Spark 4.3.0.
+SELECT named_struct('a', 1, 'b', 2) AS s
+UNION
+SELECT named_struct('b', 1, 'a', 2);
++--------+
+| S      |
++--------+
+| {1, 2} |
++--------+
+(1 row)
+
+!ok
+
 # End spark.iq
