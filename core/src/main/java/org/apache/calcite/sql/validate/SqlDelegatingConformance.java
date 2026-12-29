@@ -150,6 +150,10 @@ public class SqlDelegatingConformance implements SqlConformance {
     return delegate.allowGeography();
   }
 
+  @Override public boolean allowStringType() {
+    return delegate.allowStringType();
+  }
+
   @Override public boolean shouldConvertRaggedUnionTypesToVarying() {
     return delegate.shouldConvertRaggedUnionTypesToVarying();
   }
