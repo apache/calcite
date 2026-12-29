@@ -732,6 +732,9 @@ SELECT named_struct('a', 1, 'b', named_struct('c', 2)) AS s;
 
 !ok
 
+# The full type is
+#   ROW(a INTEGER NOT NULL, b ROW(c INTEGER NOT NULL) NOT NULL) NOT NULL
+# but JDBC, and therefore "!type", gives only "STRUCT".
 SELECT named_struct('a', 1, 'b', named_struct('c', 2)) AS s;
 S STRUCT NOT NULL
 !type
