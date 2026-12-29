@@ -22,6 +22,7 @@ import com.google.common.collect.ImmutableMap;
 import org.cassandraunit.CQLDataLoader;
 import org.cassandraunit.dataset.cql.ClassPathCQLDataSet;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
@@ -40,6 +41,7 @@ import org.junit.jupiter.api.parallel.ExecutionMode;
  */
 @Execution(ExecutionMode.SAME_THREAD)
 @ExtendWith(CassandraExtension.class)
+@Tag("modelClassLoading")
 class CassandraAdapterTest {
 
   /** Connection factory based on the "mongo-zips" model. */

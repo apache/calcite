@@ -34,7 +34,6 @@ import org.apache.calcite.linq4j.Enumerable;
 import org.apache.calcite.linq4j.Linq4j;
 import org.apache.calcite.linq4j.tree.Expression;
 import org.apache.calcite.materialize.Lattice;
-import org.apache.calcite.model.ModelHandler;
 import org.apache.calcite.plan.Contexts;
 import org.apache.calcite.plan.RelOptUtil;
 import org.apache.calcite.rel.RelNode;
@@ -59,6 +58,7 @@ import org.apache.calcite.schema.Wrapper;
 import org.apache.calcite.schema.impl.AbstractSchema;
 import org.apache.calcite.schema.impl.AbstractTable;
 import org.apache.calcite.schema.impl.AggregateFunctionImpl;
+import org.apache.calcite.schema.impl.ScalarFunctionImpl;
 import org.apache.calcite.schema.impl.TableFunctionImpl;
 import org.apache.calcite.schema.impl.ViewTable;
 import org.apache.calcite.schema.impl.ViewTableMacro;
@@ -910,10 +910,10 @@ public class CalciteAssert {
       foodmart = addSchemaIfNotExists(rootSchema, SchemaSpec.JDBC_FOODMART);
       return rootSchema.add("foodmart2", new CloneSchema(foodmart));
     case GEO:
-      ModelHandler.addFunctions(rootSchema, null, emptyPath,
-          SpatialTypeFunctions.class.getName(), "*", true);
-      ModelHandler.addFunctions(rootSchema, null, emptyPath,
-          SqlSpatialTypeFunctions.class.getName(), "*", true);
+      ScalarFunctionImpl.functions(SpatialTypeFunctions.class).forEach((name, function) ->
+          rootSchema.add(name.toUpperCase(Locale.ROOT), function));
+      ScalarFunctionImpl.functions(SqlSpatialTypeFunctions.class).forEach((name, function) ->
+          rootSchema.add(name.toUpperCase(Locale.ROOT), function));
       rootSchema.add("ST_UNION",
           requireNonNull(AggregateFunctionImpl.create(UnionOperation.class)));
       rootSchema.add("ST_ACCUM",
@@ -922,15 +922,14 @@ public class CalciteAssert {
           requireNonNull(AggregateFunctionImpl.create(CollectOperation.class)));
       final SchemaPlus s =
           rootSchema.add(schema.schemaName, new AbstractSchema());
-      ModelHandler.addFunctions(s, "countries", emptyPath,
-          CountriesTableFunction.class.getName(), null, false);
+      s.add("countries", requireNonNull(TableFunctionImpl.create(CountriesTableFunction.class)));
       final String sql = "select * from table(\"countries\"(true))";
       final ViewTableMacro viewMacro =
           ViewTable.viewMacro(rootSchema, sql,
               ImmutableList.of("GEO"), emptyPath, false);
       s.add("countries", viewMacro);
-      ModelHandler.addFunctions(s, "states", emptyPath,
-          StatesTableFunction.class.getName(), "states", false);
+      s.add("states",
+          requireNonNull(TableFunctionImpl.create(StatesTableFunction.class, "states")));
       final String sql2 = "select \"name\",\n"
           + " ST_PolyFromText(\"geom\") as \"geom\"\n"
           + "from table(\"states\"(true))";
@@ -939,8 +938,8 @@ public class CalciteAssert {
               ImmutableList.of("GEO"), emptyPath, false);
       s.add("states", viewMacro2);
 
-      ModelHandler.addFunctions(s, "parks", emptyPath,
-          StatesTableFunction.class.getName(), "parks", false);
+      s.add("parks",
+          requireNonNull(TableFunctionImpl.create(StatesTableFunction.class, "parks")));
       final String sql3 = "select \"name\",\n"
           + " ST_PolyFromText(\"geom\") as \"geom\"\n"
           + "from table(\"parks\"(true))";

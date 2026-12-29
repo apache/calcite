@@ -124,6 +124,7 @@ import org.hamcrest.number.OrderingComparison;
 import org.hsqldb.jdbcDriver;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Disabled;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -374,6 +375,7 @@ public class JdbcTest {
   }
 
   /** Tests a modifiable view. */
+  @Tag("modelClassLoading")
   @Test void testModelWithModifiableView() throws Exception {
     final List<Employee> employees = new ArrayList<>();
     employees.add(new Employee(135, 10, "Simon", 56.7f, null));
@@ -453,6 +455,7 @@ public class JdbcTest {
   }
 
   /** Tests a few cases where modifiable views are invalid. */
+  @Tag("modelClassLoading")
   @Test void testModelWithInvalidModifiableView() {
     final List<Employee> employees = new ArrayList<>();
     employees.add(new Employee(135, 10, "Simon", 56.7f, null));
@@ -655,6 +658,7 @@ public class JdbcTest {
   }
 
   /** Tests a table macro with named and optional parameters. */
+  @Tag("modelClassLoading")
   @Test void testTableMacroWithNamedParameters() {
     // View(String r optional, String s, int t optional)
     final CalciteAssert.AssertThat with =
@@ -691,24 +695,28 @@ public class JdbcTest {
 
   /** Tests a JDBC connection that provides a model that contains a table
    * macro. */
+  @Tag("modelClassLoading")
   @Test void testTableMacroInModel() {
     checkTableMacroInModel(Smalls.TableMacroFunction.class);
   }
 
   /** Tests a JDBC connection that provides a model that contains a table
    * macro defined as a static method. */
+  @Tag("modelClassLoading")
   @Test void testStaticTableMacroInModel() {
     checkTableMacroInModel(Smalls.StaticTableMacroFunction.class);
   }
 
   /** Tests a JDBC connection that provides a model that contains a table
    * function. */
+  @Tag("modelClassLoading")
   @Test void testTableFunctionInModel() {
     checkTableFunctionInModel(Smalls.MyTableFunction.class);
   }
 
   /** Tests a JDBC connection that provides a model that contains a table
    * function defined as a static method. */
+  @Tag("modelClassLoading")
   @Test void testStaticTableFunctionInModel() {
     checkTableFunctionInModel(Smalls.TestStaticTableFunction.class);
   }
@@ -2388,6 +2396,7 @@ public class JdbcTest {
   }
 
   /** Tests accessing a column in a JDBC source whose type is ARRAY. */
+  @Tag("modelClassLoading")
   @Test void testArray() throws Exception {
     final String url = MultiJdbcSchemaJoinTest.TempDb.INSTANCE.getUrl();
     Connection baseConnection = DriverManager.getConnection(url);
@@ -6032,6 +6041,7 @@ public class JdbcTest {
         "deptno=40; E={200, 20, Eric, 8000.0, 500}");
   }
 
+  @Tag("modelClassLoading")
   @Test void testVarcharEquals() {
     CalciteAssert.model(FoodmartSchema.FOODMART_MODEL)
         .query("select \"lname\" from \"customer\" where \"lname\" = 'Nowmer'")
@@ -6056,6 +6066,7 @@ public class JdbcTest {
   /** Test case for
    * <a href="https://issues.apache.org/jira/browse/CALCITE-1153">[CALCITE-1153]
    * Invalid CAST when push JOIN down to Oracle</a>. */
+  @Tag("modelClassLoading")
   @Test void testJoinMismatchedVarchar() {
     final String sql = "select count(*) as c\n"
         + "from \"customer\" as c\n"
@@ -6065,6 +6076,7 @@ public class JdbcTest {
         .returns("C=607\n");
   }
 
+  @Tag("modelClassLoading")
   @Test void testIntersectMismatchedVarchar() {
     final String sql = "select count(*) as c from (\n"
         + "  select \"lname\" from \"customer\" as c\n"
@@ -6135,6 +6147,7 @@ public class JdbcTest {
         .returnsCount(0);
   }
 
+  @Tag("modelClassLoading")
   @Test void testTrim() {
     CalciteAssert.model(FoodmartSchema.FOODMART_MODEL)
         .query("select trim(\"lname\") as \"lname\" "
@@ -7076,6 +7089,7 @@ public class JdbcTest {
 
   /** Tests a JDBC connection that provides a model (a single schema based on
    * a JDBC database). */
+  @Tag("modelClassLoading")
   @Test void testModel() {
     CalciteAssert.model(FoodmartSchema.FOODMART_MODEL)
         .query("select count(*) as c from \"foodmart\".\"time_by_day\"")
@@ -7088,6 +7102,7 @@ public class JdbcTest {
    * <p>Test case for
    * <a href="https://issues.apache.org/jira/browse/CALCITE-160">[CALCITE-160]
    * Allow comments in schema definitions</a>. */
+  @Tag("modelClassLoading")
   @Test void testModelWithComment() {
     final String model =
         FoodmartSchema.FOODMART_MODEL.replace("schemas:", "/* comment */ schemas:");
@@ -7122,6 +7137,7 @@ public class JdbcTest {
 
   /** Tests a JDBC connection that provides a model that contains custom
    * tables. */
+  @Tag("modelClassLoading")
   @Test void testModelCustomTable() {
     CalciteAssert.model("{\n"
         + "  version: '1.0',\n"
@@ -7149,18 +7165,21 @@ public class JdbcTest {
 
   /** Tests a JDBC connection that provides a model that contains custom
    * tables. */
+  @Tag("modelClassLoading")
   @Test void testModelCustomTable2() {
     testRangeTable("object");
   }
 
   /** Tests a JDBC connection that provides a model that contains custom
    * tables. */
+  @Tag("modelClassLoading")
   @Test void testModelCustomTableArrayRowSingleColumn() {
     testRangeTable("array");
   }
 
   /** Tests a JDBC connection that provides a model that contains custom
    * tables. */
+  @Tag("modelClassLoading")
   @Test void testModelCustomTableIntegerRowSingleColumn() {
     testRangeTable("integer");
   }
@@ -7193,6 +7212,7 @@ public class JdbcTest {
 
   /** Tests a JDBC connection that provides a model that contains a custom
    * schema. */
+  @Tag("modelClassLoading")
   @Test void testModelCustomSchema() throws Exception {
     final CalciteAssert.AssertThat that =
         CalciteAssert.model("{\n"
@@ -7232,6 +7252,7 @@ public class JdbcTest {
   /** Test case for
    * <a href="https://issues.apache.org/jira/browse/CALCITE-1360">[CALCITE-1360]
    * Custom schema in file in current directory</a>. */
+  @Tag("modelClassLoading")
   @Test void testCustomSchemaInFileInPwd() throws SQLException {
     checkCustomSchemaInFileInPwd("custom-schema-model.json");
     switch (File.pathSeparatorChar) {
@@ -7285,6 +7306,7 @@ public class JdbcTest {
    * <p>Test case for
    * <a href="https://issues.apache.org/jira/browse/CALCITE-1259">[CALCITE-1259]
    * Allow connecting to a single schema without writing a model</a>. */
+  @Tag("modelClassLoading")
   @Test void testCustomSchemaDirectConnection() throws Exception {
     final String url = "jdbc:calcite:"
         + "schemaFactory=" + MySchemaFactory.class.getName()
@@ -7314,17 +7336,20 @@ public class JdbcTest {
   }
 
   /** Connects to a JDBC schema without writing a model. */
+  @Tag("modelClassLoading")
   @Test void testJdbcSchemaDirectConnection() throws Exception {
     checkJdbcSchemaDirectConnection(
         "schemaFactory=org.apache.calcite.adapter.jdbc.JdbcSchema$Factory");
     checkJdbcSchemaDirectConnection("schemaType=JDBC");
   }
 
+  @Tag("modelClassLoading")
   @Test void testJdbcSchemaDirectConnectionInitWrapsRuntimeException() {
     final SQLException e = assertThrows(SQLException.class, () ->
         DriverManager.getConnection(
             "jdbc:calcite:schemaType=JDBC;schema.jdbcUrl=jdbc:invalid:"));
     assertThat(e.getCause(), instanceOf(RuntimeException.class));
+    assertThat(TestUtil.printStackTrace(e), containsString("jdbc:invalid:"));
   }
 
   private void checkJdbcSchemaDirectConnection(String s) throws SQLException {
@@ -7354,6 +7379,7 @@ public class JdbcTest {
   }
 
   /** Connects to a map schema without writing a model. */
+  @Tag("modelClassLoading")
   @Test void testMapSchemaDirectConnection() throws Exception {
     checkMapSchemaDirectConnection("schemaType=MAP");
     checkMapSchemaDirectConnection(
@@ -7373,6 +7399,7 @@ public class JdbcTest {
   }
 
   /** Tests that an immutable schema in a model cannot contain a view. */
+  @Tag("modelClassLoading")
   @Test void testModelImmutableSchemaCannotContainView() {
     CalciteAssert.model("{\n"
         + "  version: '1.0',\n"
@@ -7439,6 +7466,7 @@ public class JdbcTest {
   }
 
   /** Tests a JDBC connection that provides a model that contains a view. */
+  @Tag("modelClassLoading")
   @Test void testModelView() throws Exception {
     final CalciteAssert.AssertThat with =
         modelWithView("select * from \"EMPLOYEES\" where \"deptno\" = 10",
@@ -7623,6 +7651,7 @@ public class JdbcTest {
   /** Test case for
    * <a href="https://issues.apache.org/jira/browse/CALCITE-4323">[CALCITE-4323]
    * View with ORDER BY throws AssertionError during view expansion</a>. */
+  @Tag("modelClassLoading")
   @Test void testSortedView() {
     final String viewSql = "select * from \"EMPLOYEES\" order by \"deptno\"";
     final CalciteAssert.AssertThat with = modelWithView(viewSql, null);
@@ -7699,6 +7728,7 @@ public class JdbcTest {
                 + "    LogicalTableScan(table=[[adhoc, EMPLOYEES]])\n\n"));
   }
 
+  @Tag("modelClassLoading")
   @Test void testCustomRemoveSortInView() {
     final String viewSql = "select * from \"EMPLOYEES\" order by \"deptno\"";
     final CalciteAssert.AssertThat with = modelWithView(viewSql, null);
@@ -7793,6 +7823,7 @@ public class JdbcTest {
   }
 
   /** Tests a view with ORDER BY and LIMIT clauses. */
+  @Tag("modelClassLoading")
   @Test void testOrderByView() {
     final CalciteAssert.AssertThat with =
         modelWithView("select * from \"EMPLOYEES\" where \"deptno\" = 10 "
@@ -7817,6 +7848,7 @@ public class JdbcTest {
    * <a href="https://issues.apache.org/jira/browse/CALCITE-1900">[CALCITE-1900]
    * Improve error message for cyclic views</a>.
    * Previously got a {@link StackOverflowError}. */
+  @Tag("modelClassLoading")
   @Test void testSelfReferentialView() {
     final CalciteAssert.AssertThat with =
         modelWithView("select * from \"V\"", null);
@@ -9448,6 +9480,7 @@ public class JdbcTest {
    * <a href="https://issues.apache.org/jira/browse/CALCITE-596">[CALCITE-596]
    * JDBC adapter incorrectly reads null values as 0</a>.
    */
+  @Tag("modelClassLoading")
   @Test void testPrimitiveColumnsWithNullValues() throws Exception {
     String hsqldbMemUrl = "jdbc:hsqldb:mem:.";
     Connection baseConnection = DriverManager.getConnection(hsqldbMemUrl);
@@ -9508,6 +9541,7 @@ public class JdbcTest {
    * <a href="https://issues.apache.org/jira/browse/CALCITE-2054">[CALCITE-2054]
    * Error while validating UPDATE with dynamic parameter in SET clause</a>.
    */
+  @Tag("modelClassLoading")
   @Test void testUpdateBind() throws Exception {
     String hsqldbMemUrl = "jdbc:hsqldb:mem:.";
     try (Connection baseConnection = DriverManager.getConnection(hsqldbMemUrl);
@@ -9575,6 +9609,7 @@ public class JdbcTest {
   /** Test case for
    * <a href="https://issues.apache.org/jira/browse/CALCITE-730">[CALCITE-730]
    * ClassCastException in table from CloneSchema</a>. */
+  @Tag("modelClassLoading")
   @Test void testNullableNumericColumnInCloneSchema() {
     CalciteAssert.model("{\n"
         + "  version: '1.0',\n"
@@ -10068,6 +10103,7 @@ public class JdbcTest {
    * Dynamic parameters ("?") pushed to underlying JDBC schema, causing
    * error</a>.
    */
+  @Tag("modelClassLoading")
   @Test void testQueryWithParameter() throws Exception {
     String hsqldbMemUrl = "jdbc:hsqldb:mem:.";
     try (Connection baseConnection = DriverManager.getConnection(hsqldbMemUrl);
@@ -10186,6 +10222,7 @@ public class JdbcTest {
   /** Test case for
    * <a href="https://issues.apache.org/jira/browse/CALCITE-6032">[CALCITE-6032]
    * NullPointerException in Reldecorrelator for a Multi level correlated subquery</a>. */
+  @Tag("modelClassLoading")
   @Test void testMultiLevelDecorrelation() throws Exception {
     String hsqldbMemUrl = "jdbc:hsqldb:mem:.";
     Connection baseConnection = DriverManager.getConnection(hsqldbMemUrl);

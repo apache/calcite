@@ -44,6 +44,7 @@ import org.apache.calcite.util.TestUtil;
 import com.google.common.collect.ImmutableList;
 
 import org.junit.jupiter.api.Disabled;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
@@ -65,6 +66,7 @@ import static java.util.Objects.requireNonNull;
  * <p>Because the TPC-H data generator takes time and memory to instantiate,
  * tests only run as part of slow tests.
  */
+@Tag("modelClassLoading")
 class TpchTest {
   public static final boolean ENABLE = TestUtil.getJavaMajorVersion() >= 7;
 

@@ -23,6 +23,7 @@ import org.apache.calcite.util.Sources;
 
 import com.google.common.collect.ImmutableMap;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -34,6 +35,7 @@ import static org.hamcrest.MatcherAssert.assertThat;
 /**
  * Tests for the {@code org.apache.calcite.adapter.pig} package.
  */
+@Tag("modelClassLoading")
 class PigAdapterTest extends AbstractPigTest {
 
   // Undo the %20 replacement of a space by URL

@@ -16,12 +16,19 @@
  */
 package org.apache.calcite.model;
 
+import org.apache.calcite.config.CalciteSystemProperty;
+
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+import java.util.Arrays;
+
+import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * Unit tests for {@link ClassNameFilter}.
@@ -75,9 +82,27 @@ public class ClassNameFilterTest {
   }
 
   @Test void testStandardFilter() {
-    // Note that test specific system properties are in effect
+    assertThat(CalciteSystemProperty.MODEL_CLASSES_ALLOWED.value(), is(""));
     ClassNameFilter cf = ClassNameFilter.standard();
-    assertDoesNotThrow(() -> cf.check("java.lang.String"));
+    SecurityException x1 =
+        assertThrows(SecurityException.class, () -> cf.check("java.lang.String"));
+    assertThat(x1.getMessage(), containsString("rejected by the allowlist"));
+    SecurityException x2 =
+        assertThrows(SecurityException.class,
+            () -> cf.check("org.apache.calcite.adapter.jdbc.JdbcSchema$Factory"));
+    assertThat(x2.getMessage(), containsString("rejected by the allowlist"));
+    SecurityException x3 =
+        assertThrows(SecurityException.class, () -> cf.check("javax.naming.InitialContext"));
+    assertThat(x3.getMessage(), containsString("rejected by the denylist"));
+  }
+
+  @Tag("modelClassLoading")
+  @Test void testStandardFilterWithAllowlist() {
+    final String allowlist = CalciteSystemProperty.MODEL_CLASSES_ALLOWED.value();
+    assumeTrue(
+        Arrays.asList(allowlist.split(",")).contains("org.apache.calcite."),
+        "requires an allowlist that includes org.apache.calcite.");
+    ClassNameFilter cf = ClassNameFilter.standard();
     assertDoesNotThrow(() -> cf.check("org.apache.calcite.adapter.jdbc.JdbcSchema$Factory"));
     SecurityException x1 =
         assertThrows(SecurityException.class, () -> cf.check("com.sun.media.sound.Toolkit"));

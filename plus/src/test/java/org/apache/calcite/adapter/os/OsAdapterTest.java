@@ -26,6 +26,7 @@ import org.apache.calcite.util.Sources;
 import org.apache.calcite.util.TestUtil;
 import org.apache.calcite.util.Util;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.io.ByteArrayInputStream;
@@ -70,6 +71,7 @@ import static java.util.Objects.requireNonNull;
  *   <li>./sqlsh select \* from vmstat
  * </ul>
  */
+@Tag("modelClassLoading")
 class OsAdapterTest {
   /** Returns whether there is a ".git" directory in this directory or in a
    * directory between this directory and root. */

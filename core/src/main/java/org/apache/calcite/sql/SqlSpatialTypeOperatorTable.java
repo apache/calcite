@@ -20,7 +20,6 @@ import org.apache.calcite.config.CalciteConnectionConfigImpl;
 import org.apache.calcite.jdbc.CalciteSchema;
 import org.apache.calcite.jdbc.JavaTypeFactoryImpl;
 import org.apache.calcite.linq4j.tree.Types;
-import org.apache.calcite.model.ModelHandler;
 import org.apache.calcite.prepare.CalciteCatalogReader;
 import org.apache.calcite.rel.type.RelDataType;
 import org.apache.calcite.runtime.AccumOperation;
@@ -48,6 +47,7 @@ import com.google.common.collect.ImmutableList;
 import org.jspecify.annotations.Nullable;
 
 import java.util.List;
+import java.util.Locale;
 
 import static java.util.Objects.requireNonNull;
 
@@ -70,12 +70,10 @@ public class SqlSpatialTypeOperatorTable implements SqlOperatorTable {
     SchemaPlus schema = rootSchema.plus();
 
     // Register the spatial functions.
-    ModelHandler.addFunctions(schema, null, ImmutableList.of(),
-        SpatialTypeFunctions.class.getName(), "*", true);
+    addFunctions(schema, SpatialTypeFunctions.class);
 
     // Register the sql spatial functions.
-    ModelHandler.addFunctions(schema, null, ImmutableList.of(),
-        SqlSpatialTypeFunctions.class.getName(), "*", true);
+    addFunctions(schema, SqlSpatialTypeFunctions.class);
 
     // Register the spatial aggregate functions.
     schema.add("ST_UNION",
@@ -96,6 +94,13 @@ public class SqlSpatialTypeOperatorTable implements SqlOperatorTable {
         .addAll(catalogReader.getOperatorList())
         .add(GEOGRAPHY_IS_EMPTY, GEOGRAPHY_GEOMETRY_TYPE)
         .build());
+  }
+
+  /** Registers the public functions of a built-in class on {@code schema}
+   * with upper-case names, bypassing the model class allowlist. */
+  private static void addFunctions(SchemaPlus schema, Class<?> clazz) {
+    ScalarFunctionImpl.functions(clazz).forEach((name, function) ->
+        schema.add(name.toUpperCase(Locale.ROOT), function));
   }
 
   private static SqlOperator geographyAccessor(String name, String method,

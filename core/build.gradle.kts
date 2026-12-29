@@ -282,13 +282,27 @@ fun capitalize(input: String): String {
     return input.replaceFirstChar { it.uppercaseChar() }
 }
 
+val integTestAllowlist = mapOf(
+    "h2" to "org.apache.calcite.,org.hsqldb.,org.h2.",
+    "mysql" to "org.apache.calcite.,org.hsqldb.,com.mysql.",
+    "oracle" to "org.apache.calcite.,org.hsqldb.,oracle.",
+    "postgresql" to "org.apache.calcite.,org.hsqldb.,org.postgresql."
+)
+
 for (db in listOf("h2", "mysql", "oracle", "postgresql")) {
     val task = tasks.register("integTest" + capitalize(db), Test::class) {
         group = LifecycleBasePlugin.VERIFICATION_GROUP
         description = "Executes integration JDBC tests with $db database"
         include("org/apache/calcite/test/JdbcAdapterTest.class")
         include("org/apache/calcite/test/JdbcTest.class")
+        useJUnitPlatform {
+            excludeTags.remove("modelClassLoading")
+        }
         systemProperty("calcite.test.db", db)
+        systemProperty(
+            "calcite.model.classes.allowed",
+            System.getProperty("calcite.model.classes.allowed") ?: integTestAllowlist.getValue(db)
+        )
         testClassesDirs = sourceSets.test.get().output.classesDirs
         // Include the jars from the custom configuration to the classpath
         // otherwise the JDBC drivers for each DBMS will be missing

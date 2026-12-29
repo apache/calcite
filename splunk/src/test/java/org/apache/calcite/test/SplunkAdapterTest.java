@@ -23,6 +23,7 @@ import org.apache.calcite.util.TestUtil;
 import com.google.common.collect.ImmutableSet;
 
 import org.junit.jupiter.api.Disabled;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.sql.Connection;
@@ -43,6 +44,7 @@ import static org.hamcrest.MatcherAssert.assertThat;
 /**
  * Unit test of the Calcite adapter for Splunk.
  */
+@Tag("modelClassLoading")
 class SplunkAdapterTest {
   public static final String SPLUNK_URL = "https://localhost:8089";
   public static final String SPLUNK_USER = "admin";
