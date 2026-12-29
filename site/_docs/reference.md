@@ -758,6 +758,7 @@ COLLATION_NAME,
 COLLATION_SCHEMA,
 **COLLECT**,
 **COLUMN**,
+COLUMNS,
 COLUMN_NAME,
 COMMAND_FUNCTION,
 COMMAND_FUNCTION_CODE,
@@ -965,6 +966,7 @@ JSON,
 **JSON_OBJECTAGG**,
 **JSON_QUERY**,
 **JSON_SCOPE**,
+**JSON_TABLE**,
 **JSON_VALUE**,
 K,
 KEY,
@@ -1034,6 +1036,7 @@ NANOSECOND,
 **NATURAL**,
 **NCHAR**,
 **NCLOB**,
+NESTED,
 NESTING,
 **NEW**,
 **NEXT**,
@@ -3124,9 +3127,117 @@ Comparison:
 |JSON QUERY WITH UNCONDITIONAL ARRAY WRAPPER | [ "[1,2]" ] | [ [1,2] ]   | [ "hi" ]
 |JSON QUERY WITH CONDITIONAL ARRAY WRAPPER   | [ "[1,2]" ] | [1,2]       | [ "hi" ]
 
-Not implemented:
+#### JSON_TABLE
 
-* JSON_TABLE
+| Operator syntax        | Description
+|:---------------------- |:-----------
+| JSON_TABLE(jsonValue, path COLUMNS ( column [, column ]* ) ) | A table that has a row for each item that *path* matches in *jsonValue*, and a field for each *column*
+
+{% highlight sql %}
+column:
+      name FOR ORDINALITY
+  |   name type [ PATH path ]
+        [ { ERROR | NULL | DEFAULT expr } ON EMPTY ]
+        [ { ERROR | NULL | DEFAULT expr } ON ERROR ]
+  |   name type EXISTS [ PATH path ]
+        [ { TRUE | FALSE | UNKNOWN | ERROR } ON ERROR ]
+  |   NESTED [ PATH ] path COLUMNS ( column [, column ]* )
+{% endhighlight %}
+
+`JSON_TABLE` is a table reference, and can occur wherever a table can occur
+in a `FROM` clause. Like `UNNEST`, it is implicitly lateral: *jsonValue* can
+refer to the tables that are to the left of it in the `FROM` clause. The
+alias is optional, and `JSON_TABLE` can be the right side of an `INNER`,
+`LEFT`, `CROSS` or comma join, but not of a `RIGHT` or `FULL` join.
+
+Note:
+
+* The row path *path* is evaluated against *jsonValue*, and generates a row
+  for each item that it matches. A path that is definite, such as `$.a.b`,
+  matches at most one item, even if that item is an array; a path that has
+  a wildcard, such as `$.a[*]`, matches each element. There are no rows if
+  the path does not match anything, or if *jsonValue* is not valid JSON.
+* Each *column* is evaluated against the item of a row, so its *path* is
+  relative to that item.
+  * A `FOR ORDINALITY` column has the number of the row, counted from 1. It
+    has type `INTEGER`.
+  * A column with a *type* has the value that `JSON_VALUE(item, path
+    RETURNING type ...)` would have, and the `ON EMPTY` and `ON ERROR`
+    clauses have the same meaning.
+  * An `EXISTS` column has the value that `JSON_EXISTS(item, path ...)` would
+    have. Its *type* must be `BOOLEAN` or an exact numeric type; in the
+    latter case the value is 1 or 0.
+  * `NESTED PATH` generates a row for each item that the nested *path*
+    matches in the item of the row above; its columns follow in the result.
+    The rows of the level above are retained if the nested path does not
+    match anything, and the columns of the nested level are `NULL`. Each
+    nested path counts its own `FOR ORDINALITY` column.
+* The fields of the table are the columns, in the order in which they are
+  declared (including those of `NESTED PATH` clauses, at the position of
+  the clause). All fields can be `NULL`, except a `FOR ORDINALITY` column
+  that is not in a nested path. Column names must be unique.
+* If a column does not have a `PATH` clause, its path is `$.name`, where
+  *name* is the name of the column as it is after the parser has processed
+  it. Therefore, unless the name is quoted, it is in upper case; write
+  `"name"` to match `{"name": ...}`.
+* A path that does not have a mode (`lax` or `strict`) is `lax` in
+  `JSON_TABLE`, as in the SQL standard and in MySQL: a member that is
+  missing is empty (and the `ON EMPTY` clause applies), not an error. (The
+  functions `JSON_VALUE` and so on treat a path that does not have a mode as
+  `strict`.)
+* Not supported: the `PLAN` clause, the `PASSING` clause, columns with
+  `FORMAT JSON`, and a `JSON_TABLE`-level `ON ERROR` clause. A `JSON_TABLE`
+  that has more than one `NESTED PATH` at the same level can be parsed and
+  validated, but not converted to a query plan.
+* Converting a query to the MySQL dialect generates MySQL syntax for
+  `JSON_TABLE`: the `lax` mode is removed from paths (a `strict` path cannot
+  be converted), a path is written for each column, default values are
+  converted to JSON strings, and an alias is generated if there is none.
+  A list of column aliases, as in `AS jt (x, y)`, cannot be converted;
+  name the columns in the `COLUMNS` clause instead.
+
+Example Data:
+
+{% highlight json %}
+[{"id": 1, "p": [{"t": "home"}, {"t": "work"}]},
+ {"id": 2, "p": []},
+ {"id": 3}]
+{% endhighlight json %}
+
+Example: one row for each element of the array, and each element of the
+nested arrays.
+
+{% highlight sql %}
+SELECT *
+FROM JSON_TABLE(doc, '$[*]' COLUMNS (
+  id INTEGER PATH '$.id',
+  NESTED PATH '$.p[*]' COLUMNS (
+    t VARCHAR(10) PATH '$.t',
+    k FOR ORDINALITY))) AS jt
+{% endhighlight %}
+
+|ID |T    |K
+|--:|:----|--:
+|1  |home |1
+|1  |work |2
+|2  |NULL |NULL
+|3  |NULL |NULL
+
+Example: a table to the left of the `JSON_TABLE`, and the `ON EMPTY` and
+`EXISTS` clauses.
+
+{% highlight sql %}
+SELECT d.id, jt.*
+FROM (VALUES (1, '{"a": 1}'), (2, '{"b": 2}')) AS d (id, doc),
+  JSON_TABLE(d.doc, '$' COLUMNS (
+    a INTEGER PATH '$.a' DEFAULT 99 ON EMPTY,
+    has_b BOOLEAN EXISTS PATH '$.b')) AS jt
+{% endhighlight %}
+
+|ID |A  |HAS_B
+|--:|--:|:----
+|1  |1  |false
+|2  |99 |true
 
 #### Constructor Functions
 

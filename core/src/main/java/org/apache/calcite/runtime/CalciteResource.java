@@ -45,6 +45,9 @@ public interface CalciteResource {
   @BaseMessage("''OFFSET start LIMIT count'' is not allowed under the current SQL conformance level")
   ExInst<CalciteException> offsetLimitNotAllowed();
 
+  @BaseMessage("The PLAN clause of JSON_TABLE is not supported")
+  ExInst<CalciteException> jsonTablePlanNotSupported();
+
   @BaseMessage("APPLY operator is not allowed under the current SQL conformance level")
   ExInst<CalciteException> applyNotAllowed();
 
@@ -389,6 +392,21 @@ public interface CalciteResource {
 
   @BaseMessage("UNNEST is only supported with INNER, LEFT, CROSS, or COMMA join, not ''{0}''")
   ExInst<SqlValidatorException> unnestInvalidJoinType(String a0);
+
+  @BaseMessage("JSON_TABLE is only supported with INNER, LEFT, CROSS, or COMMA join, not ''{0}''")
+  ExInst<SqlValidatorException> jsonTableInvalidJoinType(String a0);
+
+  @BaseMessage("The first argument of JSON_TABLE must be a character string, not ''{0}''")
+  ExInst<SqlValidatorException> jsonTableInvalidJsonValueType(String a0);
+
+  @BaseMessage("JSON_TABLE column ''{0}'' has more than one {1} clause")
+  ExInst<SqlValidatorException> jsonTableDuplicateBehavior(String a0, String a1);
+
+  @BaseMessage("JSON_TABLE with more than one NESTED PATH clause at the same level is not supported")
+  ExInst<SqlValidatorException> jsonTableSiblingNestedNotSupported();
+
+  @BaseMessage("JSON_TABLE does not support an EXISTS column ''{0}'' of type ''{1}''")
+  ExInst<SqlValidatorException> jsonTableExistsTypeNotSupported(String a0, String a1);
 
   @BaseMessage("Cannot specify NATURAL keyword with ON or USING clause")
   ExInst<SqlValidatorException> naturalDisallowsOnOrUsing();

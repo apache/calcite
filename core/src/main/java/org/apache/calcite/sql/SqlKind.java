@@ -299,6 +299,13 @@ public enum SqlKind {
   /** MATCH_RECOGNIZE clause. */
   MATCH_RECOGNIZE,
 
+  /** JSON_TABLE table reference, as in
+   * {@code FROM JSON_TABLE(json, '$' COLUMNS (...))}. */
+  JSON_TABLE,
+
+  /** A column definition inside the COLUMNS clause of {@link #JSON_TABLE}. */
+  JSON_TABLE_COLUMN,
+
   /** SNAPSHOT operator. */
   SNAPSHOT,
 
@@ -1514,7 +1521,9 @@ public enum SqlKind {
    * {@link #ORDER_BY},
    * {@link #COLLECTION_TABLE},
    * {@link #TABLESAMPLE},
-   * {@link #UNNEST}
+   * {@link #UNNEST},
+   * {@link #JSON_TABLE},
+   * {@link #JSON_TABLE_COLUMN}
    * or an aggregate function, DML or DDL.
    */
   public static final Set<SqlKind> EXPRESSION =
@@ -1532,7 +1541,7 @@ public enum SqlKind {
                   ORDER_BY_ALL, FROM_QUERY, PIPE_CALL, PIPE_INPUT,
                   NULLS_FIRST, NULLS_LAST, COLLECTION_TABLE, TABLESAMPLE,
                   VALUES, WITH, WITH_ITEM, CYCLE, SEARCH_CLAUSE, ITEM, SKIP_TO_FIRST, SKIP_TO_LAST,
-                  JSON_VALUE_EXPRESSION, UNNEST),
+                  JSON_VALUE_EXPRESSION, UNNEST, JSON_TABLE, JSON_TABLE_COLUMN),
               SET_QUERY, AGGREGATE, DML, DDL));
 
   /**

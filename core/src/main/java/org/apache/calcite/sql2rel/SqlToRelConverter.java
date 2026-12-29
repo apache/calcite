@@ -123,6 +123,7 @@ import org.apache.calcite.sql.SqlIdentifier;
 import org.apache.calcite.sql.SqlInsert;
 import org.apache.calcite.sql.SqlIntervalQualifier;
 import org.apache.calcite.sql.SqlJoin;
+import org.apache.calcite.sql.SqlJsonTable;
 import org.apache.calcite.sql.SqlKind;
 import org.apache.calcite.sql.SqlLambda;
 import org.apache.calcite.sql.SqlLiteral;
@@ -2879,6 +2880,10 @@ public class SqlToRelConverter {
       convertPivot(bb, (SqlPivot) from);
       return;
 
+    case JSON_TABLE:
+      convertJsonTable(bb, (SqlJsonTable) from, fieldNames);
+      return;
+
     case UNPIVOT:
       convertUnpivot(bb, (SqlUnpivot) from);
       return;
@@ -3207,6 +3212,23 @@ public class SqlToRelConverter {
             definitionNodes.build(), measureNodes.build(), after, subsetMap,
             allRows, partitionKeys, orders, intervalNode);
     bb.setRoot(rel, false);
+  }
+
+  /** Converts a JSON_TABLE, by expanding it into existing operators; see
+   * {@link JsonTableConverter}. The SqlNode is not changed. */
+  private void convertJsonTable(Blackboard bb, SqlJsonTable jsonTable,
+      @Nullable List<String> fieldNames) {
+    replaceSubQueries(bb, jsonTable.jsonValue,
+        RelOptUtil.Logic.TRUE_FALSE_UNKNOWN);
+    final RelDataType rowType =
+        requireNonNull(validator().getNamespace(jsonTable),
+            () -> "namespace for " + jsonTable).getRowType();
+    RelNode rel =
+        new JsonTableConverter(bb, relBuilder, jsonTable, rowType).convert();
+    if (fieldNames != null) {
+      rel = relBuilder.push(rel).rename(fieldNames).build();
+    }
+    bb.setRoot(rel, true);
   }
 
   protected void convertPivot(Blackboard bb, SqlPivot pivot) {

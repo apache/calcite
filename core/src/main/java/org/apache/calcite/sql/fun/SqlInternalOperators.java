@@ -16,6 +16,7 @@
  */
 package org.apache.calcite.sql.fun;
 
+import org.apache.calcite.rel.type.RelDataTypeFactory;
 import org.apache.calcite.rex.RexCall;
 import org.apache.calcite.sql.SqlAggFunction;
 import org.apache.calcite.sql.SqlCall;
@@ -31,7 +32,10 @@ import org.apache.calcite.sql.SqlWriter;
 import org.apache.calcite.sql.type.InferTypes;
 import org.apache.calcite.sql.type.OperandTypes;
 import org.apache.calcite.sql.type.ReturnTypes;
+import org.apache.calcite.sql.type.SqlTypeFamily;
+import org.apache.calcite.sql.type.SqlTypeName;
 import org.apache.calcite.sql.type.SqlTypeTransforms;
+import org.apache.calcite.sql.type.SqlTypeUtil;
 import org.apache.calcite.util.Litmus;
 
 import org.jspecify.annotations.Nullable;
@@ -58,6 +62,23 @@ public abstract class SqlInternalOperators {
   public static final SqlInternalOperator CYCLE_PATH_CONTAINS =
       new SqlInternalOperator("$CYCLE_PATH_CONTAINS", SqlKind.OTHER_FUNCTION,
           2, true, ReturnTypes.BOOLEAN_NOT_NULL, null, OperandTypes.ANY_ANY);
+
+  /** Evaluates the row pattern of a {@code JSON_TABLE}: returns an array that
+   * has an element, a string that contains JSON, for each item that the path
+   * (the second argument) matches in the JSON document (the first argument).
+   *
+   * <p>{@link org.apache.calcite.sql2rel.SqlToRelConverter} unnests the array
+   * to generate the rows of the {@code JSON_TABLE}. */
+  public static final SqlInternalOperator JSON_TABLE_ROWS =
+      new SqlInternalOperator("$JSON_TABLE_ROWS", SqlKind.OTHER_FUNCTION,
+          2, true,
+          opBinding -> {
+            final RelDataTypeFactory typeFactory = opBinding.getTypeFactory();
+            return SqlTypeUtil.createArrayType(typeFactory,
+                typeFactory.createSqlType(SqlTypeName.VARCHAR), true);
+          },
+          null,
+          OperandTypes.family(SqlTypeFamily.ANY, SqlTypeFamily.CHARACTER));
 
   /** Similar to {@link SqlStdOperatorTable#ROW}, but does not print "ROW".
    *

@@ -34,6 +34,8 @@ import org.apache.calcite.sql.SqlDialect;
 import org.apache.calcite.sql.SqlFunction;
 import org.apache.calcite.sql.SqlIdentifier;
 import org.apache.calcite.sql.SqlIntervalQualifier;
+import org.apache.calcite.sql.SqlJsonTable;
+import org.apache.calcite.sql.SqlJsonTableColumn;
 import org.apache.calcite.sql.SqlKind;
 import org.apache.calcite.sql.SqlLiteral;
 import org.apache.calcite.sql.SqlNode;
@@ -307,6 +309,20 @@ public class MysqlSqlDialect extends SqlDialect {
 
     case LISTAGG:
       unparseListAggCall(writer, call, null, leftPrec, rightPrec);
+      break;
+
+    case AS:
+      // MySQL does not allow a list of column aliases for a JSON_TABLE.
+      MysqlJsonTableUnparser.checkAlias(call);
+      super.unparseCall(writer, call, leftPrec, rightPrec);
+      break;
+
+    case JSON_TABLE:
+      MysqlJsonTableUnparser.unparse(writer, (SqlJsonTable) call, rightPrec);
+      break;
+
+    case JSON_TABLE_COLUMN:
+      MysqlJsonTableUnparser.unparse(writer, (SqlJsonTableColumn) call);
       break;
 
     case EXTRACT:
