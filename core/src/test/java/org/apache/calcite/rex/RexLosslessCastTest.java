@@ -432,6 +432,22 @@ class RexLosslessCastTest extends RexProgramTestBase {
         rexBuilder.makeCast(varcharType, rexBuilder.makeInputRef(doubleType, 0))), is(true));
   }
 
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8120">[CALCITE-8120]
+   * CAST to VARCHAR(n) should not be removed if its operand is a VARCHAR
+   * without length</a>. */
+  @Test void testLosslessCastUnboundedVarchar() {
+    final RelDataType varcharType = typeFactory.createSqlType(SqlTypeName.VARCHAR);
+    final RelDataType varcharType3 = typeFactory.createSqlType(SqlTypeName.VARCHAR, 3);
+    final RelDataType charType3 = typeFactory.createSqlType(SqlTypeName.CHAR, 3);
+
+    // A string of any length may not fit in a bounded string
+    assertThat(RexUtil.isLosslessCast(varcharType, varcharType3), is(false));
+    assertThat(RexUtil.isLosslessCast(varcharType3, varcharType), is(true));
+    assertThat(RexUtil.isLosslessCast(charType3, varcharType), is(true));
+    assertThat(RexUtil.isLosslessCast(varcharType, varcharType), is(true));
+  }
+
   @Test void testLosslessCastWithCustomTypeSystem() {
     final RelDataType dec_10_0 = typeFactory.createSqlType(SqlTypeName.DECIMAL, 10, 0);
     final RelDataType decDefault = typeFactory.createSqlType(SqlTypeName.DECIMAL);
@@ -522,6 +538,8 @@ class RexLosslessCastTest extends RexProgramTestBase {
   @Test void removeLosslessCastChar() {
     checkSimplifyUnchanged(cast(vVarchar(), tChar(3)));
     checkSimplifyUnchanged(cast(cast(vVarchar(), tChar(3)), tVarchar(5)));
+    checkSimplifyUnchanged(cast(cast(vVarchar(), tVarchar(3)), tVarchar()));
+    checkSimplifyUnchanged(cast(cast(vVarchar(), tVarchar(3)), tVarchar(5)));
 
     RexNode char2 = vParam("char(2)_", tChar(2));
     RexNode char6 = vParam("char(6)_", tChar(6));

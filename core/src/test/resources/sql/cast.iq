@@ -2269,4 +2269,32 @@ SELECT CASE WHEN true THEN ARRAY[1, 2] WHEN false THEN ARRAY[3] ELSE null END AS
 C INTEGER ARRAY
 !type
 
+# Test case for [CALCITE-8120] CAST to VARCHAR(n) should not be removed if its operand is a VARCHAR without length
+# A cast from VARCHAR to VARCHAR(3) is lossy, so it must not be removed
+SELECT CAST(CAST(x AS VARCHAR(3)) AS VARCHAR) AS c
+FROM (SELECT CAST(v AS VARCHAR) AS x
+  FROM (VALUES ('abcdef')) AS t (v));
++-----+
+| C   |
++-----+
+| abc |
++-----+
+(1 row)
+
+!ok
+
+# As above, in WHERE
+SELECT x
+FROM (SELECT CAST(v AS VARCHAR) AS x
+  FROM (VALUES ('abcdef')) AS t (v))
+WHERE CAST(CAST(x AS VARCHAR(3)) AS VARCHAR) = 'abc';
++--------+
+| X      |
++--------+
+| abcdef |
++--------+
+(1 row)
+
+!ok
+
 # End cast.iq
