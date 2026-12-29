@@ -5531,6 +5531,29 @@ class SqlToRelConverterTest extends SqlToRelTestBase {
     sql(sql).ok();
   }
 
+  /** As {@link #testNestedStructFieldAccess()} but accesses the field by
+   * ordinal. */
+  @Test void testNestedStructFieldAccessByOrdinal() {
+    final String sql = "select dn.skill[3]\n"
+        + "from sales.dept_nested dn";
+    sql(sql).ok();
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-5701">[CALCITE-5701]
+   * Add NAMED_STRUCT function (enabled in Spark library)</a>. */
+  @Test void testNamedStruct() {
+    final String sql = "select s, s['b'], s['b']['c']\n"
+        + "from (\n"
+        + "  select named_struct('a', empno, 'b', named_struct('c', ename)) as s\n"
+        + "  from emp)";
+    sql(sql)
+        .withFactory(t ->
+            t.withOperatorTable(opTab ->
+                SqlValidatorTest.operatorTableFor(SqlLibrary.SPARK)))
+        .ok();
+  }
+
   @Test void testNestedStructPrimitiveFieldAccess() {
     final String sql = "select dn.skill['others']['a']\n"
         + "from sales.dept_nested dn";

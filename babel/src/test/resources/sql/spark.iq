@@ -714,4 +714,64 @@ SELECT greatest(null, null) AS x;
 
 !ok
 
+#####################################################################
+# NAMED_STRUCT
+#
+# NAMED_STRUCT(name, value [, name, value]*)
+# Returns a struct with the given field names and values.
+
+# Test cases for [CALCITE-5701] Add NAMED_STRUCT function (enabled in Spark library)
+SELECT named_struct('a', 1, 'b', named_struct('c', 2)) AS s;
++----------+
+| S        |
++----------+
+| {1, {2}} |
++----------+
+(1 row)
+
+!ok
+
+SELECT named_struct('a', 1, 'b', named_struct('c', 2)) AS s;
+S STRUCT NOT NULL
+!type
+
+# Values and field access over a table
+SELECT s['name'] AS name, s['loc']['city'] AS city, s[1] AS n
+FROM (
+  SELECT named_struct('deptno', deptno, 'name', dname,
+      'loc', named_struct('city', loc)) AS s
+  FROM dept) AS t
+WHERE s['deptno'] > 10
+ORDER BY s['deptno'];
++------------+---------+----+
+| NAME       | CITY    | N  |
++------------+---------+----+
+| RESEARCH   | DALLAS  | 20 |
+| SALES      | CHICAGO | 30 |
+| OPERATIONS | BOSTON  | 40 |
++------------+---------+----+
+(3 rows)
+
+!ok
+
+# Access to a field of a struct that may be null
+SELECT d.deptno, e.s['m'] AS m
+FROM dept AS d
+LEFT JOIN (
+  SELECT deptno, named_struct('m', max(sal)) AS s
+  FROM emp
+  GROUP BY deptno) AS e ON d.deptno = e.deptno
+ORDER BY d.deptno;
++--------+---------+
+| DEPTNO | M       |
++--------+---------+
+|     10 | 5000.00 |
+|     20 | 3000.00 |
+|     30 | 2850.00 |
+|     40 |         |
++--------+---------+
+(4 rows)
+
+!ok
+
 # End spark.iq

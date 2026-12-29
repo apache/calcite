@@ -14348,6 +14348,56 @@ public class SqlOperatorTest {
         "{1=1, 2=2}", "(BIGINT NOT NULL, SMALLINT NOT NULL) MAP NOT NULL");
   }
 
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-5701">[CALCITE-5701]
+   * Add NAMED_STRUCT function (enabled in Spark library)</a>. */
+  @Test void testNamedStructFunction() {
+    final SqlOperatorFixture f0 = fixture();
+    f0.setFor(SqlLibraryOperators.NAMED_STRUCT, VmName.EXPAND);
+    f0.checkFails("^named_struct('a', 1)^",
+        "No match found for function signature "
+            + "NAMED_STRUCT\\(<CHARACTER>, <NUMERIC>\\)", false);
+
+    final SqlOperatorFixture f = f0.withLibrary(SqlLibrary.SPARK);
+    f.checkScalar("named_struct('a', 1, 'b', 'x')", "{1, x}",
+        "RecordType(INTEGER NOT NULL a, CHAR(1) NOT NULL b) NOT NULL");
+    f.checkScalar("named_struct('a', 1, 'b', named_struct('c', 2))",
+        "{1, {2}}",
+        "RecordType(INTEGER NOT NULL a, "
+            + "RecordType(INTEGER NOT NULL c) NOT NULL b) NOT NULL");
+    // Unlike ROW, not null if all fields are null
+    f.checkScalar("named_struct('a', cast(null as integer))", "{null}",
+        "RecordType(INTEGER a) NOT NULL");
+    f.checkScalar("named_struct('a', cast(null as integer)) is null", false,
+        "BOOLEAN NOT NULL");
+
+    // Access to fields, by name and by ordinal
+    f.checkScalar("named_struct('a', 1, 'b', 'x')['b']", "x",
+        "CHAR(1) NOT NULL");
+    f.checkScalar("named_struct('a', 1, 'b', 'x')[1]", "1",
+        "INTEGER NOT NULL");
+    f.checkScalar("named_struct('a', 1, 'b', named_struct('c', 2))['b']['c']",
+        "2", "INTEGER NOT NULL");
+    f.checkNull("named_struct('a', cast(null as integer))['a']");
+    f.checkFails("^named_struct('a', 1)['z']^",
+        "ROW type does not have a field named 'z': "
+            + "RecordType\\(INTEGER a\\)", false);
+    // As in Spark, field names need not be unique
+    f.checkType("named_struct('a', 1, 'a', 'x')[2]", "CHAR(1) NOT NULL");
+
+    f.checkFails("^named_struct()^",
+        "Invalid number of arguments to function 'NAMED_STRUCT'. "
+            + "Was expecting 2 arguments", false);
+    f.checkFails("^named_struct('a', 1, 'b')^",
+        "NAMED_STRUCT requires an even number of arguments", false);
+    final String nameError =
+        "Field name in NAMED_STRUCT must be a non-null character literal";
+    f.checkFails("named_struct('a', 1, ^2^, 3)", nameError, false);
+    f.checkFails("named_struct(^null^, 1)", nameError, false);
+    // Spark allows any constant expression; we allow only literals
+    f.checkFails("named_struct(^'a' || 'b'^, 1)", nameError, false);
+  }
+
   @Test void testMapFunction() {
     final SqlOperatorFixture f = fixture();
     f.setFor(SqlLibraryOperators.MAP, VmName.EXPAND);

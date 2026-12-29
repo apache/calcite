@@ -610,7 +610,7 @@ from sales.dept_nested dn]]>
     </Resource>
     <Resource name="plan">
       <![CDATA[
-LogicalProject(EXPR$0=[ITEM(ITEM(ITEM(ITEM(ITEM($3, 0), 'detail'), 'skills'), 0), 'type')])
+LogicalProject(EXPR$0=[ITEM(ITEM($3, 0).DETAIL.SKILLS, 0).TYPE])
   LogicalTableScan(table=[[CATALOG, SALES, DEPT_NESTED]])
 ]]>
     </Resource>
@@ -622,7 +622,7 @@ from sales.dept_nested dn]]>
     </Resource>
     <Resource name="plan">
       <![CDATA[
-LogicalProject(EXPR$0=[ROW(ITEM(ITEM(ITEM(ITEM($3, 0), 'detail'), 'skills'), 0).TYPE, ITEM(ITEM(ITEM(ITEM($3, 0), 'detail'), 'skills'), 0).DESC, ROW(ITEM(ITEM(ITEM(ITEM($3, 0), 'detail'), 'skills'), 0).OTHERS.A, ITEM(ITEM(ITEM(ITEM($3, 0), 'detail'), 'skills'), 0).OTHERS.B))])
+LogicalProject(EXPR$0=[ROW(ITEM(ITEM($3, 0).DETAIL.SKILLS, 0).TYPE, ITEM(ITEM($3, 0).DETAIL.SKILLS, 0).DESC, ROW(ITEM(ITEM($3, 0).DETAIL.SKILLS, 0).OTHERS.A, ITEM(ITEM($3, 0).DETAIL.SKILLS, 0).OTHERS.B))])
   LogicalTableScan(table=[[CATALOG, SALES, DEPT_NESTED]])
 ]]>
     </Resource>
@@ -634,7 +634,7 @@ from sales.dept_nested dn]]>
     </Resource>
     <Resource name="plan">
       <![CDATA[
-LogicalProject(EXPR$0=[ITEM(ITEM($3, 0), 'empno')])
+LogicalProject(EXPR$0=[ITEM($3, 0).EMPNO])
   LogicalTableScan(table=[[CATALOG, SALES, DEPT_NESTED]])
 ]]>
     </Resource>
@@ -646,7 +646,7 @@ from sales.dept_nested dn]]>
     </Resource>
     <Resource name="plan">
       <![CDATA[
-LogicalProject(EXPR$0=[ROW(ITEM(ITEM(ITEM(ITEM($3, 0), 'detail'), 'skills'), 0).OTHERS.A, ITEM(ITEM(ITEM(ITEM($3, 0), 'detail'), 'skills'), 0).OTHERS.B)])
+LogicalProject(EXPR$0=[ROW(ITEM(ITEM($3, 0).DETAIL.SKILLS, 0).OTHERS.A, ITEM(ITEM($3, 0).DETAIL.SKILLS, 0).OTHERS.B)])
   LogicalTableScan(table=[[CATALOG, SALES, DEPT_NESTED]])
 ]]>
     </Resource>
@@ -6630,6 +6630,20 @@ LogicalProject(EXPR$0=[$1])
       <![CDATA[select multiset(select deptno from dept) from (values(true))]]>
     </Resource>
   </TestCase>
+  <TestCase name="testNamedStruct">
+    <Resource name="sql">
+      <![CDATA[select s, s['b'], s['b']['c']
+from (
+  select named_struct('a', empno, 'b', named_struct('c', ename)) as s
+  from emp)]]>
+    </Resource>
+    <Resource name="plan">
+      <![CDATA[
+LogicalProject(S=[ROW($0, ROW($1))], EXPR$1=[ROW(NAMED_STRUCT('a', $0, 'b', NAMED_STRUCT('c', $1)).b.c)], EXPR$2=[NAMED_STRUCT('a', $0, 'b', NAMED_STRUCT('c', $1)).b.c])
+  LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+  </TestCase>
   <TestCase name="testNaturalJoinCast">
     <Resource name="sql">
       <![CDATA[WITH t1(x) AS (VALUES('x')), t2(x) AS (VALUES(0.0))
@@ -6845,6 +6859,18 @@ LogicalProject(EXPR$0=[$2.DESC])
   <TestCase name="testNestedStructFieldAccess">
     <Resource name="sql">
       <![CDATA[select dn.skill['others']
+from sales.dept_nested dn]]>
+    </Resource>
+    <Resource name="plan">
+      <![CDATA[
+LogicalProject(EXPR$0=[ROW($2.OTHERS.A, $2.OTHERS.B)])
+  LogicalTableScan(table=[[CATALOG, SALES, DEPT_NESTED]])
+]]>
+    </Resource>
+  </TestCase>
+  <TestCase name="testNestedStructFieldAccessByOrdinal">
+    <Resource name="sql">
+      <![CDATA[select dn.skill[3]
 from sales.dept_nested dn]]>
     </Resource>
     <Resource name="plan">

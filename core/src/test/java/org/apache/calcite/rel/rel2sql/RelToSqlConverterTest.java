@@ -87,6 +87,7 @@ import org.apache.calcite.sql.dialect.SqliteSqlDialect;
 import org.apache.calcite.sql.dialect.StarRocksSqlDialect;
 import org.apache.calcite.sql.fun.SqlBetweenOperator;
 import org.apache.calcite.sql.fun.SqlLibrary;
+import org.apache.calcite.sql.fun.SqlLibraryOperators;
 import org.apache.calcite.sql.fun.SqlStdOperatorTable;
 import org.apache.calcite.sql.parser.SqlParser;
 import org.apache.calcite.sql.type.SqlTypeFactoryImpl;
@@ -3455,6 +3456,25 @@ class RelToSqlConverterTest {
             + "FROM (VALUES (0)) `t` (`ZERO`)";
     sql(query1)
         .withSpark().ok(expectedSpark1);
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-5701">[CALCITE-5701]
+   * Add NAMED_STRUCT function (enabled in Spark library)</a>. */
+  @Test void testNamedStructSpark() {
+    final Function<RelBuilder, RexNode> struct = b ->
+        b.call(SqlLibraryOperators.NAMED_STRUCT, b.literal("a"),
+            b.field("EMPNO"), b.literal("b"), b.literal("x"));
+    relFn(b -> b.scan("EMP").project(struct.apply(b)).build())
+        .withSpark()
+        .ok("SELECT NAMED_STRUCT('a', `EMPNO`, 'b', 'x') `$f0`\n"
+            + "FROM `scott`.`EMP`");
+    relFn(b -> b.scan("EMP")
+        .project(b.getRexBuilder().makeFieldAccess(struct.apply(b), 0))
+        .build())
+        .withSpark()
+        .ok("SELECT NAMED_STRUCT('a', `EMPNO`, 'b', 'x').`a` `$f0`\n"
+            + "FROM `scott`.`EMP`");
   }
 
   /** Test case for

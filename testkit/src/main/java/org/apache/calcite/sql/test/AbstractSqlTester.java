@@ -345,10 +345,10 @@ public abstract class AbstractSqlTester implements SqlTester, AutoCloseable {
    */
   protected String buildQuery2(SqlTestFactory factory, String expressionWithCarets) {
     if (expressionWithCarets.matches(
-        "(?i).*(percentile_(cont|disc)|convert|sort_array|cast)\\(.*")) {
+        "(?i).*(percentile_(cont|disc)|convert|sort_array|cast|named_struct)\\(.*")) {
       // PERCENTILE_CONT requires its argument to be a literal,
       // so converting its argument to a column will cause false errors.
-      // Similarly, MSSQL-style CONVERT.
+      // Similarly, MSSQL-style CONVERT, and the field names of NAMED_STRUCT.
       return buildQuery(expressionWithCarets);
     }
     // "values (1 < 5)"

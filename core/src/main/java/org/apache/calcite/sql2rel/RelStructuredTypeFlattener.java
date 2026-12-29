@@ -73,6 +73,7 @@ import org.apache.calcite.rex.RexUtil;
 import org.apache.calcite.runtime.PairList;
 import org.apache.calcite.sql.SqlKind;
 import org.apache.calcite.sql.SqlOperator;
+import org.apache.calcite.sql.fun.SqlLibraryOperators;
 import org.apache.calcite.sql.fun.SqlStdOperatorTable;
 import org.apache.calcite.sql.type.SqlTypeName;
 import org.apache.calcite.sql.type.SqlTypeUtil;
@@ -734,9 +735,14 @@ public class RelStructuredTypeFlattener implements ReflectiveVisitor {
           flattenNullLiteral(exp.getType(), flattenedExps);
           return;
         }
+        // The operands of NAMED_STRUCT are pairs of a field name and a value
+        final List<RexNode> values =
+            call.getOperator() == SqlLibraryOperators.NAMED_STRUCT
+                ? Util.quotientList(call.getOperands(), 2, 1)
+                : call.getOperands();
         flattenProjections(shuttle,
-            call.getOperands(),
-            Collections.nCopies(call.getOperands().size(), null),
+            values,
+            Collections.nCopies(values.size(), null),
             fieldName,
             flattenedExps);
       } else if (exp instanceof RexCall) {
@@ -796,9 +802,15 @@ public class RelStructuredTypeFlattener implements ReflectiveVisitor {
           // flatten call result type
           flattenResultTypeOfRexCall(newExp, fieldName, flattenedExps);
         }
+      } else if (exp instanceof RexFieldAccess) {
+        // A field access that returns a ROW, such as "t.r.f" where "f" is a
+        // ROW; flatten each field of "f".
+        for (RelDataTypeField field : exp.getType().getFieldList()) {
+          flattenProjection(shuttle,
+              rexBuilder.makeFieldAccess(exp, field.getIndex()),
+              fieldName + "$" + field.getIndex(), flattenedExps);
+        }
       } else {
-        // TODO: nested ROW types are not flattened correctly; e.g., a field
-        // access that returns a ROW, such as "t.r.f" where "f" is a ROW
         throw Util.needToImplement(exp);
       }
     } else {
@@ -838,6 +850,7 @@ public class RelStructuredTypeFlattener implements ReflectiveVisitor {
     }
     RexCall call = (RexCall) rexNode;
     return call.getOperator().getName().equalsIgnoreCase("row")
+        || call.getOperator() == SqlLibraryOperators.NAMED_STRUCT
         || call.isA(SqlKind.NEW_SPECIFICATION);
   }
 

@@ -847,6 +847,11 @@ public abstract class OperandTypes {
   public static final SqlSingleOperandTypeChecker MAP_FUNCTION =
       new MapFunctionOperandTypeChecker();
 
+  /** Operand type-checking strategy for the {@code NAMED_STRUCT} function:
+   * pairs of a field name (a character literal) and a value (of any type). */
+  public static final SqlOperandTypeChecker NAMED_STRUCT =
+      new NamedStructOperandTypeChecker();
+
   public static final SqlOperandTypeChecker MAP_KEY =
       new MapKeyOperandTypeChecker();
 
@@ -1658,6 +1663,46 @@ public abstract class OperandTypes {
     @Override public String getAllowedSignatures(SqlOperator op, String opName) {
       return SqlUtil.getAliasedSignature(op, opName,
           ImmutableList.of("ARRAY<ROW(TWO FIELDS)>"));
+    }
+  }
+
+  /**
+   * Operand type-checking strategy for the NAMED_STRUCT function.
+   */
+  private static class NamedStructOperandTypeChecker
+      implements SqlOperandTypeChecker {
+    @Override public boolean checkOperandTypes(SqlCallBinding callBinding,
+        boolean throwOnFailure) {
+      final int operandCount = callBinding.getOperandCount();
+      if (operandCount % 2 != 0) {
+        if (throwOnFailure) {
+          throw callBinding.newValidationError(
+              RESOURCE.namedStructRequiresEvenArgCount());
+        }
+        return false;
+      }
+      for (int i = 0; i < operandCount; i += 2) {
+        // The field names are part of the type, and therefore must be known at
+        // validation time.
+        if (!callBinding.isOperandLiteral(i, false)
+            || !SqlTypeUtil.inCharFamily(callBinding.getOperandType(i))) {
+          if (throwOnFailure) {
+            throw callBinding.getValidator().newValidationError(
+                callBinding.operand(i),
+                RESOURCE.namedStructRequiresLiteralFieldName());
+          }
+          return false;
+        }
+      }
+      return true;
+    }
+
+    @Override public SqlOperandCountRange getOperandCountRange() {
+      return SqlOperandCountRanges.from(2);
+    }
+
+    @Override public String getAllowedSignatures(SqlOperator op, String opName) {
+      return opName + "(<CHARACTER_LITERAL>, <ANY>, ...)";
     }
   }
 
