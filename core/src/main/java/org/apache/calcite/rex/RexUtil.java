@@ -1988,7 +1988,7 @@ public class RexUtil {
     if (SqlTypeFamily.CHARACTER.getTypeNames().contains(sourceSqlTypeName)
         && SqlTypeFamily.CHARACTER.getTypeNames().contains(targetSqlTypeName)) {
       return targetSqlTypeName.compareTo(sourceSqlTypeName) >= 0
-          && source.getPrecision() <= target.getPrecision();
+          && SqlTypeUtil.comparePrecision(source.getPrecision(), target.getPrecision()) <= 0;
     }
 
     // NUMERIC -> CHARACTER: allow when target length accommodates sign/scale
