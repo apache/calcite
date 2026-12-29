@@ -139,20 +139,16 @@ public class SqlUserDefinedTableMacro extends SqlFunction
     return table.getRowType(typeFactory);
   }
 
-  /** Includes the wrapped {@link TableMacro}. {@code SqlOperator.equals}
-   * compares only class, simple name, and kind, so two user-defined
-   * table macros that share a simple name would otherwise be equal.
+  /** {@inheritDoc}
    *
-   * @see SqlUserDefinedFunction#sameFunction */
+   * <p>Also compares the {@link TableMacro}; see {@link SqlUserDefinedFunction}. */
   @Override public boolean equals(@Nullable Object obj) {
     return obj instanceof SqlUserDefinedTableMacro
         && super.equals(obj)
-        && SqlUserDefinedFunction.sameFunction(this, tableMacro, (SqlUserDefinedTableMacro) obj,
-            ((SqlUserDefinedTableMacro) obj).tableMacro);
+        && tableMacro.equals(((SqlUserDefinedTableMacro) obj).tableMacro);
   }
 
   @Override public int hashCode() {
-    return Objects.hash(super.hashCode(),
-        SqlUserDefinedFunction.functionHash(tableMacro));
+    return Objects.hash(super.hashCode(), tableMacro);
   }
 }

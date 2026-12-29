@@ -75,20 +75,16 @@ public class SqlUserDefinedAggFunction extends SqlAggFunction {
     return (SqlOperandMetadata) super.getOperandTypeChecker();
   }
 
-  /** Includes the wrapped {@link AggregateFunction}. {@code SqlOperator.equals}
-   * compares only class, simple name, and kind, so two user-defined
-   * aggregates that share a simple name would otherwise be equal.
+  /** {@inheritDoc}
    *
-   * @see SqlUserDefinedFunction#sameFunction */
+   * <p>Also compares the {@link AggregateFunction}; see {@link SqlUserDefinedFunction}. */
   @Override public boolean equals(@Nullable Object obj) {
     return obj instanceof SqlUserDefinedAggFunction
         && super.equals(obj)
-        && SqlUserDefinedFunction.sameFunction(this, function, (SqlUserDefinedAggFunction) obj,
-            ((SqlUserDefinedAggFunction) obj).function);
+        && function.equals(((SqlUserDefinedAggFunction) obj).function);
   }
 
   @Override public int hashCode() {
-    return Objects.hash(super.hashCode(),
-        SqlUserDefinedFunction.functionHash(function));
+    return Objects.hash(super.hashCode(), function);
   }
 }

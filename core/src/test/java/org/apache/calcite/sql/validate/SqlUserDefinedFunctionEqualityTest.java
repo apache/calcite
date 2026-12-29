@@ -50,8 +50,7 @@ import static java.util.Objects.requireNonNull;
 /**
  * Tests the equality of user-defined operators: operators with the same name
  * that wrap different {@link org.apache.calcite.schema.Function}s are not
- * equal, and operators that wrap the same function are equal even if the
- * schema created a new {@code Function} object for each.
+ * equal, and operators that wrap equal functions are equal.
  *
  * <p>For example, {@code a.f(1)} and {@code b.f(1)} are calls to two different
  * functions that happen to share a simple name. Operator equality must tell
@@ -192,16 +191,11 @@ class SqlUserDefinedFunctionEqualityTest {
     assertThat(a.equals(b), is(false));
   }
 
-  /** A schema may create a new instance of a function class that does not
-   * override {@code equals} on each lookup. Instances of the same class
-   * with the same qualified name are the same function; with a different
-   * qualified name they are not. */
-  @Test void testAggFreshCustomFunctionIsEqual() {
-    final SqlUserDefinedAggFunction a1 = aggOp("A", aggFunction());
-    final SqlUserDefinedAggFunction a2 = aggOp("A", aggFunction());
-    assertThat(a1.equals(a2), is(true));
-    assertThat(a1.hashCode(), is(a2.hashCode()));
-    assertThat(a1.equals(aggOp("B", aggFunction())), is(false));
+  /** Two instances of a function class that does not override {@code equals}
+   * are different functions, even if the qualified names are the same. */
+  @Test void testAggFreshCustomFunctionIsNotEqual() {
+    assertThat(aggOp("A", aggFunction()).equals(aggOp("A", aggFunction())),
+        is(false));
   }
 
   @Test void testTableMacroSameFunctionIsEqual() {
@@ -221,27 +215,20 @@ class SqlUserDefinedFunctionEqualityTest {
     assertThat(a.equals(b), is(false));
   }
 
-  @Test void testTableMacroFreshCustomFunctionIsEqual() {
-    final SqlUserDefinedTableMacro a1 = macroOp("A", tableMacro());
-    final SqlUserDefinedTableMacro a2 = macroOp("A", tableMacro());
-    assertThat(a1.equals(a2), is(true));
-    assertThat(a1.hashCode(), is(a2.hashCode()));
-    assertThat(a1.equals(macroOp("B", tableMacro())), is(false));
+  /** As {@link #testAggFreshCustomFunctionIsNotEqual()}, for macros. */
+  @Test void testTableMacroFreshCustomFunctionIsNotEqual() {
+    assertThat(macroOp("A", tableMacro()).equals(macroOp("A", tableMacro())),
+        is(false));
   }
 
-  /** The case from the review: a custom scalar function, created anew on
-   * each lookup, called twice, as in {@code SELECT myf(x), myf(x)}. */
-  @Test void testScalarFreshCustomFunctionIsEqual() {
-    final SqlUserDefinedFunction op1 = scalarOp("A", new MyScalarFunction());
-    final SqlUserDefinedFunction op2 = scalarOp("A", new MyScalarFunction());
-    assertThat(op1.equals(op2), is(true));
-    assertThat(op1.hashCode(), is(op2.hashCode()));
-    assertThat(op1.equals(scalarOp("B", new MyScalarFunction())), is(false));
-
-    final RexBuilder rexBuilder = new RexBuilder(new JavaTypeFactoryImpl());
-    final RexNode one = rexBuilder.makeExactLiteral(java.math.BigDecimal.ONE);
-    assertThat(rexBuilder.makeCall(op1, ImmutableList.of(one)),
-        is(rexBuilder.makeCall(op2, ImmutableList.of(one))));
+  /** As {@link #testAggFreshCustomFunctionIsNotEqual()}, for scalar functions;
+   * but the same instance is equal, whatever name was used to find it. */
+  @Test void testScalarFreshCustomFunctionIsNotEqual() {
+    final ScalarFunction f = new MyScalarFunction();
+    final SqlUserDefinedFunction op = scalarOp("A", f);
+    assertThat(op.equals(scalarOp("A", new MyScalarFunction())), is(false));
+    assertThat(op.equals(scalarOp("B", f)), is(true));
+    assertThat(op.hashCode(), is(scalarOp("B", f).hashCode()));
   }
 
   /** Scalar function that does not override {@code equals}. */
@@ -270,8 +257,7 @@ class SqlUserDefinedFunctionEqualityTest {
         SqlKind.OTHER_FUNCTION, ReturnTypes.CURSOR, null, null, macro);
   }
 
-  /** Distinct instance on each call, as a schema that builds a new function
-   * per lookup would produce. */
+  /** Returns a distinct instance on each call. */
   private static AggregateFunction aggFunction() {
     return new AggregateFunction() {
       @Override public List<FunctionParameter> getParameters() {
