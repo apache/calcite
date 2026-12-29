@@ -17,15 +17,14 @@
 package org.apache.calcite.adapter.geode.rel;
 
 import org.apache.calcite.adapter.geode.util.GeodeUtils;
-import org.apache.calcite.model.ModelHandler;
 import org.apache.calcite.runtime.SpatialTypeFunctions;
 import org.apache.calcite.schema.Schema;
 import org.apache.calcite.schema.SchemaFactory;
 import org.apache.calcite.schema.SchemaPlus;
-
-import com.google.common.collect.ImmutableList;
+import org.apache.calcite.schema.impl.ScalarFunctionImpl;
 
 import java.util.Arrays;
+import java.util.Locale;
 import java.util.Map;
 
 import static org.apache.calcite.adapter.geode.util.GeodeUtils.createClientCache;
@@ -70,8 +69,8 @@ public class GeodeSchemaFactory implements SchemaFactory {
     }
 
     if (allowSpatialFunctions) {
-      ModelHandler.addFunctions(parentSchema, null, ImmutableList.of(),
-          SpatialTypeFunctions.class.getName(), "*", true);
+      ScalarFunctionImpl.functions(SpatialTypeFunctions.class).forEach((fnName, function) ->
+          parentSchema.add(fnName.toUpperCase(Locale.ROOT), function));
     }
 
     return new GeodeSchema(

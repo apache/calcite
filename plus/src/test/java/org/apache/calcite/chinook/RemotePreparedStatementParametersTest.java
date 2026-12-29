@@ -16,6 +16,7 @@
  */
 package org.apache.calcite.chinook;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.sql.Connection;
@@ -32,6 +33,7 @@ import java.sql.ResultSet;
  * Avatica's use of deprecated methods in {@link javax.security.auth.Subject}.
  * These arguments are set automatically if you run via Gradle.
  */
+@Tag("modelClassLoading")
 class RemotePreparedStatementParametersTest {
 
   @Test void testSimpleStringParameterShouldWorkWithCalcite() throws Exception {

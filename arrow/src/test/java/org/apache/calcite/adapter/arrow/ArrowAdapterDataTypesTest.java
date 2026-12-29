@@ -22,6 +22,7 @@ import org.apache.calcite.util.Sources;
 import com.google.common.collect.ImmutableMap;
 
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -38,6 +39,7 @@ import static java.util.Objects.requireNonNull;
 /**
  * Test cases for Arrow adapter data types.
  */
+@Tag("modelClassLoading")
 public class ArrowAdapterDataTypesTest {
 
   private static Map<String, String> arrow;

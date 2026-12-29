@@ -38,6 +38,7 @@ import org.apache.calcite.util.TestUtil;
 import org.apache.calcite.util.TryThreadLocal;
 
 import org.hsqldb.jdbcDriver;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.sql.Connection;
@@ -62,6 +63,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 /**
  * Tests for the {@code org.apache.calcite.adapter.jdbc} package.
  */
+@Tag("modelClassLoading")
 class JdbcAdapterTest {
 
   /** Ensures that tests that are modifying data (doing DML) do not run at the

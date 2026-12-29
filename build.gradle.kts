@@ -201,6 +201,24 @@ val hepLargePlanModeTestIncludes = mapOf(
     )
 )
 
+// Narrow calcite.model.classes.allowed values for tests tagged @Tag("modelClassLoading").
+// Default `test` tasks run with the production default (empty allowlist).
+val modelClassLoadingAllowlist = mapOf(
+    ":core" to "org.apache.calcite.,org.hsqldb.,java.lang.Math",
+    ":arrow" to "org.apache.calcite.adapter.arrow.",
+    ":cassandra" to "org.apache.calcite.adapter.cassandra.",
+    ":druid" to "org.apache.calcite.adapter.druid.",
+    ":example:csv" to "org.apache.calcite.adapter.csv.",
+    ":file" to "org.apache.calcite.adapter.file.",
+    ":innodb" to "org.apache.calcite.adapter.innodb.",
+    ":kafka" to "org.apache.calcite.adapter.kafka.",
+    ":mongodb" to "org.apache.calcite.adapter.mongodb.",
+    ":pig" to "org.apache.calcite.adapter.pig.",
+    ":plus" to "org.apache.calcite.,org.hsqldb.",
+    ":redis" to "org.apache.calcite.adapter.redis.",
+    ":splunk" to "org.apache.calcite.,org.hsqldb."
+)
+
 // Java versions prior to 1.8.0u202 have known issues that cause invalid bytecode in certain patterns
 // of annotation usage.
 // So we require at least 1.8.0u202
@@ -288,6 +306,18 @@ reporting {
         if (enableJacoco) {
             val jacocoAggregateTestReport by creating(JacocoCoverageReport::class) {
                 testSuiteName = "test"
+                reportTask.configure {
+                    modelClassLoadingAllowlist.keys.forEach { projectPath ->
+                        val taskProvider =
+                            project(projectPath).tasks.named<Test>("testModelClassLoading")
+                        dependsOn(taskProvider)
+                        executionData.from(
+                            taskProvider.map {
+                                it.extensions.getByType<JacocoTaskExtension>().destinationFile!!
+                            }
+                        )
+                    }
+                }
             }
         }
     }
@@ -1113,6 +1143,9 @@ allprojects {
                     if (name != "testSlow") {
                         excludeTags("slow")
                     }
+                    if (project.path in modelClassLoadingAllowlist) {
+                        excludeTags("modelClassLoading")
+                    }
                 }
                 testLogging {
                     exceptionFormat = TestExceptionFormat.FULL
@@ -1135,9 +1168,11 @@ allprojects {
                 passProperty("user.timezone", "UTC")
                 passProperty("calcite.avatica.version", props.string("calcite.avatica.version"))
                 passProperty("gradle.rootDir", rootDir.toString())
-                systemProperty("calcite.model.classes.allowed", "org.,java.lang.")
                 val props = System.getProperties()
                 for (e in props.propertyNames() as `java.util`.Enumeration<String>) {
+                    if (e == "calcite.model.classes.allowed") {
+                        continue
+                    }
                     if (e.startsWith("calcite.") || e.startsWith("avatica.")) {
                         passProperty(e)
                     }
@@ -1149,6 +1184,15 @@ allprojects {
                     jvmArgs(it.split(Regex("\\s+")))
                 }
             }
+            fun Test.enableModelClassLoading(allowed: String) {
+                useJUnitPlatform {
+                    excludeTags.remove("modelClassLoading")
+                }
+                systemProperty(
+                    "calcite.model.classes.allowed",
+                    System.getProperty("calcite.model.classes.allowed") ?: allowed
+                )
+            }
             // Cannot be moved above otherwise configure each will override
             // also the specific configurations below.
             register<Test>("testSlow") {
@@ -1159,7 +1203,39 @@ allprojects {
                 useJUnitPlatform {
                     includeTags("slow")
                 }
+                modelClassLoadingAllowlist[project.path]?.let { allowed ->
+                    enableModelClassLoading(allowed)
+                }
                 jvmArgs("-Xmx6g")
+            }
+            modelClassLoadingAllowlist[project.path]?.let { allowed ->
+                val modelClassLoadingTask = register<Test>("testModelClassLoading") {
+                    group = LifecycleBasePlugin.VERIFICATION_GROUP
+                    description =
+                        "Runs tests that load classes from models with calcite.model.classes.allowed."
+                    testClassesDirs = sourceSets["test"].output.classesDirs
+                    classpath = sourceSets["test"].runtimeClasspath
+                    useJUnitPlatform {
+                        includeTags("modelClassLoading")
+                    }
+                    enableModelClassLoading(allowed)
+                    shouldRunAfter("test")
+                }
+                // "build -x test" must skip these tests too, so check does not depend on this task directly.
+                // With dependsOn instead of finalizedBy, a failure here would prevent "test" from running.
+                named<Test>("test") {
+                    finalizedBy(modelClassLoadingTask)
+                }
+                if (enableJacoco) {
+                    named<JacocoReport>("jacocoTestReport") {
+                        dependsOn(modelClassLoadingTask)
+                        executionData.from(
+                            modelClassLoadingTask.map {
+                                it.extensions.getByType<JacocoTaskExtension>().destinationFile!!
+                            }
+                        )
+                    }
+                }
             }
             register<AsmCheckerTask>("bytecodeCheck") {
                 group = LifecycleBasePlugin.VERIFICATION_GROUP
@@ -1179,6 +1255,9 @@ allprojects {
                     classpath = sourceSets["test"].runtimeClasspath
                     include(includes)
                     systemProperty("calcite.hep.large.plan.mode", "true")
+                    modelClassLoadingAllowlist[project.path]?.let { allowed ->
+                        enableModelClassLoading(allowed)
+                    }
                     shouldRunAfter("test")
                 }
                 rootProject.tasks.named("testHepLargePlanMode") {

@@ -21,6 +21,7 @@ import org.apache.calcite.test.CalciteAssert;
 
 import com.google.common.io.Resources;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -33,6 +34,7 @@ import static java.util.Objects.requireNonNull;
 /**
  * Unit test cases for Kafka adapter.
  */
+@Tag("modelClassLoading")
 class KafkaAdapterTest {
   protected static final URL MODEL =
       requireNonNull(KafkaAdapterTest.class.getResource("/kafka.model.json"));

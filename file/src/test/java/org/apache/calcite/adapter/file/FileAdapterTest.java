@@ -34,6 +34,7 @@ import org.apache.calcite.util.TestUtil;
 import com.google.common.collect.ImmutableMap;
 
 import org.junit.jupiter.api.Disabled;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -70,6 +71,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * HTML tables over HTTP, and also read CSV and JSON files from the filesystem.
  */
 @ExtendWith(RequiresNetworkExtension.class)
+@Tag("modelClassLoading")
 class FileAdapterTest {
 
   static Stream<String> explainFormats() {

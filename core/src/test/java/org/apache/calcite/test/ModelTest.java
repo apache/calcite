@@ -30,6 +30,7 @@ import org.apache.calcite.model.JsonView;
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -195,6 +196,7 @@ class ModelTest {
 
   /** Tests that an immutable schema in a model cannot contain a
    * materialization. */
+  @Tag("modelClassLoading")
   @Test void testModelImmutableSchemaCannotContainMaterialization() {
     CalciteAssert.model("{\n"
         + "  version: '1.0',\n"
@@ -363,6 +365,7 @@ class ModelTest {
     }
   }
 
+  @Tag("modelClassLoading")
   @Test void testYamlInlineDetection() throws Exception {
     // yaml model with different line endings
     final String yamlModel = "version: 1.0\r\n"

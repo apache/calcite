@@ -22,6 +22,7 @@ import org.apache.calcite.util.TestUtil;
 
 import org.jsoup.select.Elements;
 import org.junit.jupiter.api.Disabled;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
@@ -203,6 +204,7 @@ class FileReaderTest {
   /** Tests reading a CSV file via the file adapter. Based on the test case for
    * <a href="https://issues.apache.org/jira/browse/CALCITE-1952">[CALCITE-1952]
    * NPE in planner</a>. */
+  @Tag("modelClassLoading")
   @Test void testCsvFile() throws Exception {
     Properties info = new Properties();
     final String path = resourcePath("sales-csv");
@@ -243,6 +245,7 @@ class FileReaderTest {
   /**
    * Tests reading a JSON file via the file adapter.
    */
+  @Tag("modelClassLoading")
   @Test void testJsonFile() throws Exception {
     Properties info = new Properties();
     final String path = resourcePath("sales-json");
@@ -283,6 +286,7 @@ class FileReaderTest {
   /**
    * Tests reading two JSON file with join via the file adapter.
    */
+  @Tag("modelClassLoading")
   @Test void testJsonFileWithJoin() throws Exception {
     Properties info = new Properties();
     final String path = resourcePath("sales-json");

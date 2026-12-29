@@ -31,7 +31,10 @@ import java.util.HashMap;
 import java.util.Map;
 
 import static org.hamcrest.CoreMatchers.containsString;
+import static org.hamcrest.CoreMatchers.hasItem;
 import static org.hamcrest.CoreMatchers.instanceOf;
+import static org.hamcrest.CoreMatchers.is;
+import static org.hamcrest.CoreMatchers.not;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -144,5 +147,24 @@ class GeodeSchemaFactoryTest {
   /** A null operand is always accepted, independent of the opt-in property. */
   @Test void testPdxPackagePathOperandNullIsAlwaysAccepted() {
     assertDoesNotThrow(() -> GeodeUtils.checkPdxPackagePathOperand(null));
+  }
+
+  @Test void testSpatialFunctionsRegisteredByDefaultWithEmptyAllowlist() {
+    assertThat(CalciteSystemProperty.MODEL_CLASSES_ALLOWED.value(), is(""));
+    GeodeUtils.closeClientCache();
+    final SchemaPlus parentSchema = rootSchema();
+    new GeodeSchemaFactory().create(parentSchema, "geode",
+        operandWithoutPdxPackagePath());
+    assertThat(parentSchema.getFunctionNames(), hasItem("ST_POINTFROMTEXT"));
+    assertThat(parentSchema.getFunctionNames(), hasItem("ST_IS3D"));
+  }
+
+  @Test void testSpatialFunctionsSkippedWhenDisabled() {
+    GeodeUtils.closeClientCache();
+    final SchemaPlus parentSchema = rootSchema();
+    final Map<String, Object> operand = operandWithoutPdxPackagePath();
+    operand.put(GeodeSchemaFactory.ALLOW_SPATIAL_FUNCTIONS, "false");
+    new GeodeSchemaFactory().create(parentSchema, "geode", operand);
+    assertThat(parentSchema.getFunctionNames(), not(hasItem("ST_POINTFROMTEXT")));
   }
 }

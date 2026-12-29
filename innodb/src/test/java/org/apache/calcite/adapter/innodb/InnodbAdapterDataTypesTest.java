@@ -22,6 +22,7 @@ import org.apache.calcite.util.Sources;
 import com.alibaba.innodb.java.reader.util.Utils;
 import com.google.common.collect.ImmutableMap;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
@@ -38,6 +39,7 @@ import static java.util.Objects.requireNonNull;
  *
  * <p>Will read InnoDB data file {@code test_types.ibd}.
  */
+@Tag("modelClassLoading")
 public class InnodbAdapterDataTypesTest {
 
   private static final ImmutableMap<String, String> INNODB_MODEL =

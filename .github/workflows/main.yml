@@ -237,6 +237,6 @@ jobs:
         build-root-directory: ./calcite
         job-id: Druid8
         remote-build-cache-proxy-enabled: false
-        arguments: --scan --no-parallel --no-daemon :druid:test -Dcalcite.test.druid=true
+        arguments: --scan --no-parallel --no-daemon :druid:test :druid:testModelClassLoading -Dcalcite.test.druid=true
         properties: |
           org.gradle.java.installations.auto-download=false
