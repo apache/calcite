@@ -10065,6 +10065,42 @@ class RelOptRulesTest extends RelOptTestBase {
   }
 
   /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8121">[CALCITE-8121]
+   * Query with LIMIT returns wrong rows if a lossy CAST is followed by another
+   * ORDER BY key</a>.
+   *
+   * <p>{@link SortProjectTransposeRule} must not push a sort whose
+   * leading key is a lossy cast: rows that tie on the cast must be ordered by
+   * the next key. */
+  @Test void testSortProjectTransposeLossyCast() {
+    final String sql = "select cast(hiredate as date) as d, ename\n"
+        + "from sales.emp\n"
+        + "order by d, ename";
+    sql(sql).withRule(CoreRules.SORT_PROJECT_TRANSPOSE)
+        .checkUnchanged();
+  }
+
+  /** As {@link #testSortProjectTransposeLossyCast()} but the lossy cast is the
+   * last key, so the sort can be pushed down. */
+  @Test void testSortProjectTransposeLossyCastLastKey() {
+    final String sql = "select cast(hiredate as date) as d, ename\n"
+        + "from sales.emp\n"
+        + "order by ename, d";
+    sql(sql).withRule(CoreRules.SORT_PROJECT_TRANSPOSE)
+        .check();
+  }
+
+  /** As {@link #testSortProjectTransposeLossyCast()} but the cast is lossless,
+   * so the sort can be pushed down. */
+  @Test void testSortProjectTransposeLosslessCast() {
+    final String sql = "select cast(empno as bigint) as e, ename\n"
+        + "from sales.emp\n"
+        + "order by e, ename";
+    sql(sql).withRule(CoreRules.SORT_PROJECT_TRANSPOSE)
+        .check();
+  }
+
+  /** Test case for
    * <a href="https://issues.apache.org/jira/browse/CALCITE-1023">[CALCITE-1023]
    * Planner rule that removes Aggregate keys that are constant</a>. */
   @Test void testAggregateConstantKeyRule() {
