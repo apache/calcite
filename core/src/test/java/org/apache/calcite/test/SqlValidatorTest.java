@@ -5153,6 +5153,19 @@ public class SqlValidatorTest extends SqlValidatorTestCase {
         + "( select sum(empno) over w, sum(deptno) over w from emp)\n"
         + "window w as (order by ^hiredate^ range interval '1' minute preceding)")
         .fails("Column 'HIREDATE' not found in any table");
+
+    // A window name declared in a sub-query does not conflict with the same
+    // name declared by an outer query; the local declaration shadows it.
+    sql("select (select count(*) over w from emp window w as ()) from dept\n"
+        + "window w as (order by deptno)").ok();
+    sql("select (select count(*) over w from emp\n"
+        + "  window w as (order by empno))\n"
+        + "from dept window w as (order by deptno)").ok();
+    sql("select * from dept,\n"
+        + "  (select count(*) over w from emp window w as ())\n"
+        + "window w as (order by deptno)").ok();
+    sql("select * from dept where exists\n"
+        + "  (select count(*) over w from emp window w as ())").ok();
   }
 
   /** Test case for
