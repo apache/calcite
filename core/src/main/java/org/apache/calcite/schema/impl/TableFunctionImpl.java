@@ -169,4 +169,19 @@ public class TableFunctionImpl extends ReflectiveFunctionBase
       throw new RuntimeException(e);
     }
   }
+
+  /** {@inheritDoc}
+   *
+   * <p>Two {@code TableFunctionImpl} objects are equal if they are based on the same
+   * {@link Method}, so a schema that creates a new {@code TableFunctionImpl} on each
+   * lookup still produces equal operators and calls. */
+  @Override public boolean equals(@Nullable Object obj) {
+    return obj == this
+        || obj instanceof TableFunctionImpl
+        && method.equals(((TableFunctionImpl) obj).method);
+  }
+
+  @Override public int hashCode() {
+    return method.hashCode();
+  }
 }

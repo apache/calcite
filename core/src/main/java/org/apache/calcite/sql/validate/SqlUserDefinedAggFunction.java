@@ -31,6 +31,8 @@ import org.apache.calcite.util.Util;
 
 import org.jspecify.annotations.Nullable;
 
+import java.util.Objects;
+
 /**
  * User-defined aggregate function.
  *
@@ -71,5 +73,18 @@ public class SqlUserDefinedAggFunction extends SqlAggFunction {
 
   @Override public @Nullable SqlOperandMetadata getOperandTypeChecker() {
     return (SqlOperandMetadata) super.getOperandTypeChecker();
+  }
+
+  /** {@inheritDoc}
+   *
+   * <p>Also compares the {@link AggregateFunction}; see {@link SqlUserDefinedFunction}. */
+  @Override public boolean equals(@Nullable Object obj) {
+    return obj instanceof SqlUserDefinedAggFunction
+        && super.equals(obj)
+        && function.equals(((SqlUserDefinedAggFunction) obj).function);
+  }
+
+  @Override public int hashCode() {
+    return Objects.hash(super.hashCode(), function);
   }
 }

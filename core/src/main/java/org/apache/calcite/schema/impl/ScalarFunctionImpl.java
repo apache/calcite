@@ -203,4 +203,19 @@ public class ScalarFunctionImpl extends ReflectiveFunctionBase
     }
     return returnType;
   }
+
+  /** {@inheritDoc}
+   *
+   * <p>Two {@code ScalarFunctionImpl} objects are equal if they are based on the same
+   * {@link Method}, so a schema that creates a new {@code ScalarFunctionImpl} on each
+   * lookup still produces equal operators and calls. */
+  @Override public boolean equals(@Nullable Object obj) {
+    return obj == this
+        || obj instanceof ScalarFunctionImpl
+        && method.equals(((ScalarFunctionImpl) obj).method);
+  }
+
+  @Override public int hashCode() {
+    return method.hashCode();
+  }
 }

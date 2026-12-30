@@ -29,6 +29,17 @@ import java.util.List;
  * ({@link Schema#getFunctions(String)}) then overloads resolved based on
  * parameter types.
  *
+ * <p>An unqualified name is looked up in each schema on the schema path; a
+ * qualified name is looked up relative to the default catalog and the root
+ * schema. The functions found are the candidates for overload resolution.
+ *
+ * <p>The planner treats two calls as calls to the same function only if their
+ * {@code Function} objects are equal. Therefore a schema should return the same
+ * {@code Function} instance each time a function is looked up, or the
+ * {@code Function} class should override {@link Object#equals} and
+ * {@link Object#hashCode}. Otherwise identical calls are treated as different,
+ * and may be evaluated more than once.
+ *
  * @see TableMacro
  * @see ScalarFunction
  */

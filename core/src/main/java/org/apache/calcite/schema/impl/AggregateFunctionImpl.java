@@ -31,6 +31,7 @@ import org.jspecify.annotations.Nullable;
 
 import java.lang.reflect.Method;
 import java.util.List;
+import java.util.Objects;
 
 import static org.apache.calcite.util.ReflectUtil.isStatic;
 import static org.apache.calcite.util.Static.RESOURCE;
@@ -142,5 +143,31 @@ public class AggregateFunctionImpl implements AggregateFunction,
 
   @Override public AggImplementor getImplementor(boolean windowContext) {
     return new RexImpTable.UserDefinedAggReflectiveImplementor(this);
+  }
+
+  /** {@inheritDoc}
+   *
+   * <p>Two {@code AggregateFunctionImpl} objects are equal if they are based on
+   * the same class and methods, so a schema that creates a new
+   * {@code AggregateFunctionImpl} on each lookup still produces equal operators
+   * and calls. */
+  @Override public boolean equals(@Nullable Object obj) {
+    if (obj == this) {
+      return true;
+    }
+    if (!(obj instanceof AggregateFunctionImpl)) {
+      return false;
+    }
+    final AggregateFunctionImpl that = (AggregateFunctionImpl) obj;
+    return declaringClass.equals(that.declaringClass)
+        && initMethod.equals(that.initMethod)
+        && addMethod.equals(that.addMethod)
+        && Objects.equals(mergeMethod, that.mergeMethod)
+        && Objects.equals(resultMethod, that.resultMethod);
+  }
+
+  @Override public int hashCode() {
+    return Objects.hash(declaringClass, initMethod, addMethod, mergeMethod,
+        resultMethod);
   }
 }

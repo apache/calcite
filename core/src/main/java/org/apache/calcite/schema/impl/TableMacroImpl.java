@@ -96,4 +96,19 @@ public class TableMacroImpl extends ReflectiveFunctionBase
       throw new RuntimeException(e);
     }
   }
+
+  /** {@inheritDoc}
+   *
+   * <p>Two {@code TableMacroImpl} objects are equal if they are based on the same
+   * {@link Method}, so a schema that creates a new {@code TableMacroImpl} on each
+   * lookup still produces equal operators and calls. */
+  @Override public boolean equals(@Nullable Object obj) {
+    return obj == this
+        || obj instanceof TableMacroImpl
+        && method.equals(((TableMacroImpl) obj).method);
+  }
+
+  @Override public int hashCode() {
+    return method.hashCode();
+  }
 }
