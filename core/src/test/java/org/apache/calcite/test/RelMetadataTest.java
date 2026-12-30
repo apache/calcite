@@ -4790,6 +4790,60 @@ public class RelMetadataTest {
         not(((RexTableInputRef) it.next()).getIdentifier()));
   }
 
+  /** Test case for <a href="https://issues.apache.org/jira/browse/CALCITE-7869">[CALCITE-7869]
+   * RelMdExpressionLineage should not combine fields from different Union inputs</a>. */
+  @Test void testExpressionLineageUnionKeepsInputFieldsTogether() {
+    final RelNode rel = sql("select empno + deptno from (\n"
+        + "  select empno, deptno from emp union all select empno, deptno from emp)\n"
+        + "where empno = deptno group by empno, deptno").toRel();
+    final RelMetadataQuery mq = rel.getCluster().getMetadataQuery();
+    final RexNode ref = RexInputRef.of(0, rel.getRowType().getFieldList());
+    assertThat(mq.getExpressionLineage(rel, ref),
+        sortsAs("[+([CATALOG, SALES, EMP].#0.$0, [CATALOG, SALES, EMP].#0.$7), "
+            + "+([CATALOG, SALES, EMP].#1.$0, [CATALOG, SALES, EMP].#1.$7)]"));
+    assertThat(mq.getAllPredicates(rel).pulledUpPredicates,
+        sortsAs("[=([CATALOG, SALES, EMP].#0.$0, [CATALOG, SALES, EMP].#0.$7), "
+            + "=([CATALOG, SALES, EMP].#1.$0, [CATALOG, SALES, EMP].#1.$7)]"));
+  }
+
+  @Test void testExpressionLineageUnionUnknownInput() {
+    final RelNode rel = sql("select sal from emp union all select max(sal) from emp").toRel();
+    final RelMetadataQuery mq = rel.getCluster().getMetadataQuery();
+    assertNull(mq.getExpressionLineage(rel, RexInputRef.of(0, rel.getRowType())));
+  }
+
+  @Test void testAllPredicatesJoinOfUnions() {
+    final String union = "(select * from emp union all select * from emp)";
+    final RelNode rel = sql("select * from " + union + " a join " + union + " b\n"
+        + "on a.empno = b.empno and a.deptno = b.deptno").toRel();
+    final RelMetadataQuery mq = rel.getCluster().getMetadataQuery();
+    final List<RexNode> predicates = mq.getAllPredicates(rel).pulledUpPredicates;
+    // Four pairs of branches, not sixteen combinations of individual columns.
+    assertThat(predicates, hasSize(4));
+    for (RexNode predicate : predicates) {
+      assertThat(RelOptUtil.conjunctions(predicate), hasSize(2));
+      assertThat(RexUtil.gatherTableReferences(ImmutableList.of(predicate)), hasSize(2));
+    }
+  }
+
+  @Test void testExpressionLineageOverUnion() {
+    final RelMetadataFixture fixture = sql("select empno, row_number() over (\n"
+        + "  partition by deptno, job, mgr order by sal desc) as rn\n"
+        + "from (select * from emp union all select * from emp)");
+    for (RelNode rel
+        : ImmutableList.of(fixture.toRel(), fixture.convertingProjectAsCalc().toRel())) {
+      final RelMetadataQuery mq = rel.getCluster().getMetadataQuery();
+      final List<RelDataTypeField> fields = rel.getRowType().getFieldList();
+      assertThat(mq.getExpressionLineage(rel, RexInputRef.of(0, fields)), hasSize(2));
+      final Set<RexNode> ranks = mq.getExpressionLineage(rel, RexInputRef.of(1, fields));
+      assertThat(ranks, hasSize(2));
+      for (RexNode rank : ranks) {
+        assertThat(rank.getKind(), is(SqlKind.ROW_NUMBER));
+        assertThat(RexUtil.gatherTableReferences(ImmutableList.of(rank)), hasSize(1));
+      }
+    }
+  }
+
   @Test void testExpressionLineageMultiUnion() {
     // empno is column 0 in catalog.sales.emp
     // sal is column 5 in catalog.sales.emp
