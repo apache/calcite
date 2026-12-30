@@ -3830,6 +3830,15 @@ public class RelDecorrelator implements ReflectiveVisitor {
         return;
       }
 
+      // A window function is evaluated over the rows produced for each outer
+      // row. Moving the projection above the Correlate would widen the window
+      // scope across all outer rows. Leave the plan unchanged so that the
+      // regular decorrelation path can add the correlation keys to the window
+      // partition keys.
+      if (aggOutputProject.containsOver()) {
+        return;
+      }
+
       JoinRelType joinType = correlate.getJoinType();
       // corRel.getCondition was here, however Correlate was updated so it
       // never includes a join condition. The code was not modified for brevity.

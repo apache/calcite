@@ -12528,3 +12528,40 @@ order by d.deptno;
 (4 rows)
 
 !ok
+
+# [CALCITE-8114] RelDecorrelator returns wrong results for a window function without PARTITION BY in a correlated sub-query
+# This sql program was validated in PostgreSQL 18.6.
+SELECT d.deptno,
+  (SELECT ROW_NUMBER() OVER ()
+   FROM (SELECT COUNT(*) AS c FROM emp AS e WHERE e.deptno = d.deptno) AS a) AS rn
+FROM dept AS d
+ORDER BY d.deptno;
++--------+----+
+| DEPTNO | RN |
++--------+----+
+|     10 |  1 |
+|     20 |  1 |
+|     30 |  1 |
+|     40 |  1 |
++--------+----+
+(4 rows)
+
+!ok
+
+# This sql program was validated in PostgreSQL 18.6.
+SELECT d.deptno,
+  (SELECT COUNT(*) OVER ()
+   FROM (SELECT COUNT(*) AS c FROM emp AS e WHERE e.deptno = d.deptno) AS a) AS c
+FROM dept AS d
+ORDER BY d.deptno;
++--------+---+
+| DEPTNO | C |
++--------+---+
+|     10 | 1 |
+|     20 | 1 |
+|     30 | 1 |
+|     40 | 1 |
++--------+---+
+(4 rows)
+
+!ok
