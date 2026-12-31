@@ -628,6 +628,12 @@ public class CoreRules {
   public static final ProjectToCalcRule PROJECT_TO_CALC =
       ProjectToCalcRule.Config.DEFAULT.toRule();
 
+  /** Rule that simplifies window aggregates and value functions when the
+   * frame is always empty or always contains only the current row.
+   * It simplifies ranking functions only for single-row partitions. */
+  public static final ProjectWindowSimplifyRule PROJECT_WINDOW_SIMPLIFY =
+      ProjectWindowSimplifyRule.Config.DEFAULT.toRule();
+
   /** Rule that pushes a {@link LogicalProject} past a {@link LogicalWindow}. */
   public static final ProjectWindowTransposeRule PROJECT_WINDOW_TRANSPOSE =
       ProjectWindowTransposeRule.Config.DEFAULT.toRule();

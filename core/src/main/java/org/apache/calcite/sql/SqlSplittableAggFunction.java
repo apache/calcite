@@ -29,6 +29,7 @@ import org.apache.calcite.sql.fun.SqlStdOperatorTable;
 import org.apache.calcite.sql.parser.SqlParserPos;
 import org.apache.calcite.sql.type.SqlTypeName;
 import org.apache.calcite.util.ImmutableIntList;
+import org.apache.calcite.util.Util;
 import org.apache.calcite.util.mapping.Mappings;
 
 import com.google.common.collect.ImmutableList;
@@ -160,24 +161,30 @@ public interface SqlSplittableAggFunction extends SqlSingletonAggFunction {
      */
     @Override public RexNode singleton(RexBuilder rexBuilder, RelDataType inputRowType,
         AggregateCall aggregateCall) {
+      return singleton(rexBuilder, aggregateCall.getType(),
+          Util.transform(aggregateCall.getArgList(), i -> RexInputRef.of(i, inputRowType)));
+    }
+
+    /** Returns an expression for COUNT on one row. COUNT(*) gives one.
+     * With arguments, the result is zero if any argument is null and
+     * one otherwise. */
+    public static RexNode singleton(RexBuilder rexBuilder, RelDataType type,
+        List<RexNode> operands) {
       final List<RexNode> predicates = new ArrayList<>();
-      for (Integer arg : aggregateCall.getArgList()) {
-        final RelDataType type = inputRowType.getFieldList().get(arg).getType();
-        if (type.isNullable()) {
-          predicates.add(
-              rexBuilder.makeCall(SqlStdOperatorTable.IS_NOT_NULL,
-                  rexBuilder.makeInputRef(type, arg)));
+      for (RexNode operand : operands) {
+        if (operand.getType().isNullable()) {
+          predicates.add(rexBuilder.makeCall(SqlStdOperatorTable.IS_NOT_NULL, operand));
         }
       }
       final RexNode predicate =
           RexUtil.composeConjunction(rexBuilder, predicates, true);
       final RexNode rexOne =
-          rexBuilder.makeExactLiteral(BigDecimal.ONE, aggregateCall.getType());
+          rexBuilder.makeExactLiteral(BigDecimal.ONE, type);
       if (predicate == null) {
         return rexOne;
       } else {
         return rexBuilder.makeCall(SqlStdOperatorTable.CASE, predicate, rexOne,
-            rexBuilder.makeExactLiteral(BigDecimal.ZERO, aggregateCall.getType()));
+            rexBuilder.makeExactLiteral(BigDecimal.ZERO, type));
       }
     }
 
