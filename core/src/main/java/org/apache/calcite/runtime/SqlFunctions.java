@@ -1867,7 +1867,7 @@ public class SqlFunctions {
   }
 
   /** SQL {@code CONCAT_WS(sep, arg1, arg2, ...)} function;
-   * treats null arguments as empty strings. */
+   * null arguments are skipped, empty strings are kept. */
   public static String concatMultiWithSeparator(String... args) {
     // the separator arg could be null
     final String sep = args[0] == null ? "" : args[0];
@@ -1900,14 +1900,14 @@ public class SqlFunctions {
 
   private static String concatMultiWithSeparator(String sep, String... args) {
     StringBuilder sb = new StringBuilder();
+    boolean first = true;
     for (int i = 1; i < args.length; i++) {
       if (args[i] != null) {
-        if (i < args.length - 1) {
-          sb.append(args[i]).append(sep);
-        } else {
-          // no separator after the last arg
-          sb.append(args[i]);
+        if (!first) {
+          sb.append(sep);
         }
+        sb.append(args[i]);
+        first = false;
       }
     }
     return sb.toString();

@@ -2907,6 +2907,9 @@ public class SqlOperatorTest {
     f.checkString("concat_ws(',', 'a')", "a", "VARCHAR(1) NOT NULL");
     f.checkString("concat_ws(',', 'a', 'b', null, 'c')", "a,b,c",
         "VARCHAR NOT NULL");
+    f.checkString("concat_ws('-', 'a', null)", "a", "VARCHAR NOT NULL");
+    f.checkString("concat_ws(',', 'a', 'b', null, null)", "a,b",
+        "VARCHAR NOT NULL");
     f.checkString("concat_ws(',', cast('a' as varchar), cast('b' as varchar))",
         "a,b", "VARCHAR NOT NULL");
     f.checkString("concat_ws(',', cast('a' as varchar(2)), cast('b' as varchar(1)))",
@@ -2950,6 +2953,7 @@ public class SqlOperatorTest {
     f.setFor(SqlLibraryOperators.CONCAT_WS_MSSQL);
     f.checkString("concat_ws(',', 'a', 'b', null, 'c')", "a,b,c",
         "VARCHAR NOT NULL");
+    f.checkString("concat_ws('-', 'a', null)", "a", "VARCHAR NOT NULL");
     f.checkString("concat_ws(',', cast('a' as varchar), cast('b' as varchar))",
         "a,b", "VARCHAR NOT NULL");
     f.checkString("concat_ws(',', cast('a' as varchar(2)), cast('b' as varchar(1)))",
@@ -2994,6 +2998,8 @@ public class SqlOperatorTest {
     f.checkString("concat_ws(',', array('a', 'b'))", "a,b", "VARCHAR NOT NULL");
     f.checkString("concat_ws(',', null)", "", "VARCHAR NOT NULL");
     f.checkString("concat_ws(',', array('a', null, 'b'))", "a,b", "VARCHAR NOT NULL");
+    f.checkString("concat_ws('-', 'a', null)", "a", "VARCHAR NOT NULL");
+    f.checkString("concat_ws(',', array('a', null))", "a", "VARCHAR NOT NULL");
     f.checkString("concat_ws(',', 1, 'b')", "1,b", "VARCHAR NOT NULL");
     f.checkString("concat_ws(',', 100.0, 'b')", "100.0,b", "VARCHAR NOT NULL");
     f.checkString("concat_ws(',', 'a', 'b', array('c'))", "a,b,c", "VARCHAR NOT NULL");

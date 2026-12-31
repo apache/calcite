@@ -409,6 +409,9 @@ class SqlFunctionsTest {
     assertThat(concatMultiWithSeparator(",", "a"), is("a"));
     assertThat(concatMultiWithSeparator(",", "a b", "cd"), is("a b,cd"));
     assertThat(concatMultiWithSeparator(",", "a b", null, "cd", null, "e"), is("a b,cd,e"));
+    assertThat(concatMultiWithSeparator("-", "a", null), is("a"));
+    assertThat(concatMultiWithSeparator("-", "a", "b", null, null), is("a-b"));
+    assertThat(concatMultiWithSeparator(",", "a", "", null), is("a,"));
     assertThat(concatMultiWithSeparator(",", null, null), is(""));
     assertThat(concatMultiWithSeparator(",", "", ""), is(","));
     assertThat(concatMultiWithSeparator("", "a", "b", null, "c"), is("abc"));
@@ -435,6 +438,7 @@ class SqlFunctionsTest {
     assertThat(concatMultiTypeWithSeparator(",", Arrays.asList("a", "b")), is("a,b"));
     assertThat(concatMultiTypeWithSeparator(",", Arrays.asList("a", null, "b")), is("a,b"));
     assertThat(concatMultiTypeWithSeparator(",", Arrays.asList(null, "b")), is("b"));
+    assertThat(concatMultiTypeWithSeparator(",", Arrays.asList("a", null)), is("a"));
     assertThat(concatMultiTypeWithSeparator(",", Arrays.asList(null, null)), is(""));
     assertThat(
         concatMultiTypeWithSeparator(",",
