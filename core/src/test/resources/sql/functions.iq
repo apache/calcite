@@ -240,6 +240,19 @@ select concat_ws(',', 'a', cast(null as varchar), 'b');
 
 !ok
 
+# [CALCITE-8124] CONCAT_WS adds a separator at the end when the last argument is NULL
+select concat_ws('-', x, y) as r
+from (values ('a', cast(null as varchar)), ('a', 'b')) as t(x, y);
++-----+
+| R   |
++-----+
+| a   |
+| a-b |
++-----+
+(2 rows)
+
+!ok
+
 select concat_ws(',', '', '', '');
 +--------+
 | EXPR$0 |
@@ -746,6 +759,16 @@ select concat_ws(',', 'a', cast(null as varchar), 'b');
 | EXPR$0 |
 +--------+
 | a,b    |
++--------+
+(1 row)
+
+!ok
+
+select concat_ws('-', 'a', cast(null as varchar));
++--------+
+| EXPR$0 |
++--------+
+| a      |
 +--------+
 (1 row)
 
