@@ -16,7 +16,6 @@
  */
 package org.apache.calcite.rel.core;
 
-import org.apache.calcite.annotations.RequiresNonNull;
 import org.apache.calcite.linq4j.Ord;
 import org.apache.calcite.plan.RelOptCluster;
 import org.apache.calcite.plan.RelOptCost;
@@ -35,6 +34,7 @@ import org.apache.calcite.rel.metadata.RelMetadataQuery;
 import org.apache.calcite.rel.type.RelDataType;
 import org.apache.calcite.rex.RexCall;
 import org.apache.calcite.rex.RexChecker;
+import org.apache.calcite.rex.RexDigestIncludeType;
 import org.apache.calcite.rex.RexFieldCollation;
 import org.apache.calcite.rex.RexInputRef;
 import org.apache.calcite.rex.RexLiteral;
@@ -44,6 +44,7 @@ import org.apache.calcite.rex.RexSlot;
 import org.apache.calcite.rex.RexWindowBound;
 import org.apache.calcite.rex.RexWindowExclusion;
 import org.apache.calcite.sql.SqlAggFunction;
+import org.apache.calcite.sql.SqlExplainLevel;
 import org.apache.calcite.sql.SqlWindow;
 import org.apache.calcite.sql.parser.SqlParserPos;
 import org.apache.calcite.util.ImmutableBitSet;
@@ -163,15 +164,17 @@ public abstract class Window extends SingleRel implements Hintable {
 
   @Override public RelWriter explainTerms(RelWriter pw) {
     super.explainTerms(pw);
-    final int inputFieldCount = getInput().getRowType().getFieldCount();
-    for (Ord<Group> window : Ord.zip(groups)) {
-      pw.item("window#" + window.i,
-          window.e.computeDisplayString(constants, inputFieldCount));
+    if (pw.getDetailLevel() == SqlExplainLevel.DIGEST_ATTRIBUTES) {
+      // The digest needs aggregate call ordinals, which the display text omits.
+      pw.item("groups", groups);
+    } else {
+      final int inputFieldCount = getInput().getRowType().getFieldCount();
+      for (Ord<Group> window : Ord.zip(groups)) {
+        pw.item("window#" + window.i,
+            window.e.computeDisplayString(constants, inputFieldCount));
+      }
     }
-    if (this.constants != null && this.constants.size() > 0) {
-      pw.item("constants", constants);
-    }
-    return pw;
+    return pw.itemIf("constants", constants, !constants.isEmpty());
   }
 
   public static ImmutableIntList getProjectOrdinals(final List<RexNode> exprs) {
@@ -263,7 +266,6 @@ public abstract class Window extends SingleRel implements Hintable {
     public final RexWindowBound upperBound;
     public final RexWindowExclusion exclude;
     public final RelCollation orderKeys;
-    private final String digest;
 
     /**
      * List of {@link Window.RexWinAggCall}
@@ -287,71 +289,14 @@ public abstract class Window extends SingleRel implements Hintable {
       this.exclude = exclude;
       this.orderKeys = requireNonNull(orderKeys, "orderKeys");
       this.aggCalls = ImmutableList.copyOf(aggCalls);
-      this.digest = computeString();
     }
 
     @Override public String toString() {
-      return digest;
-    }
-
-    @RequiresNonNull({"keys", "orderKeys", "lowerBound", "upperBound", "aggCalls"})
-    private String computeString() {
-      final StringBuilder buf = new StringBuilder("window(");
-      final int i = buf.length();
-      if (!keys.isEmpty()) {
-        buf.append("partition ");
-        buf.append(keys);
-      }
-      if (!orderKeys.getFieldCollations().isEmpty()) {
-        if (buf.length() > i) {
-          buf.append(' ');
-        }
-        buf.append("order by ");
-        buf.append(orderKeys);
-      }
-      if (orderKeys.getFieldCollations().isEmpty()
-          && lowerBound.isUnboundedPreceding()
-          && upperBound.isUnboundedFollowing()) {
-        // skip bracket if no ORDER BY, and if bracket is the default,
-        // "RANGE BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING",
-        // which is equivalent to
-        // "ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING"
-      } else if (!orderKeys.getFieldCollations().isEmpty()
-          && lowerBound.isUnboundedPreceding()
-          && upperBound.isCurrentRow()
-          && !isRows) {
-        // skip bracket if there is ORDER BY, and if bracket is the default,
-        // "RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW",
-        // which is NOT equivalent to
-        // "ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW"
-      } else {
-        if (buf.length() > i) {
-          buf.append(' ');
-        }
-        buf.append(isRows ? "rows " : "range ");
-        buf.append("between ");
-        buf.append(lowerBound);
-        buf.append(" and ");
-        buf.append(upperBound);
-        if (exclude != RexWindowExclusion.EXCLUDE_NO_OTHER) {
-          buf.append(" ").append(exclude);
-        }
-      }
-      if (!aggCalls.isEmpty()) {
-        if (buf.length() > i) {
-          buf.append(' ');
-        }
-        buf.append("aggs ");
-        buf.append(aggCalls);
-      }
-      buf.append(")");
-      return buf.toString();
+      return computeDisplayString(ImmutableList.of(), 0);
     }
 
     /** Returns a display string with constant offsets in window bounds expanded
-     * to their values. Unlike {@link #toString()}, this is for display
-     * only and does not affect {@link #equals} or {@link #hashCode}.
-     * Constants can be literals or expressions (e.g., 5+5). */
+     * to their values. Constants can be literals or expressions (e.g., 5+5). */
     public String computeDisplayString(List<RexLiteral> constants, int inputFieldCount) {
       final StringBuilder buf = new StringBuilder("window(");
       final int i = buf.length();
@@ -359,23 +304,22 @@ public abstract class Window extends SingleRel implements Hintable {
         buf.append("partition ");
         buf.append(keys);
       }
-      if (!orderKeys.getFieldCollations().isEmpty()) {
+      final boolean ordered = !orderKeys.getFieldCollations().isEmpty();
+      if (ordered) {
         if (buf.length() > i) {
           buf.append(' ');
         }
         buf.append("order by ");
         buf.append(orderKeys);
       }
-      if (orderKeys.getFieldCollations().isEmpty()
-          && lowerBound.isUnboundedPreceding()
-          && upperBound.isUnboundedFollowing()) {
-        // skip
-      } else if (!orderKeys.getFieldCollations().isEmpty()
-          && lowerBound.isUnboundedPreceding()
-          && upperBound.isCurrentRow()
-          && !isRows) {
-        // skip
-      } else {
+      // The default frame covers the whole partition without ORDER BY,
+      // or ends at the last peer of the current row with ORDER BY.
+      final boolean defaultBounds = lowerBound.isUnboundedPreceding()
+          && (ordered
+              ? !isRows && upperBound.isCurrentRow()
+              : upperBound.isUnboundedFollowing());
+      final boolean hasExclusion = exclude != RexWindowExclusion.EXCLUDE_NO_OTHER;
+      if (!defaultBounds || hasExclusion) {
         if (buf.length() > i) {
           buf.append(' ');
         }
@@ -384,7 +328,7 @@ public abstract class Window extends SingleRel implements Hintable {
         buf.append(expandBound(lowerBound, constants, inputFieldCount));
         buf.append(" and ");
         buf.append(expandBound(upperBound, constants, inputFieldCount));
-        if (exclude != RexWindowExclusion.EXCLUDE_NO_OTHER) {
+        if (hasExclusion) {
           buf.append(" ").append(exclude);
         }
       }
@@ -419,11 +363,8 @@ public abstract class Window extends SingleRel implements Hintable {
         final int index = ((RexInputRef) offset).getIndex();
         if (index >= inputFieldCount && index - inputFieldCount < constants.size()) {
           final RexNode constant = constants.get(index - inputFieldCount);
-          // Constants can be literals or constant expressions (e.g., 5+5 = RexCall).
-          // For literals, use getValue2() to get the actual value.
-          // For expressions, use toString() which shows the expression digest.
           final String value = (constant instanceof RexLiteral)
-              ? String.valueOf(((RexLiteral) constant).getValue2())
+              ? ((RexLiteral) constant).computeDigest(RexDigestIncludeType.NO_TYPE)
               : constant.toString();
           return value + " " + (bound.isPreceding() ? "PRECEDING" : "FOLLOWING");
         }
@@ -432,13 +373,24 @@ public abstract class Window extends SingleRel implements Hintable {
     }
 
     @Override public boolean equals(@Nullable Object obj) {
-      return this == obj
-          || obj instanceof Group
-          && this.digest.equals(((Group) obj).digest);
+      if (this == obj) {
+        return true;
+      }
+      if (!(obj instanceof Group)) {
+        return false;
+      }
+      final Group that = (Group) obj;
+      return keys.equals(that.keys)
+          && orderKeys.equals(that.orderKeys)
+          && isRows == that.isRows
+          && lowerBound.equals(that.lowerBound)
+          && upperBound.equals(that.upperBound)
+          && exclude == that.exclude
+          && aggCalls.equals(that.aggCalls);
     }
 
     @Override public int hashCode() {
-      return digest.hashCode();
+      return hash(keys, orderKeys, isRows, lowerBound, upperBound, exclude, aggCalls);
     }
 
     public RelCollation collation() {
@@ -557,6 +509,22 @@ public abstract class Window extends SingleRel implements Hintable {
       this.ordinal = ordinal;
       this.distinct = distinct;
       this.ignoreNulls = ignoreNulls;
+    }
+
+    @Override protected String computeDigest(boolean withType) {
+      final StringBuilder sb = new StringBuilder(op.getName()).append('(');
+      if (distinct) {
+        sb.append("DISTINCT ");
+      }
+      appendOperands(sb);
+      sb.append(')');
+      if (ignoreNulls) {
+        sb.append(" IGNORE NULLS");
+      }
+      if (withType) {
+        sb.append(':').append(type.getFullTypeString());
+      }
+      return sb.toString();
     }
 
     @Override public boolean equals(@Nullable Object o) {

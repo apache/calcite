@@ -36,6 +36,7 @@ import org.apache.calcite.rex.RexWindowBounds;
 import org.apache.calcite.rex.RexWindowExclusion;
 import org.apache.calcite.sql.SqlOperator;
 import org.apache.calcite.sql.fun.SqlStdOperatorTable;
+import org.apache.calcite.sql.parser.SqlParserPos;
 import org.apache.calcite.sql.type.BasicSqlType;
 import org.apache.calcite.sql.type.SqlTypeFactoryImpl;
 import org.apache.calcite.sql.type.SqlTypeName;
@@ -53,6 +54,8 @@ import static org.apache.calcite.rel.core.Window.Group;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasSize;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 
@@ -193,5 +196,32 @@ public class LogicalWindowTest {
     // not as unexpanded "$1 PRECEDING"
     assertThat(displayString, containsString("+(5:BIGINT, 5:BIGINT) PRECEDING"));
     assertThat(displayString, containsString("CURRENT ROW"));
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8138">[CALCITE-8138]
+   * The planner can treat windows that differ in EXCLUDE, IGNORE NULLS or
+   * DISTINCT as equivalent</a>. */
+  @Test void testWindowGroupEquality() {
+    final Group group = countGroup(0, false);
+    final Group copy = countGroup(0, false);
+    final Group distinct = countGroup(0, true);
+    assertEquals(group, copy);
+    assertEquals(group.hashCode(), copy.hashCode());
+    // The call's ordinal is part of its identity even though it is not printed.
+    assertNotEquals(group, countGroup(1, false));
+    assertNotEquals(group, distinct);
+    assertThat(distinct.toString(), containsString("COUNT(DISTINCT $0)"));
+  }
+
+  private static Group countGroup(int ordinal, boolean distinct) {
+    final RelDataType type =
+        new SqlTypeFactoryImpl(RelDataTypeSystem.DEFAULT).createSqlType(SqlTypeName.BIGINT);
+    final Window.RexWinAggCall count =
+        new Window.RexWinAggCall(SqlParserPos.ZERO, SqlStdOperatorTable.COUNT, type,
+            Collections.singletonList(new RexInputRef(0, type)), ordinal, distinct, false);
+    return new Group(ImmutableBitSet.of(), false, RexWindowBounds.UNBOUNDED_PRECEDING,
+        RexWindowBounds.CURRENT_ROW, RexWindowExclusion.EXCLUDE_NO_OTHER,
+        RelCollations.of(0), Collections.singletonList(count));
   }
 }
