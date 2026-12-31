@@ -227,21 +227,22 @@ public class RelMdExpressionLineage
     final Set<RexNode> result = new HashSet<>();
     for (List<RexNode> left : leftRows) {
       for (List<RexNode> right : rightRows) {
-        result.add(outputExpression.accept(new RexShuttle() {
-          @Override public RexNode visitInputRef(RexInputRef ref) {
-            final int i = ref.getIndex();
-            return i < nLeftColumns
-                ? left.get(leftFields.indexOf(i))
-                : right.get(rightFields.indexOf(i));
-          }
-        }));
+        result.add(
+            outputExpression.accept(new RexShuttle() {
+              @Override public RexNode visitInputRef(RexInputRef ref) {
+                final int i = ref.getIndex();
+                return i < nLeftColumns
+                    ? left.get(leftFields.indexOf(i))
+                    : right.get(rightFields.indexOf(i));
+              }
+            }));
       }
     }
     return result;
   }
 
   /** Resolves the referenced fields as a single ROW to keep them correlated. */
-  private static @Nullable List<List<RexNode>> getInputRows(RelNode input,
+  private static @Nullable ImmutableList<List<RexNode>> getInputRows(RelNode input,
       RelMetadataQuery mq, ImmutableBitSet fields, int offset,
       Map<RelTableRef, RelTableRef> mapping) {
     if (fields.isEmpty()) {
@@ -257,16 +258,17 @@ public class RelMdExpressionLineage
     if (lineage == null) {
       return null;
     }
-    final List<List<RexNode>> rows = new ArrayList<>();
+    final ImmutableList.Builder<List<RexNode>> rows = ImmutableList.builder();
     for (RexNode expression : lineage) {
       if (!expression.isA(SqlKind.ROW)) {
         return null;
       }
-      final RexNode resolved = mapping.isEmpty() ? expression
-          : RexUtil.swapTableReferences(rexBuilder, expression, mapping);
+      final RexNode resolved =
+          mapping.isEmpty() ? expression
+              : RexUtil.swapTableReferences(rexBuilder, expression, mapping);
       rows.add(((RexCall) resolved).getOperands());
     }
-    return rows;
+    return rows.build();
   }
 
   /**
