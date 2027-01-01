@@ -26,9 +26,14 @@ import org.apache.calcite.plan.hep.HepPlanner;
 import org.apache.calcite.plan.hep.HepProgram;
 import org.apache.calcite.plan.hep.HepProgramBuilder;
 import org.apache.calcite.rel.RelNode;
+import org.apache.calcite.rel.logical.LogicalValues;
 import org.apache.calcite.rel.rules.materialize.MaterializedViewOnlyAggregateRule;
 import org.apache.calcite.rel.rules.materialize.MaterializedViewOnlyFilterRule;
 import org.apache.calcite.rel.rules.materialize.MaterializedViewRules;
+import org.apache.calcite.rel.type.RelDataType;
+import org.apache.calcite.rel.type.RelDataTypeField;
+import org.apache.calcite.rex.RexBuilder;
+import org.apache.calcite.rex.RexLiteral;
 import org.apache.calcite.tools.Program;
 import org.apache.calcite.tools.Programs;
 import org.apache.calcite.util.Pair;
@@ -38,6 +43,7 @@ import com.google.common.collect.ImmutableList;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -1472,10 +1478,15 @@ class MaterializedViewRelOptRulesTest {
         .ok();
   }
 
-  /** A filter simplified to empty values must not replace a global aggregate. */
+  /** A filter simplified to empty values must not replace a global aggregate:
+   * the query still returns one row with count zero. */
   @Test void testGlobalAggregateWithFalseCompensation() {
     final String view = "select count(*) as c from \"emps\"";
-    aggregateSql(view, view + " where false").noMat();
+    aggregateSql(view, view + " where false")
+        .checkingThatResultContains(
+            "LogicalAggregate(group=[{}], C=[COUNT()])",
+            "LogicalFilter(condition=[false])")
+        .ok();
   }
 
   /** An always-true predicate needs no compensation, so the view answers
@@ -1483,6 +1494,72 @@ class MaterializedViewRelOptRulesTest {
   @Test void testGlobalAggregateWithTrueCompensation() {
     final String view = "select count(*) as c from \"emps\"";
     aggregateSql(view, view + " where 1 = 1").ok();
+  }
+
+  /** A non-empty Values view must not be replaced by an empty Values when the
+   * compensation predicate simplifies to true. */
+  @Test void testNonEmptyValuesViewWithTrueCompensation() {
+    final String view = "select e.\"deptno\" as d1, d.\"deptno\" as d2,"
+        + " count(\"commission\") as a, count(*) as b"
+        + " from \"emps\" e join \"depts\" d on e.\"deptno\" = d.\"deptno\""
+        + " group by e.\"deptno\", d.\"deptno\"";
+    final String query = "select e.\"deptno\" as d1, d.\"deptno\" as d2,"
+        + " count(*) as a, count(\"commission\") as b"
+        + " from \"emps\" e join \"depts\" d on e.\"deptno\" = d.\"deptno\""
+        + " where (e.\"deptno\" > 10 or d.\"deptno\" <= 10)"
+        + " group by e.\"deptno\", d.\"deptno\"";
+    final MaterializedViewTester tester = new MaterializedViewTester() {
+      @Override protected List<RelNode> optimize(RelNode queryRel,
+          List<RelOptMaterialization> materializationList) {
+        final RexBuilder rexBuilder = queryRel.getCluster().getRexBuilder();
+        final List<RelOptMaterialization> replaced = new ArrayList<>();
+        for (RelOptMaterialization materialization : materializationList) {
+          final RelDataType rowType = materialization.tableRel.getRowType();
+          final List<RexLiteral> tuple = new ArrayList<>();
+          for (RelDataTypeField field : rowType.getFieldList()) {
+            tuple.add(rexBuilder.makeZeroLiteral(field.getType()));
+          }
+          final LogicalValues values =
+              LogicalValues.create(queryRel.getCluster(), rowType,
+                  ImmutableList.of(ImmutableList.copyOf(tuple)));
+          replaced.add(
+              new RelOptMaterialization(values, materialization.queryRel,
+                  materialization.starRelOptTable,
+                  materialization.qualifiedTableName));
+        }
+        final HepProgramBuilder program = new HepProgramBuilder()
+            .addRuleInstance(MaterializedViewRules.AGGREGATE);
+        final HepPlanner planner = new HepPlanner(program.build());
+        replaced.forEach(planner::addMaterialization);
+        planner.setRoot(queryRel);
+        return ImmutableList.of(planner.findBestExp());
+      }
+    };
+    MaterializedViewFixture.create(query, tester)
+        .withMaterializations(ImmutableList.of(Pair.of(view, "MV0")))
+        .checkingThatResultContains(
+            "LogicalProject", "LogicalValues(tuples=[[{")
+        .ok();
+  }
+
+  /** The query may list aggregate calls in a different order than the view.
+   * A compensation predicate that simplifies to true must not bypass the
+   * projection that maps view columns to query columns. */
+  @Test void testGlobalAggregateColumnOrder() {
+    final String view = "select e.\"deptno\" as d1, d.\"deptno\" as d2,"
+        + " count(\"commission\") as a, count(*) as b"
+        + " from \"emps\" e join \"depts\" d on e.\"deptno\" = d.\"deptno\""
+        + " group by e.\"deptno\", d.\"deptno\"";
+    aggregateSql(view,
+        "select e.\"deptno\" as d1, d.\"deptno\" as d2,"
+            + " count(*) as a, count(\"commission\") as b"
+            + " from \"emps\" e join \"depts\" d on e.\"deptno\" = d.\"deptno\""
+            + " where (e.\"deptno\" > 10 or d.\"deptno\" <= 10)"
+            + " group by e.\"deptno\", d.\"deptno\"")
+        .checkingThatResultContains(
+            "LogicalProject(D1=[$0], D10=[$0], B=[$3], A=[$2])",
+            "EnumerableTableScan(table=[[hr, MV0]])")
+        .ok();
   }
 
   /** An empty compensation result replaces a grouped aggregate with empty
@@ -1526,7 +1603,11 @@ class MaterializedViewRelOptRulesTest {
             "LogicalAggregate(group=[{}], C=[$SUM0($0)])",
             "LogicalFilter", "EnumerableTableScan(table=[[hr, MV0]])")
         .ok();
-    aggregateSql(view, view + " where false").noMat();
+    aggregateSql(view, view + " where false")
+        .checkingThatResultContains(
+            "LogicalAggregate(group=[{}], C=[COUNT()])",
+            "LogicalFilter(condition=[false])")
+        .ok();
   }
 
   /** A project above the aggregate still passes that aggregate to the rule,
@@ -1540,7 +1621,10 @@ class MaterializedViewRelOptRulesTest {
         .ok();
     aggregateSql(view, "select count(*) + 1 as n from \"emps\" where false",
         MaterializedViewRules.PROJECT_AGGREGATE)
-        .noMat();
+        .checkingThatResultContains(
+            "LogicalAggregate(group=[{}], agg#0=[COUNT()])",
+            "LogicalFilter(condition=[false])")
+        .ok();
   }
 
   @Test public void testNpeInSplitFilterOfSubstitutionVisitor() {

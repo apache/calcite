@@ -471,7 +471,8 @@ public abstract class MaterializedViewRule<C extends MaterializedViewRule.Config
               RexNode newPred =
                   simplify.simplifyUnknownAsFalse(viewCompensationPred);
               viewWithFilter = builder.push(view).filter(newPred).build();
-              if (viewWithFilter instanceof Values) {
+              if (viewWithFilter instanceof Values
+                  && Values.isEmpty((Values) viewWithFilter)) {
                 // An always-false predicate becomes an empty Values. It cannot
                 // replace a global aggregate, which must return one row when
                 // its input is empty. Otherwise the query returns no rows.
@@ -480,11 +481,6 @@ public abstract class MaterializedViewRule<C extends MaterializedViewRule.Config
                 }
                 final RelNode replaced = topProject != null ? topProject : node;
                 call.transformTo(builder.values(replaced.getRowType()).build());
-                return;
-              }
-              // No need to do anything if it's a leaf node.
-              if (viewWithFilter.getInputs().isEmpty()) {
-                call.transformTo(viewWithFilter);
                 return;
               }
               // We add (and push) the filter to the view plan before triggering the rewriting.
