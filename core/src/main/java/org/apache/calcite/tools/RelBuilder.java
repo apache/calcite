@@ -1396,7 +1396,11 @@ public class RelBuilder {
     return new GroupKeyImpl(ImmutableList.copyOf(nodes), builder.build(), null);
   }
 
-  /** Creates a group key of fields identified by ordinal. */
+  /** Creates a group key of fields identified by input ordinal.
+   *
+   * <p>{@link Aggregate} outputs the grouping fields in ascending order of
+   * their input ordinals. For example, {@code groupKey(1, 0)} and
+   * {@code groupKey(0, 1)} produce the same output field ordering. */
   public GroupKey groupKey(int... fieldOrdinals) {
     return groupKey(fields(ImmutableIntList.of(fieldOrdinals)));
   }
