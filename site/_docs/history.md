@@ -73,7 +73,7 @@ metadata APIs (BuiltInMetadata), SQL dialects.
 {: #site-1-44-0}
 -->
 
-## <a href="https://github.com/apache/calcite/releases/tag/calcite-1.43.0">1.43.0</a> / 2026-12-30
+## <a href="https://github.com/apache/calcite/releases/tag/calcite-1.43.0">1.43.0</a> / 2027-01-01
 {: #v1-43-0}
 
 Since [1.42.0](#v1-42-0), 88 contributors have worked on this release.
