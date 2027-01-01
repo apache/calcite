@@ -5987,6 +5987,30 @@ class RelOptRulesTest extends RelOptTestBase {
         .check();
   }
 
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8106">[CALCITE-8106]
+   * SingleValuesOptimizationRules should not remove JOIN with window function
+   * over single-row VALUES</a>. */
+  @Test void testCrossJoinWithWindowSingleRowOnRight() {
+    final String sql = "select e.empno, v.c"
+        + " from emp e cross join (select count(*) over () as c from (values (1)) as u(a)) v";
+    sql(sql)
+        .withRule(SingleValuesOptimizationRules.JOIN_RIGHT_PROJECT_INSTANCE)
+        .checkUnchanged();
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8106">[CALCITE-8106]
+   * SingleValuesOptimizationRules should not remove JOIN with window function
+   * over single-row VALUES</a>. */
+  @Test void testCrossJoinWithWindowSingleRowOnLeft() {
+    final String sql = "select v.c, e.empno"
+        + " from (select count(*) over () as c from (values (1)) as u(a)) v cross join emp e";
+    sql(sql)
+        .withRule(SingleValuesOptimizationRules.JOIN_LEFT_PROJECT_INSTANCE)
+        .checkUnchanged();
+  }
+
   @Test void testEmptyTableTransformsComplexQueryToSingleTableScan() {
     final String sql = "select products.PRODUCTID, products.NAME from products left join\n"
         + "(select * from products as e\n"

@@ -386,7 +386,10 @@ public abstract class SingleValuesOptimizationRules {
       return new SingleValuesOptimizationRules.PruneSingleValueRule(this) {
         @Override public boolean matches(RelOptRuleCall call) {
           final Project project = call.rel(1);
-          return super.matches(call) && project.getVariablesSet().isEmpty();
+          // Do not inline window expressions, which would run over the other join input
+          return super.matches(call)
+              && project.getVariablesSet().isEmpty()
+              && !project.containsOver();
         }
 
         @Override public void onMatch(RelOptRuleCall call) {
@@ -417,7 +420,10 @@ public abstract class SingleValuesOptimizationRules {
       return new SingleValuesOptimizationRules.PruneSingleValueRule(this) {
         @Override public boolean matches(RelOptRuleCall call) {
           final Project project = call.rel(2);
-          return super.matches(call) && project.getVariablesSet().isEmpty();
+          // Do not inline window expressions, which would run over the other join input
+          return super.matches(call)
+              && project.getVariablesSet().isEmpty()
+              && !project.containsOver();
         }
 
         @Override public void onMatch(RelOptRuleCall call) {
