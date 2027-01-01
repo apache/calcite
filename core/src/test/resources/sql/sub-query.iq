@@ -12359,3 +12359,117 @@ select dname from dept as d where exists (
 (1 row)
 
 !ok
+
+# [CALCITE-8115] SqlValidator throws "Duplicate window names not allowed" when a sub-query declares a window with the same name as an outer query
+# This sql program was validated in PostgreSQL 18.6.
+SELECT (SELECT COUNT(*) OVER w FROM emp WINDOW w AS ())
+FROM dept WINDOW w AS ();
+more than one value in agg SINGLE_VALUE
+!error
+
+# This sql program was validated in PostgreSQL 18.6.
+SELECT *
+FROM dept,
+  (SELECT COUNT(*) OVER w FROM emp WINDOW w AS ())
+WINDOW w AS (ORDER BY deptno);
++--------+------------+----------+--------+
+| DEPTNO | DNAME      | LOC      | EXPR$0 |
++--------+------------+----------+--------+
+|     10 | ACCOUNTING | NEW YORK |     14 |
+|     10 | ACCOUNTING | NEW YORK |     14 |
+|     10 | ACCOUNTING | NEW YORK |     14 |
+|     10 | ACCOUNTING | NEW YORK |     14 |
+|     10 | ACCOUNTING | NEW YORK |     14 |
+|     10 | ACCOUNTING | NEW YORK |     14 |
+|     10 | ACCOUNTING | NEW YORK |     14 |
+|     10 | ACCOUNTING | NEW YORK |     14 |
+|     10 | ACCOUNTING | NEW YORK |     14 |
+|     10 | ACCOUNTING | NEW YORK |     14 |
+|     10 | ACCOUNTING | NEW YORK |     14 |
+|     10 | ACCOUNTING | NEW YORK |     14 |
+|     10 | ACCOUNTING | NEW YORK |     14 |
+|     10 | ACCOUNTING | NEW YORK |     14 |
+|     20 | RESEARCH   | DALLAS   |     14 |
+|     20 | RESEARCH   | DALLAS   |     14 |
+|     20 | RESEARCH   | DALLAS   |     14 |
+|     20 | RESEARCH   | DALLAS   |     14 |
+|     20 | RESEARCH   | DALLAS   |     14 |
+|     20 | RESEARCH   | DALLAS   |     14 |
+|     20 | RESEARCH   | DALLAS   |     14 |
+|     20 | RESEARCH   | DALLAS   |     14 |
+|     20 | RESEARCH   | DALLAS   |     14 |
+|     20 | RESEARCH   | DALLAS   |     14 |
+|     20 | RESEARCH   | DALLAS   |     14 |
+|     20 | RESEARCH   | DALLAS   |     14 |
+|     20 | RESEARCH   | DALLAS   |     14 |
+|     20 | RESEARCH   | DALLAS   |     14 |
+|     30 | SALES      | CHICAGO  |     14 |
+|     30 | SALES      | CHICAGO  |     14 |
+|     30 | SALES      | CHICAGO  |     14 |
+|     30 | SALES      | CHICAGO  |     14 |
+|     30 | SALES      | CHICAGO  |     14 |
+|     30 | SALES      | CHICAGO  |     14 |
+|     30 | SALES      | CHICAGO  |     14 |
+|     30 | SALES      | CHICAGO  |     14 |
+|     30 | SALES      | CHICAGO  |     14 |
+|     30 | SALES      | CHICAGO  |     14 |
+|     30 | SALES      | CHICAGO  |     14 |
+|     30 | SALES      | CHICAGO  |     14 |
+|     30 | SALES      | CHICAGO  |     14 |
+|     30 | SALES      | CHICAGO  |     14 |
+|     40 | OPERATIONS | BOSTON   |     14 |
+|     40 | OPERATIONS | BOSTON   |     14 |
+|     40 | OPERATIONS | BOSTON   |     14 |
+|     40 | OPERATIONS | BOSTON   |     14 |
+|     40 | OPERATIONS | BOSTON   |     14 |
+|     40 | OPERATIONS | BOSTON   |     14 |
+|     40 | OPERATIONS | BOSTON   |     14 |
+|     40 | OPERATIONS | BOSTON   |     14 |
+|     40 | OPERATIONS | BOSTON   |     14 |
+|     40 | OPERATIONS | BOSTON   |     14 |
+|     40 | OPERATIONS | BOSTON   |     14 |
+|     40 | OPERATIONS | BOSTON   |     14 |
+|     40 | OPERATIONS | BOSTON   |     14 |
+|     40 | OPERATIONS | BOSTON   |     14 |
++--------+------------+----------+--------+
+(56 rows)
+
+!ok
+
+# This sql program was validated in PostgreSQL 18.6.
+SELECT *
+FROM dept
+WHERE EXISTS
+  (SELECT COUNT(*) OVER w FROM emp WINDOW w AS ());
++--------+------------+----------+
+| DEPTNO | DNAME      | LOC      |
++--------+------------+----------+
+|     10 | ACCOUNTING | NEW YORK |
+|     20 | RESEARCH   | DALLAS   |
+|     30 | SALES      | CHICAGO  |
+|     40 | OPERATIONS | BOSTON   |
++--------+------------+----------+
+(4 rows)
+
+!ok
+
+# This sql program was validated in PostgreSQL 18.6.
+SELECT d.deptno,
+  (SELECT MAX(rn)
+   FROM (SELECT ROW_NUMBER() OVER w AS rn
+         FROM emp WINDOW w AS (ORDER BY empno)) AS x) AS m,
+  ROW_NUMBER() OVER w AS rn
+FROM dept AS d
+WINDOW w AS (ORDER BY deptno)
+ORDER BY d.deptno;
++--------+----+----+
+| DEPTNO | M  | RN |
++--------+----+----+
+|     10 | 14 |  1 |
+|     20 | 14 |  2 |
+|     30 | 14 |  3 |
+|     40 | 14 |  4 |
++--------+----+----+
+(4 rows)
+
+!ok

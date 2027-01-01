@@ -195,23 +195,16 @@ public class SelectScope extends ListScope {
     windowNames.add(winName);
   }
 
+  /** Returns whether a window with this name is declared in this SELECT's
+   * WINDOW clause. Each SELECT has its own WINDOW clause, so window names
+   * declared by outer queries do not conflict with window names declared
+   * here; a local declaration shadows an outer window with the same name. */
   public boolean existingWindowName(String winName) {
     for (String windowName : windowNames) {
       if (windowName.equalsIgnoreCase(winName)) {
         return true;
       }
     }
-
-    // if the name wasn't found then check the parent(s)
-    SqlValidatorScope walker = parent;
-    while (!(walker instanceof EmptyScope)) {
-      if (walker instanceof SelectScope) {
-        final SelectScope parentScope = (SelectScope) walker;
-        return parentScope.existingWindowName(winName);
-      }
-      walker = ((DelegatingScope) walker).parent;
-    }
-
     return false;
   }
 
