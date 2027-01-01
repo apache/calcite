@@ -5990,25 +5990,32 @@ public class SqlValidatorImpl implements SqlValidatorWithHints {
     }
     groupList = new SqlNodeList(expandedList, groupList.getParserPosition());
     select.setGroupBy(groupList);
-    inferUnknownTypes(unknownType, groupScope, groupList);
-    for (SqlNode groupItem : expandedList) {
-      validateGroupByItem(select, groupItem);
-    }
-
-    // Derive the type of each GROUP BY item. We don't need the type, but
-    // it resolves functions, and that is necessary for deducing
-    // monotonicity.
     final SqlValidatorScope selectScope = getSelectScope(select);
     AggregatingSelectScope aggregatingScope = null;
     if (selectScope instanceof AggregatingSelectScope) {
       aggregatingScope = (AggregatingSelectScope) selectScope;
+      aggregatingScope.validatingGroupBy = true;
     }
-    for (SqlNode groupItem : groupList) {
-      if (groupItem instanceof SqlNodeList
-          && ((SqlNodeList) groupItem).isEmpty()) {
-        continue;
+    try {
+      inferUnknownTypes(unknownType, groupScope, groupList);
+      for (SqlNode groupItem : expandedList) {
+        validateGroupByItem(select, groupItem);
       }
-      validateGroupItem(groupScope, aggregatingScope, groupItem);
+
+      // Derive the type of each GROUP BY item. We don't need the type, but
+      // it resolves functions, and that is necessary for deducing
+      // monotonicity.
+      for (SqlNode groupItem : groupList) {
+        if (groupItem instanceof SqlNodeList
+            && ((SqlNodeList) groupItem).isEmpty()) {
+          continue;
+        }
+        validateGroupItem(groupScope, aggregatingScope, groupItem);
+      }
+    } finally {
+      if (aggregatingScope != null) {
+        aggregatingScope.validatingGroupBy = false;
+      }
     }
 
     SqlNode agg = aggFinder.findAgg(groupList);
