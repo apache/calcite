@@ -69,6 +69,9 @@ import static java.util.Objects.requireNonNull;
  * statement, together with the aggregate functions in the {@code SELECT}
  * clause.
  *
+ * <p>Each output row starts with the grouping fields in ascending order of
+ * their input ordinals, followed by the results of the aggregate calls.
+ *
  * <p>Rules:
  *
  * <ul>
@@ -283,13 +286,6 @@ public abstract class Aggregate extends SingleRel implements Hintable {
 
   /**
    * Returns the number of grouping fields.
-   * These grouping fields are the leading fields in both the input and output
-   * records.
-   *
-   * <p>NOTE: The {@link #getGroupSet()} data structure allows for the
-   * grouping fields to not be on the leading edge. New code should, if
-   * possible, assume that grouping fields are in arbitrary positions in the
-   * input relational expression.
    *
    * @return number of grouping fields
    */
@@ -314,9 +310,9 @@ public abstract class Aggregate extends SingleRel implements Hintable {
   }
 
   /**
-   * Returns a bit set of the grouping fields.
+   * Returns a bit set of the input ordinals of the grouping fields.
    *
-   * @return bit set of ordinals of grouping fields
+   * @return bit set of input ordinals of grouping fields
    */
   public ImmutableBitSet getGroupSet() {
     return groupSet;
