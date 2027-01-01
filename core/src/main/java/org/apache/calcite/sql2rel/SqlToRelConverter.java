@@ -3632,9 +3632,14 @@ public class SqlToRelConverter {
     }
     final ImmutableBitSet.Builder requiredColumns = ImmutableBitSet.builder();
     final List<CorrelationId> correlNames = new ArrayList<>();
-    // Mapping from (correlId, originalFieldIndex) to the new field index: the
-    // projected index for aggregation, or the index relative to the join inputs
+    // Mapping from (correlId, originalFieldIndex) to the projected index in
+    // the aggregate, for variables that have not been mapped yet
+    final Map<Pair<CorrelationId, Integer>, Integer> aggregateMapping =
+        new HashMap<>();
+    // Mapping from (correlId, originalFieldIndex) to the index relative to the
+    // join inputs, or to the input of a pipe operator
     final Map<Pair<CorrelationId, Integer>, Integer> fieldMapping = new HashMap<>();
+    boolean aggregateRoot = false;
     // Offset in the FROM list of the first input of the join that defines the
     // variable, and the row type of the variable, which spans the FROM list
     int offset = 0;
@@ -3715,7 +3720,18 @@ public class SqlToRelConverter {
         // the root of the outer relation.
         Integer projection = exprProjection.get(pos);
         if (projection != null) {
-          fieldMapping.put(Pair.of(correlName, originalFieldIndex), projection);
+          aggregateRoot = true;
+          // This method may see a sub-query twice: when it converts the
+          // sub-query, and when it converts the enclosing expression. Do not
+          // map a variable twice. A variable that has not been mapped uses
+          // only its original field; one that has been mapped uses at least
+          // the projected field.
+          if (projection == originalFieldIndex
+              || !RelOptUtil.correlationColumns(correlName, r0)
+                  .get(projection)) {
+            aggregateMapping.put(Pair.of(correlName, originalFieldIndex),
+                projection);
+          }
           pos = projection;
         } else {
           // correl not grouped
@@ -3741,23 +3757,30 @@ public class SqlToRelConverter {
     }
 
     RelNode r = r0;
+    if (!aggregateMapping.isEmpty()) {
+      // Map the fields before the variables are merged: each variable
+      // references a different field, and the merged variable would not tell
+      // which fields have been mapped.
+      r =
+          r.accept(
+              new CorrelationFieldMappingShuttle(rexBuilder,
+                  bb.root().getRowType(), aggregateMapping));
+    }
     if (correlNames.size() > 1) {
       // The same table was referenced more than once.
       // So we deduplicate.
       r =
           DeduplicateCorrelateVariables.go(rexBuilder, correlNames.get(0),
-              Util.skip(correlNames), r0);
+              Util.skip(correlNames), r);
       // Add new node to leaves.
       leaves.put(r, r.getRowType().getFieldCount());
     }
 
     // A join scope never has an aggregate root
-    Litmus.THROW.check(fieldMapping.isEmpty() || offset == 0,
+    Litmus.THROW.check(!aggregateRoot || offset == 0,
         "aggregate root in a join scope");
     RelDataType newCorrelRowType = null;
-    if (!fieldMapping.isEmpty()) {
-      newCorrelRowType = bb.root().getRowType();
-    } else if (offset > 0) {
+    if (offset > 0) {
       final List<RelDataTypeField> fields =
           requireNonNull(correlRowType, "correlRowType").getFieldList();
       for (int i = offset; i < fields.size(); i++) {
@@ -3765,7 +3788,7 @@ public class SqlToRelConverter {
       }
       newCorrelRowType =
           typeFactory.createStructType(fields.subList(offset, fields.size()));
-    } else if (readsPipeInput(bb.scope)) {
+    } else if (!aggregateRoot && readsPipeInput(bb.scope)) {
       // The rel of a pipe operator's input may have trailing columns for
       // sort keys (see convertFrom), which the correlation variable lacks.
       // Change the type of the variable to the rel's row type.
@@ -3779,8 +3802,8 @@ public class SqlToRelConverter {
       // the correlation variable
       r =
           r.accept(
-              new CorrelationFieldMappingShuttle(rexBuilder, correlNames.get(0),
-                  newCorrelRowType, fieldMapping));
+              new CorrelationFieldMappingShuttle(rexBuilder, newCorrelRowType,
+                  fieldMapping));
     }
 
     return new CorrelationUse(correlNames.get(0), requiredColumns.build(), r);
@@ -6861,16 +6884,13 @@ public class SqlToRelConverter {
    */
   private static class CorrelationFieldMappingShuttle extends RelHomogeneousShuttle {
     private final RexBuilder rexBuilder;
-    private final CorrelationId targetCorrelId;
     private final RelDataType newCorrelRowType;
     private final Map<Pair<CorrelationId, Integer>, Integer> fieldMapping;
 
     CorrelationFieldMappingShuttle(RexBuilder rexBuilder,
-        CorrelationId targetCorrelId,
         RelDataType newCorrelRowType,
         Map<Pair<CorrelationId, Integer>, Integer> fieldMapping) {
       this.rexBuilder = rexBuilder;
-      this.targetCorrelId = targetCorrelId;
       this.newCorrelRowType = newCorrelRowType;
       this.fieldMapping = fieldMapping;
     }
@@ -6880,13 +6900,11 @@ public class SqlToRelConverter {
         @Override public RexNode visitFieldAccess(RexFieldAccess fieldAccess) {
           if (fieldAccess.getReferenceExpr() instanceof RexCorrelVariable) {
             RexCorrelVariable correlVar = (RexCorrelVariable) fieldAccess.getReferenceExpr();
-            if (correlVar.id.equals(targetCorrelId)) {
-              Integer newIndex =
-                  fieldMapping.get(Pair.of(correlVar.id, fieldAccess.getField().getIndex()));
-              if (newIndex != null) {
-                return rexBuilder.makeFieldAccess(
-                    rexBuilder.makeCorrel(newCorrelRowType, correlVar.id), newIndex);
-              }
+            Integer newIndex =
+                fieldMapping.get(Pair.of(correlVar.id, fieldAccess.getField().getIndex()));
+            if (newIndex != null) {
+              return rexBuilder.makeFieldAccess(
+                  rexBuilder.makeCorrel(newCorrelRowType, correlVar.id), newIndex);
             }
           }
           return super.visitFieldAccess(fieldAccess);
