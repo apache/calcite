@@ -20,6 +20,7 @@ import org.apache.calcite.config.CalciteConnectionConfig;
 import org.apache.calcite.config.CalciteConnectionConfigImpl;
 import org.apache.calcite.jdbc.CalciteSchema;
 import org.apache.calcite.plan.RelOptCluster;
+import org.apache.calcite.plan.RelOptUtil;
 import org.apache.calcite.plan.RelTraitDef;
 import org.apache.calcite.plan.hep.HepProgram;
 import org.apache.calcite.prepare.CalciteCatalogReader;
@@ -2851,5 +2852,39 @@ public class RelDecorrelatorTest {
         assertThrows(AssertionError.class,
             () -> TopDownGeneralDecorrelator.decorrelateQuery(plan, builder));
     assertThat(e2.getMessage(), containsString("$cor0 is used in LogicalFilter"));
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8112">[CALCITE-8112]
+   * RelDecorrelator loses rows with NULL in the correlated column when the
+   * sub-query has a LEFT JOIN</a>. */
+  @Test void testDecorrelateNullableColumnOfAntiJoin() {
+    assertThat(decorrelateMgrOfJoin(JoinRelType.ANTI),
+        containsString("IS NOT DISTINCT FROM($3, $17)"));
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8112">[CALCITE-8112]
+   * RelDecorrelator loses rows with NULL in the correlated column when the
+   * sub-query has a LEFT JOIN</a>. */
+  @Test void testDecorrelateNullableColumnOfSemiJoin() {
+    assertThat(decorrelateMgrOfJoin(JoinRelType.SEMI),
+        containsString("=($3, $17)"));
+  }
+
+  private static String decorrelateMgrOfJoin(JoinRelType joinType) {
+    final RelBuilder builder = RelBuilder.create(config().build());
+    final Holder<RexCorrelVariable> v = Holder.empty();
+    final RelNode before = builder.scan("EMP")
+        .scan("EMP")
+        .join(joinType,
+            builder.equals(builder.field(2, 0, "MGR"), builder.field(2, 1, "EMPNO")))
+        .variable(v::set)
+        .scan("EMP")
+        .filter(
+            builder.isNotDistinctFrom(builder.field("MGR"), builder.field(v.get(), "MGR")))
+        .correlate(JoinRelType.INNER, v.get().id, builder.field(2, 0, "MGR"))
+        .build();
+    return RelOptUtil.toString(RelDecorrelator.decorrelateQuery(before, builder));
   }
 }

@@ -4248,19 +4248,19 @@ public class RelDecorrelator implements ReflectiveVisitor {
       return isFieldNotNullRecursive(filter.getInput(), index);
     } else if (rel instanceof Join) {
       Join join = (Join) rel;
-      int leftFieldCnt = join.getLeft().getRowType().getFieldCount();
-      if (index < join.getLeft().getRowType().getFieldCount()) {
-        if (!join.getJoinType().generatesNullsOnLeft()) {
-          return Strong.isNotTrue(join.getCondition(), ImmutableBitSet.of(index))
-              || isFieldNotNullRecursive(join.getLeft(), index);
-        }
-      } else {
-        if (!join.getJoinType().generatesNullsOnRight()) {
-          return Strong.isNotTrue(join.getCondition(), ImmutableBitSet.of(index))
-              || isFieldNotNullRecursive(join.getRight(), index - leftFieldCnt);
-        }
+      JoinRelType joinType = join.getJoinType();
+      // Other joins also return non-matching rows
+      if ((joinType == JoinRelType.INNER || joinType == JoinRelType.SEMI)
+          && Strong.isNotTrue(join.getCondition(), ImmutableBitSet.of(index))) {
+        return true;
       }
-      return false;
+      int leftFieldCnt = join.getLeft().getRowType().getFieldCount();
+      if (index < leftFieldCnt) {
+        return !joinType.generatesNullsOnLeft()
+            && isFieldNotNullRecursive(join.getLeft(), index);
+      }
+      return !joinType.generatesNullsOnRight()
+          && isFieldNotNullRecursive(join.getRight(), index - leftFieldCnt);
     } else {
       return false;
     }
