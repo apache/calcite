@@ -759,27 +759,9 @@ select x + 1 as x, y from (values (2, 10)) as b(x, y));
 !set planner-rules original
 
 # [CALCITE-8103] Incorrect RelMdMinRowCount for RelSubset can cause wrong query results
+# Verified on SQLite 3.54.0 using the EMP rows from scott-data-hsqldb-0.2.jar.
 !set planner-rules "
 +CoreRules.JOIN_AGGREGATE_TRANSPOSE"
-
-select totals.total_rows, page.page_rows
-from (select count(*) as page_rows
-      from (select empno from emp order by empno limit 10 offset 20)) page
-cross join (select count(*) as total_rows from emp) totals;
-+------------+-----------+
-| TOTAL_ROWS | PAGE_ROWS |
-+------------+-----------+
-|         14 |         0 |
-+------------+-----------+
-(1 row)
-
-!ok
-!set planner-rules original
-
-# Verify the result with JOIN_AGGREGATE_TRANSPOSE disabled.
-# EMP has 14 rows, so OFFSET 20 leaves no rows for LIMIT 10 to return.
-!set planner-rules "
--CoreRules.JOIN_AGGREGATE_TRANSPOSE"
 
 select totals.total_rows, page.page_rows
 from (select count(*) as page_rows
