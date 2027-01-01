@@ -229,13 +229,16 @@ class RexProgramTest extends RexProgramTestBase {
    * <li><code>select (x + y) + (x + 1) as a, (x + (x + 1)) as b
    * from t(x, y)</code>
    * <li><code>select (x + y) + (x + 1) as a, (x + x) as b from t(x, y)
-   * where ((x + y) &gt; 1) and ((x + y) &gt; 1)</code>
-   * <li><code>select (x + y) + (x + 1) as a, (x + x) as b from t(x, y)
+   * where ((x + y) &gt; x and (x + y) &gt; x) and (x + y) &gt; x</code>
+   * <li><code>select (x + y) + (x + 1) as a, (x + (x + 1)) as b
+   * from t(x, y)
    * where not case
    *           when x + 1 &gt; 5 then true
-   *           when y is null then null
-   *           else false
+   *           when x + 1 is not null then false
+   *           else null
    *           end</code>
+   * <li>The same query, but the condition is
+   * <code>(not case ... end) is true</code>
    * </ol>
    */
   private RexProgramBuilder createProg(int variant) {
@@ -307,7 +310,7 @@ class RexProgramTest extends RexProgramTestBase {
     final RexLocalRef t8;
     switch (variant) {
     case 2:
-      // $t7 = $t4 > $i0 (i.e. (x + y) > 0)
+      // $t7 = $t4 > $i0 (i.e. (x + y) > x)
       t7 =
           builder.addExpr(
               rexBuilder.makeCall(
@@ -330,7 +333,7 @@ class RexProgramTest extends RexProgramTestBase {
       // $t9 = true
       final RexLocalRef t9 =
           builder.addExpr(trueLiteral);
-      // $t10 = $t1 is not null (i.e. y is not null)
+      // $t10 = $t1 is not null (i.e. (x + 1) is not null)
       requireNonNull(t1, "t1");
       final RexLocalRef t10 =
           builder.addExpr(
@@ -397,14 +400,14 @@ class RexProgramTest extends RexProgramTestBase {
     assertThat(Strong.isNull(andTrueUnknown, c), is(false));
     assertThat(Strong.isNull(andFalseTrue, c), is(false));
 
-    // If i0 is null, "i0 and i1 is null" is null
+    // If i0 is null, "i0 and i1 is null" is not necessarily null
     assertThat(Strong.isNull(and(i0, isNull(i1)), c0), is(false));
-    // If i1 is null, "i0 and i1" is false
+    // If i1 is null, "i0 and i1 is null" is not necessarily null
     assertThat(Strong.isNull(and(i0, isNull(i1)), c1), is(false));
     // If i0 and i1 are both null, "i0 and i1" is null
     assertThat(Strong.isNull(and(i0, i1), c01), is(true));
     assertThat(Strong.isNull(and(i0, i1), c1), is(false));
-    // If i0 and i1 are both null, "i0 and isNull(i1) is false"
+    // If i0 and i1 are both null, Strong does not decide "i0 and i1 is null"
     assertThat(Strong.isNull(and(i0, isNull(i1)), c01), is(false));
     // If i0 and i1 are both null, "i0 or i1" is null
     assertThat(Strong.isNull(or(i0, i1), c01), is(true));
@@ -743,7 +746,7 @@ class RexProgramTest extends RexProgramTestBase {
     //   OR(=(?0.x, 1), =(?0.x, 2), AND(=(?0.x, 3), =(?0.y, 4)))
     // transformation creates 9 nodes
     //   AND(OR(=(?0.x, 1), =(?0.x, 2), =(?0.x, 3)),
-    //       OR(=(?0.x, 1), =(?0.x, 2), =(?0.y, 8)))
+    //       OR(=(?0.x, 1), =(?0.x, 2), =(?0.y, 4)))
     // Thus, it is NOT triggered.
     checkThresholdCnf(
         or(eq(xRef, literal(1)), eq(xRef, literal(2)),
@@ -1252,7 +1255,7 @@ class RexProgramTest extends RexProgramTestBase {
     checkSimplifyFilter(and(gt(aRef, literal(10)), ge(bRef, literal(1)), lt(aRef, literal(10))),
         "false");
 
-    // one "and" containing three "or"s
+    // one "or" containing three terms, where two are the same
     checkSimplifyFilter(
         or(gt(aRef, literal(10)), gt(bRef, literal(1)), gt(aRef, literal(10))),
         "OR(>(?0.a, 10), >(?0.b, 1))");
@@ -1291,7 +1294,7 @@ class RexProgramTest extends RexProgramTestBase {
         "false");
 
     // range with no predicates;
-    // condition "a > 1 && a < 10 && a < 5" yields "a < 1 && a < 5"
+    // condition "a > 1 && a < 10 && a < 5" yields "a > 1 && a < 5"
     checkSimplifyFilter(
         and(gt(aRef, literal(1)), lt(aRef, literal(10)), lt(aRef, literal(5))),
         RelOptPredicateList.EMPTY,
@@ -1317,7 +1320,7 @@ class RexProgramTest extends RexProgramTestBase {
         "=(?0.a, 5)");
 
     // condition "a > 1 && a < 10 && a < 5"
-    // with pre-condition "b < 10 && a > 5"
+    // with pre-condition "b < 10 && a >= 1"
     // yields "a > 1 and a < 5"
     checkSimplifyFilter(
         and(gt(aRef, literal(1)), lt(aRef, literal(10)), lt(aRef, literal(5))),
@@ -1367,7 +1370,7 @@ class RexProgramTest extends RexProgramTestBase {
 
     // condition "a > 5 or b > 5"
     // with pre-condition "a <= 5 and b <= 5"
-    // should yield "false" but yields "a = 5 or b = 5"
+    // yields "false"
     checkSimplifyFilter(or(gt(aRef, literal(5)), gt(bRef, literal(5))),
         RelOptPredicateList.of(rexBuilder,
             ImmutableList.of(le(aRef, literal(5)), le(bRef, literal(5)))),
@@ -1679,7 +1682,7 @@ class RexProgramTest extends RexProgramTestBase {
             isNull(bRef)),
         "true");
 
-    // "b is null b > 1 or b <= 1" ==> "true"
+    // "b is null or b > 1 or b <= 1" ==> "true"
     checkSimplifyFilter(
         or(isNull(bRef),
             gt(bRef, literal(1)),
@@ -2113,8 +2116,8 @@ class RexProgramTest extends RexProgramTestBase {
             ImmutableList.of(cast(literal(100000), tSmallInt()), literal(2), nullInt));
     checkSimplifyUnchanged(rexBuilder.makeCall(SqlStdOperatorTable.SOME_GT, operand1, operand2));
 
-    // "NULL > SOME (CAST(ARRAY[100000,2,NULL]) AS SMALLINT ARRAY)"
-    // ==> "NULL > SOME (CAST(ARRAY[100000,2,NULL]) AS SMALLINT ARRAY)"
+    // "NULL > SOME (CAST(ARRAY[100000,2,NULL] AS SMALLINT ARRAY))"
+    // ==> "NULL > SOME (CAST(ARRAY[100000,2,NULL] AS SMALLINT ARRAY))"
     operand2 =
         cast(
             rexBuilder.makeCall(arrayType, SqlStdOperatorTable.ARRAY_VALUE_CONSTRUCTOR,
@@ -2152,11 +2155,11 @@ class RexProgramTest extends RexProgramTestBase {
     final RexNode condition2 = and(eq(aRef, array12), eq(aRef, array2Null));
     checkSimplifyFilter(condition2, "false");
 
-    // a = ARRAY[1,2] AND a = ARRAY[2,null]
+    // a = ARRAY[1,2] AND a = ARRAY[null,null]
     final RexNode condition3 = and(eq(aRef, array12), eq(aRef, arrayDoubleNull));
     checkSimplifyFilter(condition3, "false");
 
-    // a = ARRAY[2,null] AND a = ARRAY[2,null]
+    // a = ARRAY[null,null] AND a = ARRAY[null,null]
     final RexNode condition4 = and(eq(aRef, arrayDoubleNull), eq(aRef, arrayDoubleNull));
     checkSimplifyFilter(condition4, "=($0, ARRAY(null:INTEGER, null:INTEGER))");
 
@@ -2227,11 +2230,11 @@ class RexProgramTest extends RexProgramTestBase {
     final RexNode condition2 = and(eq(aRef, multiset12), eq(aRef, multiset2Null));
     checkSimplifyFilter(condition2, "false");
 
-    // a = MULTISET[1,2] AND a = MULTISET[2,null]
+    // a = MULTISET[1,2] AND a = MULTISET[null,null]
     final RexNode condition3 = and(eq(aRef, multiset12), eq(aRef, multisetDoubleNull));
     checkSimplifyFilter(condition3, "false");
 
-    // a = MULTISET[2,null] AND a = MULTISET[2,null]
+    // a = MULTISET[null,null] AND a = MULTISET[null,null]
     final RexNode condition4 = and(eq(aRef, multisetDoubleNull), eq(aRef, multisetDoubleNull));
     checkSimplifyFilter(condition4, "=($0, MULTISET(null:INTEGER, null:INTEGER))");
 
@@ -2409,7 +2412,7 @@ class RexProgramTest extends RexProgramTestBase {
     checkSimplify(expr2, simplified);
 
     // Identical to previous, except one "2.0" is "2":
-    //   a < 1.0 or (1.0 < a and a < 2.0) or 2.00 < a
+    //   a < 1.0 or (1.0 < a and a < 2.0) or 2 < a
     RexNode expr3 =
         or(lt(aRef, literal(new BigDecimal("1.0"))),
             and(lt(literal(new BigDecimal("1.0")), aRef),
@@ -2424,7 +2427,7 @@ class RexProgramTest extends RexProgramTestBase {
 
   @Test void testSimplifyRange9() {
     // Contiguous ranges can be merged:
-    //   a > 1 and <= 2 or a > 2.0 and a < 3
+    //   a > 1 and a <= 2 or a > 2.0 and a < 3
     // becomes
     //   a > 1 and a < 3
     final RexNode aRef = input(tInt(true), 0);
@@ -2451,14 +2454,21 @@ class RexProgramTest extends RexProgramTestBase {
     final RexNode x = input(tDouble(true), 0);
     final RexNode one = literal(1);
     final RexNode cent = literal(0.01d);
+    // x > 1 AND x > 0.01E0
     checkSimplifyUnchanged(and(gt(x, one), gt(x, cent)));
+    // x > 1 OR x <= 0.01E0
     checkSimplifyUnchanged(or(gt(x, one), le(x, cent)));
+    // x <> 1 AND x <> 0.01E0
     checkSimplifyUnchanged(and(ne(x, one), ne(x, cent)));
+    // x <> 1 OR x <> 0.01E0
     checkSimplifyUnchanged(or(ne(x, one), ne(x, cent)));
+    // x = 1 AND x > 0.01E0
     checkSimplifyUnchanged(and(eq(x, one), gt(x, cent)));
+    // x IN (1, 2) AND x > 0.01E0
     checkSimplifyUnchanged(and(in(x, one, literal(2)), gt(x, cent)));
 
-    // "x > 1" as a predicate does not decide "x > 0.01E0"
+    // "x > 1" as a predicate does not decide "x > 0.01E0".
+    // x > 0.01E0, with the predicate x > 1
     final RelOptPredicateList predicates =
         RelOptPredicateList.of(rexBuilder, ImmutableList.of(gt(x, one)));
     checkSimplifyFilter(gt(x, cent), predicates, ">($0, 0.01E0)");
@@ -2466,8 +2476,310 @@ class RexProgramTest extends RexProgramTestBase {
     // A DOUBLE literal can also hold a BigDecimal value
     final RexNode exactOne =
         rexBuilder.makeExactLiteral(BigDecimal.ONE, tDouble());
+    // CAST(1 AS DOUBLE) = 0.01E0
     checkSimplifyUnchanged(eq(exactOne, cent));
+    // CAST(1 AS DOUBLE) < 0.01E0
     checkSimplifyUnchanged(lt(exactOne, cent));
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8063">[CALCITE-8063]
+   * RexSimplify should not assume how the runtime treats special FP
+   * values</a>. Floating-point values do not have a total order: the runtime
+   * decides how NaN compares with every value, and how -0.0 compares with
+   * 0.0. So RexSimplify keeps the comparisons whose result depends on the
+   * runtime. */
+  @Test void testSimplifyKeepsSpecialFloatingPointComparisons() {
+    // Paranoid mode cannot enumerate the values of a DOUBLE
+    simplify = this.simplify.withParanoid(false);
+    final RexNode x = input(tDouble(true), 0);
+    final RexNode nan = literal(Double.NaN);
+    final RexNode zero = literal(0d);
+    final RexNode negZero = literal(-0d);
+    final RexNode one = literal(1d);
+
+    // SQL has no literal for NaN. In the comments of this test, NaN means
+    // CAST('NaN' AS DOUBLE).
+
+    // If x is NaN, "x = x" need not be TRUE, and "x <> x" need not be FALSE.
+    // x = x
+    checkSimplifyUnchanged(eq(x, x));
+    // x <> x
+    checkSimplifyUnchanged(ne(x, x));
+    // x <= x
+    checkSimplifyUnchanged(le(x, x));
+    // x < x
+    checkSimplifyUnchanged(lt(x, x));
+
+    // Comparisons of two literals.
+    // NaN = NaN
+    checkSimplifyUnchanged(eq(nan, nan));
+    // NaN > 1E0
+    checkSimplifyUnchanged(gt(nan, one));
+    // -0E0 = 0E0
+    checkSimplifyUnchanged(eq(negZero, zero));
+    // -0E0 < 0E0
+    checkSimplifyUnchanged(lt(negZero, zero));
+
+    // Comparisons of x with NaN, or with both -0.0 and 0.0.
+    // x < NaN OR x >= NaN
+    checkSimplifyUnchanged(or(lt(x, nan), ge(x, nan)));
+    // x = 0E0 AND x <> -0E0
+    checkSimplifyUnchanged(and(eq(x, zero), ne(x, negZero)));
+    // x = 0E0 AND x = -0E0
+    checkSimplifyUnchanged(and(eq(x, zero), eq(x, negZero)));
+    // x = -0E0 AND x < 0E0
+    checkSimplifyUnchanged(and(eq(x, negZero), lt(x, zero)));
+    // x <> 0E0 OR x <> -0E0
+    checkSimplifyUnchanged(or(ne(x, zero), ne(x, negZero)));
+    // x <> -0E0, with the predicate x = 0E0
+    final RelOptPredicateList predicates =
+        RelOptPredicateList.of(rexBuilder, ImmutableList.of(eq(x, zero)));
+    checkSimplifyFilter(ne(x, negZero), predicates, "<>($0, -0.0E0)");
+
+    // Comparisons of other literals do not depend on the runtime.
+    // 0E0 < 1E0
+    checkSimplify(lt(zero, one), "true");
+
+    // "x = y" is redundant only if x and y are equal to the same constant. The
+    // values of 1 (a BigDecimal) and 2.0E0 (a Double) cannot be compared, and
+    // the runtime decides whether -0.0 = 0.0, so "x = y" must stay.
+    final RexNode y = input(tDouble(true), 1);
+    final RexNode two = literal(2d);
+    final RexNode exactOne =
+        rexBuilder.makeExactLiteral(BigDecimal.ONE, tDouble());
+    // x = CAST(1 AS DOUBLE) AND y = 2E0 AND x = y
+    checkSimplifyUnchanged(and(eq(x, exactOne), eq(y, two), eq(x, y)));
+    // x = -0E0 AND y = 0E0 AND x = y
+    checkSimplifyUnchanged(and(eq(x, negZero), eq(y, zero), eq(x, y)));
+    // x = 1E0 AND y = 1E0 AND x = y
+    checkSimplifyFilter(and(eq(x, one), eq(y, one), eq(x, y)),
+        "AND(=($0, 1.0E0), =($1, 1.0E0))");
+    // x = 1E0 AND y = 2E0 AND x = y
+    checkSimplifyFilter(and(eq(x, one), eq(y, two), eq(x, y)), "false");
+
+    // If x is NaN, "NOT (x < y)" can be TRUE when "x >= y" is FALSE.
+    // NOT (x < y)
+    checkSimplifyUnchanged(not(lt(x, y)));
+    // NOT (x < x)
+    checkSimplifyUnchanged(not(lt(x, x)));
+    // NOT (NaN < 1E0)
+    checkSimplifyUnchanged(not(lt(nan, one)));
+    // NOT (x BETWEEN 1E0 AND 2E0)
+    checkSimplifyUnchanged(not(rexBuilder.makeBetween(x, one, two)));
+    // NOT (x >= 1E0 AND x <= 2E0)
+    checkSimplify(not(and(ge(x, one), le(x, two))),
+        "OR(NOT(>=($0, 1.0E0)), NOT(<=($0, 2.0E0)))");
+    // "<>" is the negation of "=" for all values, including NaN.
+    // NOT (x = y)
+    checkSimplify(not(eq(x, y)), "<>($0, $1)");
+    // NOT (x <> y)
+    checkSimplify(not(ne(x, y)), "=($0, $1)");
+    // NOT (x IN (1E0, 2E0)), where IN is a SEARCH
+    checkSimplify(not(rexBuilder.makeIn(x, ImmutableList.of(one, two))),
+        "SEARCH($0, Sarg[(-\u221e..1.0E0:DOUBLE), (1.0E0:DOUBLE..2.0E0:DOUBLE), "
+            + "(2.0E0:DOUBLE..+\u221e)]:DOUBLE)");
+
+    // If x is NaN, "x < 1" and "x >= 1" can both be FALSE, so these terms do
+    // not cover all the values of x, and "x < 1 OR x > 1" is not "x <> 1".
+    // x < 1E0 OR x >= 1E0
+    checkSimplifyUnchanged(or(lt(x, one), ge(x, one)));
+    // x < 1E0 OR x > 1E0
+    checkSimplifyUnchanged(or(lt(x, one), gt(x, one)));
+    // x > 0E0 AND x < 1E0
+    checkSimplifyUnchanged(and(gt(x, zero), lt(x, one)));
+
+    // For all values of x, including NaN, "x = 1" is TRUE or "x <> 1" is TRUE,
+    // but not both. So "=" and "<>" can be combined, but not with ranges.
+    // x = 1E0 OR x = 2E0
+    checkSimplify(or(eq(x, one), eq(x, two)),
+        "SEARCH($0, Sarg[1.0E0:DOUBLE, 2.0E0:DOUBLE]:DOUBLE)");
+    // NOT (x = 1E0 OR x = 2E0)
+    checkSimplify(not(or(eq(x, one), eq(x, two))),
+        "SEARCH($0, Sarg[(-\u221e..1.0E0:DOUBLE), (1.0E0:DOUBLE..2.0E0:DOUBLE), "
+            + "(2.0E0:DOUBLE..+\u221e)]:DOUBLE)");
+    // x = 1E0 OR x <> 1E0
+    checkSimplifyFilter(or(eq(x, one), ne(x, one)), "IS NOT NULL($0)");
+    // x = 1E0 OR x = 2E0 OR x < 0E0
+    checkSimplify(or(eq(x, one), eq(x, two), lt(x, zero)),
+        "OR(SEARCH($0, Sarg[1.0E0:DOUBLE, 2.0E0:DOUBLE]:DOUBLE), <($0, 0.0E0))");
+    // The value is UNKNOWN if x is NULL, and FALSE otherwise. For other types
+    // this is simplified to "x <> x", but that can be TRUE if x is NaN.
+    // x <> 1E0 AND x IS NULL
+    checkSimplify3(and(ne(x, one), isNull(x)),
+        "AND(null, IS NULL($0))", "false", "IS NULL($0)");
+
+    // -0.0 + 0 is 0.0, so "x + 0" is not "x".
+    // x + 0
+    checkSimplifyUnchanged(plus(x, literal(0)));
+    // 0 + x
+    checkSimplifyUnchanged(plus(literal(0), x));
+    // "x - 0" is "x" for all values, including -0.0 and NaN.
+    // x - 0
+    checkSimplify(sub(x, literal(0)), "$0");
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8063">[CALCITE-8063]
+   * RexSimplify should not assume how the runtime treats special FP
+   * values</a>. At runtime, a value of type ANY or VARIANT can be a DOUBLE, so
+   * it can be NaN. */
+  @Test void testSimplifyKeepsComparisonsOfDynamicTypes() {
+    // Paranoid mode cannot enumerate the values of these types
+    simplify = this.simplify.withParanoid(false);
+    final RexNode one = literal(1);
+    final RexNode two = literal(2);
+    for (SqlTypeName typeName
+        : ImmutableList.of(SqlTypeName.ANY, SqlTypeName.VARIANT)) {
+      final RelDataType type =
+          typeFactory.createTypeWithNullability(
+              typeFactory.createSqlType(typeName), true);
+      final RexNode v = input(type, 0);
+      final RexNode array = input(tArray(type), 0);
+      // v = v
+      checkSimplifyUnchanged(eq(v, v));
+      // v <> v
+      checkSimplifyUnchanged(ne(v, v));
+      // array = array
+      checkSimplifyUnchanged(eq(array, array));
+      // NOT (v < 1)
+      checkSimplifyUnchanged(not(lt(v, one)));
+      // v < 1 OR v >= 1
+      checkSimplifyUnchanged(or(lt(v, one), ge(v, one)));
+      // v < 1 OR v > 1
+      checkSimplifyUnchanged(or(lt(v, one), gt(v, one)));
+      // v = 1 OR v = 2
+      checkSimplify(or(eq(v, one), eq(v, two)), "SEARCH($0, Sarg[1, 2])");
+      // NOT (v = 1 OR v = 2)
+      checkSimplify(not(or(eq(v, one), eq(v, two))),
+          "SEARCH($0, Sarg[(-\u221e..1), (1..2), (2..+\u221e)])");
+    }
+  }
+
+  /** Creates an ARRAY constructor. */
+  private RexNode array(RelDataType type, RexNode... elements) {
+    return rexBuilder.makeCall(type,
+        SqlStdOperatorTable.ARRAY_VALUE_CONSTRUCTOR,
+        ImmutableList.copyOf(elements));
+  }
+
+  /** Creates a MULTISET constructor. */
+  private RexNode multiset(RelDataType type, RexNode... elements) {
+    return rexBuilder.makeCall(type, SqlStdOperatorTable.MULTISET_VALUE,
+        ImmutableList.copyOf(elements));
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8063">[CALCITE-8063]
+   * RexSimplify should not assume how the runtime treats special FP
+   * values</a>. Two constants that are different RexNodes can have the same
+   * value. For example, the runtime can treat -0.0 and 0.0 as equal, so a value
+   * can be equal to both, also if they are elements of an ARRAY. */
+  @Test void testSimplifyConstantsThatCanBeEqual() {
+    // Paranoid mode cannot enumerate the values of a DOUBLE
+    simplify = this.simplify.withParanoid(false);
+    final RexNode zero = literal(0d);
+    final RexNode negZero = literal(-0d);
+    final RexNode one = literal(1d);
+    final RexNode two = literal(2d);
+
+    // Comparisons of ROW and MULTISET literals. Their elements are RexLiterals,
+    // which compareTo cannot compare.
+    final RelDataType rowType =
+        typeFactory.builder().add("A", tDouble()).build();
+    final RelDataType intRowType =
+        typeFactory.builder().add("A", tInt()).build();
+    final RelDataType multisetType =
+        typeFactory.createMultisetType(tDouble(), -1);
+    final RexNode rowLiteral =
+        rexBuilder.makeLiteral(ImmutableList.of(one), rowType, false);
+    final RexNode multisetLiteral =
+        rexBuilder.makeLiteral(ImmutableList.of(one), multisetType, false);
+    final RexNode intRow1 =
+        rexBuilder.makeLiteral(ImmutableList.of(literal(1)), intRowType, false);
+    final RexNode intRow2 =
+        rexBuilder.makeLiteral(ImmutableList.of(literal(2)), intRowType, false);
+    // ROW(1E0) = ROW(1E0)
+    checkSimplifyUnchanged(eq(rowLiteral, rowLiteral));
+    // MULTISET[1E0] = MULTISET[1E0]
+    checkSimplifyUnchanged(eq(multisetLiteral, multisetLiteral));
+    // ROW(1) = ROW(2)
+    checkSimplifyUnchanged(eq(intRow1, intRow2));
+
+    // "a = c1 AND a = c2" is FALSE only if c1 and c2 are known to be different
+    final RelDataType arrayType = tArray(tDouble());
+    final RexNode a = input(arrayType, 0);
+    final RexNode m = input(multisetType, 0);
+    final RexNode r = input(intRowType, 0);
+    // a = ARRAY[0E0] AND a = ARRAY[-0E0]
+    checkSimplifyUnchanged(
+        and(eq(a, array(arrayType, zero)), eq(a, array(arrayType, negZero))));
+    // m = MULTISET[0E0, 1E0] AND m = MULTISET[1E0, -0E0]
+    checkSimplifyUnchanged(
+        and(eq(m, multiset(multisetType, zero, one)),
+            eq(m, multiset(multisetType, one, negZero))));
+    // a = ARRAY[0E0, 1E0] AND a = ARRAY[-0E0, 2E0]
+    checkSimplifyFilter(
+        and(eq(a, array(arrayType, zero, one)),
+            eq(a, array(arrayType, negZero, two))), "false");
+    // a = ARRAY[0E0] AND a = ARRAY[-0E0, 1E0]
+    checkSimplifyFilter(
+        and(eq(a, array(arrayType, zero)),
+            eq(a, array(arrayType, negZero, one))), "false");
+    // a = ARRAY[NULL, 0E0] AND a = ARRAY[NULL, -0E0]
+    checkSimplifyUnchanged(
+        and(eq(a, array(arrayType, nullDouble, zero)),
+            eq(a, array(arrayType, nullDouble, negZero))));
+    // The order of the elements of a multiset has no meaning, but the number of
+    // equal elements has.
+    // m = MULTISET[1E0, 1E0, 2E0] AND m = MULTISET[1E0, 2E0, 2E0]
+    checkSimplifyFilter(
+        and(eq(m, multiset(multisetType, one, one, two)),
+            eq(m, multiset(multisetType, one, two, two))), "false");
+    // m = MULTISET[1E0, NULL] AND m = MULTISET[NULL, 2E0]
+    checkSimplifyFilter(
+        and(eq(m, multiset(multisetType, one, nullDouble)),
+            eq(m, multiset(multisetType, nullDouble, two))), "false");
+    // m = MULTISET[1E0, NULL, 2E0] AND m = MULTISET[2E0, 1E0, NULL]
+    checkSimplifyUnchanged(
+        and(eq(m, multiset(multisetType, one, nullDouble, two)),
+            eq(m, multiset(multisetType, two, one, nullDouble))));
+    // Here each multiset is a literal and not a constructor call.
+    // m = MULTISET[1E0, 2E0] AND m = MULTISET[2E0, 1E0]
+    checkSimplifyUnchanged(
+        and(eq(m, rexBuilder.makeLiteral(ImmutableList.of(one, two), multisetType, false)),
+            eq(m, rexBuilder.makeLiteral(ImmutableList.of(two, one), multisetType, false))));
+    // r = ROW(1) AND r = ROW(2)
+    checkSimplifyFilter(and(eq(r, intRow1), eq(r, intRow2)), "false");
+    // It is not known whether the constants 1 + 1 and 2 are different.
+    // i = ARRAY[1 + 1] AND i = ARRAY[2]
+    final RelDataType intArrayType = tArray(tInt());
+    final RexNode i = input(intArrayType, 0);
+    checkSimplifyUnchanged(
+        and(eq(i, array(intArrayType, plus(literal(1), literal(1)))),
+            eq(i, array(intArrayType, literal(2)))));
+
+    // The condition of the first WHEN can be TRUE when the condition of the
+    // second WHEN is TRUE, so it must stay.
+    // CASE WHEN x = -0E0 THEN FALSE WHEN x = 0E0 THEN TRUE ELSE FALSE END
+    final RexNode x = input(tDouble(), 0);
+    checkSimplify(
+        case_(eq(x, negZero), falseLiteral, eq(x, zero), trueLiteral,
+            falseLiteral),
+        "AND(=($0, 0.0E0), <>($0, -0.0E0))");
+    // CASE WHEN x = 1E0 THEN FALSE WHEN x = 2E0 THEN TRUE ELSE FALSE END
+    checkSimplify(
+        case_(eq(x, one), falseLiteral, eq(x, two), trueLiteral, falseLiteral),
+        "=($0, 2.0E0)");
+    // An INTEGER 1 and a BIGINT 1 are different RexNodes with the same value.
+    // CASE WHEN y = 1 THEN FALSE WHEN y = CAST(1 AS BIGINT) THEN TRUE
+    //   ELSE FALSE END
+    final RexNode y = input(tBigInt(), 0);
+    final RexNode bigintOne = literal(BigDecimal.ONE, tBigInt());
+    checkSimplifyFilter(
+        case_(eq(y, literal(1)), falseLiteral, eq(y, bigintOne), trueLiteral,
+            falseLiteral),
+        "false");
   }
 
   /** Test case for
@@ -2777,9 +3089,9 @@ class RexProgramTest extends RexProgramTestBase {
     // =>
     // "=(CAST(?0.int0):INTEGER NOT NULL, 5)"
     checkSimplify(
-        and(ne(rexBuilder.makeCast(intType, intExpr, true, false), literal3),
-                    eq(rexBuilder.makeCast(intType, intExpr, true, false), literal5)),
-            "=(CAST(?0.int0):INTEGER NOT NULL, 5)");
+        and(eq(rexBuilder.makeCast(intType, intExpr, true, false), literal5),
+            ne(rexBuilder.makeCast(intType, intExpr, true, false), literal3)),
+        "=(CAST(?0.int0):INTEGER NOT NULL, 5)");
     // "AND(<>(CAST(?0.int0):INTEGER NOT NULL, 3), =(CAST(?0.int0):INTEGER NOT NULL, 5))"
     // =>
     // "=(CAST(?0.int0):INTEGER NOT NULL, 5)"
@@ -2865,7 +3177,7 @@ class RexProgramTest extends RexProgramTestBase {
   @Test void testSimplifyEqOrIsNullAndEqSame() {
     // (deptno = 10 OR deptno IS NULL) AND deptno = 10
     //   ==>
-    // false
+    // deptno = 10
     final RexNode e =
         and(
             or(eq(vInt(), literal(10)),
@@ -3016,7 +3328,7 @@ class RexProgramTest extends RexProgramTestBase {
         RexUnknownAs.UNKNOWN,
         "<(1, $0)");
 
-    // "(1 >= x) IS NOT TRUE" (if x is not nullable) => "1 >= x"
+    // "(1 < x) IS NOT TRUE" (if x is not nullable) => "1 >= x"
     checkSimplifyFilter(
         isNotTrue(lt(literal(1), xRef)),
         relOptPredicateList,
@@ -3665,8 +3977,8 @@ class RexProgramTest extends RexProgramTestBase {
     // "(A IS NOT NULL AND B) OR A IS NOT NULL"
     SqlOperator ndc = getNoDeterministicOperator();
     checkSimplifyUnchanged(
-            and(or(isNotNull(rexBuilder.makeCall(ndc)), gt(vInt(2), literal(2))),
-                    isNotNull(rexBuilder.makeCall(ndc))));
+        or(and(isNotNull(rexBuilder.makeCall(ndc)), gt(vInt(2), literal(2))),
+            isNotNull(rexBuilder.makeCall(ndc))));
   }
 
   private SqlOperator getDeterministicOperator() {
@@ -3705,9 +4017,9 @@ class RexProgramTest extends RexProgramTestBase {
     // ==>
     // "(cast A as smallint) IS NULL"
     checkSimplifyUnchanged(isNull(cast(vIntNotNull(), tSmallInt(false))));
-    // "(cast A as varbinary) IS NULL" when A is varchar and A is not null
+    // "(cast A as varbinary) IS NOT NULL" when A is varchar and A is not null
     // ==>
-    // "(cast A as varbinary) IS NULL"
+    // "(cast A as varbinary) IS NOT NULL"
     checkSimplifyUnchanged(isNotNull(cast(vVarcharNotNull(), tVarbinary(false))));
   }
 
@@ -3723,9 +4035,9 @@ class RexProgramTest extends RexProgramTestBase {
     // ==>
     // "(cast A as smallint) IS NULL"
     checkSimplifyUnchanged(isNull(cast(vInt(), tSmallInt(true))));
-    // "(cast A as varbinary) IS NULL" when A is varchar and A is nullable
+    // "(cast A as varbinary) IS NOT NULL" when A is varchar and A is nullable
     // ==>
-    // "(cast A as varbinary) IS NULL"
+    // "(cast A as varbinary) IS NOT NULL"
     checkSimplifyUnchanged(isNotNull(cast(vVarchar(), tVarbinary(true))));
   }
 
@@ -4589,7 +4901,7 @@ class RexProgramTest extends RexProgramTestBase {
         "false",
         "IS NULL(?0.int2)");
 
-    // "NOT(x = x AND NOT (y = y))"
+    // "NOT(x = x AND NOT (y >= y))"
     //   -> "OR(x <> x, y >= y)" (treating unknown as unknown)
     //   -> "y IS NOT NULL" (treating unknown as false)
     checkSimplify3(not(and(eq(vInt(1), vInt(1)), not(ge(vInt(2), vInt(2))))),
@@ -4647,7 +4959,7 @@ class RexProgramTest extends RexProgramTestBase {
         "IS NOT NULL(?0.int1)",
         "true");
 
-    // "NOT(x = x OR NOT (y = y))"
+    // "NOT(x = x OR NOT (y >= y))"
     //   -> "AND(x <> x, y >= y)" (treating unknown as unknown)
     //   -> "FALSE" (treating unknown as false)
     checkSimplify3(not(or(eq(vInt(1), vInt(1)), not(ge(vInt(2), vInt(2))))),
@@ -4899,11 +5211,13 @@ class RexProgramTest extends RexProgramTestBase {
         Sarg.of(RexUnknownAs.TRUE,
             ImmutableRangeSet.of(Range.singleton(false)).complement());
 
+    // (a BETWEEN 0 AND 100) IS NOT FALSE, where a is $0
     final RexNode inner = search(ref, Sarg.of(RexUnknownAs.UNKNOWN, zeroTo100));
     assertThat(RexUtil.expandSearch(rexBuilder, null, search(inner, notFalse)),
         hasRex("OR(IS NULL(AND(>=($0, 0), <=($0, 100))), "
             + "<>(AND(>=($0, 0), <=($0, 100)), false))"));
-    // A SEARCH nested two levels deep is expanded too
+    // A SEARCH nested two levels deep is expanded too.
+    // ((a BETWEEN 0 AND 100) IS NOT FALSE) IS NOT FALSE
     final RexNode twice = search(search(inner, notFalse), notFalse);
     final String twiceExpanded =
         RexUtil.expandSearch(rexBuilder, null, twice).toString();
@@ -4913,6 +5227,7 @@ class RexProgramTest extends RexProgramTestBase {
     // 'IS NOT NULL' guard even in a context that treats UNKNOWN as FALSE.
     // With $0 = NULL the inner SEARCH is FALSE, so the outer one is FALSE;
     // without the guard the inner one would be UNKNOWN, and the outer TRUE.
+    // (a IS NOT NULL AND a BETWEEN 0 AND 100) IS NOT FALSE
     final RexNode outer =
         search(search(ref, Sarg.of(RexUnknownAs.FALSE, zeroTo100)), notFalse);
     final RexNode expanded =
@@ -4938,7 +5253,9 @@ class RexProgramTest extends RexProgramTestBase {
             ImmutableRangeSet.of(Range.singleton(false)).complement());
     final RexNode inner =
         search(ref, Sarg.of(RexUnknownAs.FALSE, zeroTo100));
+    // (a IS NOT NULL AND a BETWEEN 0 AND 100) IS NOT FALSE, where a is $0
     final RexNode outer = search(inner, notFalse);
+    // (NOT (a IS NOT NULL AND a BETWEEN 0 AND 100)) IS NOT FALSE
     final RexNode notOperand =
         search(rexBuilder.makeCall(SqlStdOperatorTable.NOT, inner), notFalse);
     final List<Comparable> values =
@@ -5146,7 +5463,7 @@ class RexProgramTest extends RexProgramTestBase {
    * <a href="https://issues.apache.org/jira/browse/CALCITE-3192">[CALCITE-3192]
    * Simplify OR incorrectly weaks condition</a>. */
   @Test void testOrSimplificationNotWeakensCondition() {
-    // "1 < a or (a < 3 and b = 2)" can't be simplified if a is nullable.
+    // "1 < a or (a < 3 and b)" can't be simplified if a is nullable.
     checkSimplifyUnchanged(
         or(
             lt(literal(1), vInt()),

@@ -767,6 +767,14 @@ public class RexUtil {
       case FALSE:
         return rexBuilder.makeLiteral(false);
       case UNKNOWN:
+        if (RexSimplify.canContainApproximate(ref.getType())) {
+          // "UNKNOWN AND x IS NULL". "x <> x" is not correct for these types,
+          // because it can be TRUE if x is NaN.
+          return rexBuilder.makeCall(pos, SqlStdOperatorTable.AND,
+              rexBuilder.makeNullLiteral(
+                  rexBuilder.typeFactory.createSqlType(SqlTypeName.BOOLEAN)),
+              rexBuilder.makeCall(pos, SqlStdOperatorTable.IS_NULL, ref));
+        }
         // "CASE WHEN x IS NULL THEN UNKNOWN ELSE FALSE END", or "x <> x"
         return rexBuilder.makeCall(pos, SqlStdOperatorTable.NOT_EQUALS, ref, ref);
       }
@@ -2556,7 +2564,11 @@ public class RexUtil {
   public static RexNode andNot(final RexBuilder rexBuilder, RexNode e,
       Iterable<? extends RexNode> notTerms) {
     // If "e" is of the form "x = literal", remove all "x = otherLiteral"
-    // terms from notTerms.
+    // terms from notTerms. This is correct only if the literals are known to be
+    // different; then "x = literal" implies "NOT (x = otherLiteral)". Two
+    // literals that are different RexNodes can have the same value, for
+    // example an INTEGER 1 and a BIGINT 1. Also, the runtime can treat -0.0 and
+    // 0.0 as equal.
     switch (e.getKind()) {
     case EQUALS:
       final RexCall call = (RexCall) e;
@@ -2568,8 +2580,8 @@ public class RexUtil {
                 RexCall call2 = (RexCall) e2;
                 if (call2.getOperands().get(0).equals(call.getOperands().get(0))
                     && call2.getOperands().get(1) instanceof RexLiteral
-                    && !call.getOperands().get(1)
-                          .equals(call2.getOperands().get(1))) {
+                    && RexSimplify.constantsDiffer(call.getOperands().get(1),
+                        call2.getOperands().get(1))) {
                   return false;
                 }
                 break;
