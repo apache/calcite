@@ -32,6 +32,7 @@ import org.apache.calcite.rel.core.Join;
 import org.apache.calcite.rel.core.JoinRelType;
 import org.apache.calcite.rel.core.Project;
 import org.apache.calcite.rel.core.TableScan;
+import org.apache.calcite.rel.core.Values;
 import org.apache.calcite.rel.metadata.RelMetadataQuery;
 import org.apache.calcite.rel.type.RelDataType;
 import org.apache.calcite.rel.type.RelDataTypeField;
@@ -470,9 +471,16 @@ public abstract class MaterializedViewRule<C extends MaterializedViewRule.Config
               RexNode newPred =
                   simplify.simplifyUnknownAsFalse(viewCompensationPred);
               viewWithFilter = builder.push(view).filter(newPred).build();
-              // No need to do anything if it's a leaf node.
-              if (viewWithFilter.getInputs().isEmpty()) {
-                call.transformTo(viewWithFilter);
+              if (viewWithFilter instanceof Values
+                  && Values.isEmpty((Values) viewWithFilter)) {
+                // An always-false predicate becomes an empty Values. It cannot
+                // replace a global aggregate, which must return one row when
+                // its input is empty. Otherwise the query returns no rows.
+                if (node instanceof Aggregate && ((Aggregate) node).hasEmptyGroup()) {
+                  continue;
+                }
+                final RelNode replaced = topProject != null ? topProject : node;
+                call.transformTo(builder.values(replaced.getRowType()).build());
                 return;
               }
               // We add (and push) the filter to the view plan before triggering the rewriting.

@@ -452,7 +452,12 @@ public abstract class MaterializedViewAggregateRule<C extends MaterializedViewAg
         viewAggregate.getRowType().getFieldCount() - viewInputFieldCount;
     int viewAggregateTotalFieldCount =
         viewAggregate.getRowType().getFieldCount() + rollupNodes.size();
-    boolean forceRollup = false;
+    // Whether to aggregate the view again even when the query and
+    // the view have the same number of grouping columns.
+    // A compensation filter may remove the only row of a global
+    // aggregate view. Aggregating again ensures that the query
+    // returns one row even if the filter removes all rows.
+    boolean forceRollup = queryAggregate.hasEmptyGroup() && input instanceof Filter;
     Mapping aggregateMapping =
         Mappings.create(MappingType.FUNCTION,
             queryAggregate.getRowType().getFieldCount(),
