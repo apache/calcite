@@ -341,6 +341,11 @@ public abstract class RelDataTypeFactoryImpl implements RelDataTypeFactory {
     return createTypeWithNullability(createMapType(keyType, valueType), isNullable);
   }
 
+  /** Returns the type of the sum of a datetime and an interval.
+   *
+   * @deprecated Calcite no longer uses this method. Use
+   * {@link org.apache.calcite.sql.type.ReturnTypes#DATETIME_INTERVAL_SUM}. */
+  @Deprecated // to be removed before 2.0
   protected RelDataType leastRestrictiveIntervalDatetimeType(
       final RelDataType dateTimeType, final RelDataType type1) {
     assert SqlTypeUtil.isDatetime(dateTimeType);

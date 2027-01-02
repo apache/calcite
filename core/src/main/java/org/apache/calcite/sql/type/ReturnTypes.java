@@ -26,6 +26,7 @@ import org.apache.calcite.sql.ExplicitOperatorBinding;
 import org.apache.calcite.sql.SqlCall;
 import org.apache.calcite.sql.SqlCallBinding;
 import org.apache.calcite.sql.SqlCollation;
+import org.apache.calcite.sql.SqlIntervalQualifier;
 import org.apache.calcite.sql.SqlKind;
 import org.apache.calcite.sql.SqlNodeList;
 import org.apache.calcite.sql.SqlOperatorBinding;
@@ -1155,12 +1156,62 @@ public abstract class ReturnTypes {
       DECIMAL_SUM_NULLABLE.orElse(LEAST_RESTRICTIVE).andThen(SqlTypeTransforms.FORCE_NULLABLE);
 
   /**
+   * Type-inference strategy for the sum of a datetime and an interval, in
+   * either order, and for the difference of a datetime and an interval. The
+   * result type is the datetime type. If the interval has more fractional
+   * second digits than the datetime type, the result type has the fractional
+   * second precision of the interval. Returns null if the operands are not a
+   * datetime and an interval.
+   */
+  public static final SqlReturnTypeInference DATETIME_INTERVAL_SUM = opBinding -> {
+    if (opBinding.getOperandCount() != 2) {
+      return null;
+    }
+    final RelDataType type0 = opBinding.getOperandType(0);
+    final RelDataType type1 = opBinding.getOperandType(1);
+    final RelDataType datetimeType;
+    final RelDataType intervalType;
+    if (SqlTypeUtil.isDatetime(type0) && SqlTypeUtil.isInterval(type1)) {
+      datetimeType = type0;
+      intervalType = type1;
+    } else if (SqlTypeUtil.isInterval(type0) && SqlTypeUtil.isDatetime(type1)) {
+      datetimeType = type1;
+      intervalType = type0;
+    } else {
+      return null;
+    }
+    final RelDataTypeFactory typeFactory = opBinding.getTypeFactory();
+    final SqlTypeName typeName = datetimeType.getSqlTypeName();
+    final SqlIntervalQualifier qualifier =
+        requireNonNull(intervalType.getIntervalQualifier(), "intervalQualifier");
+    if (typeName.allowsPrec()
+        && !qualifier.useDefaultFractionalSecondPrecision()) {
+      final int precision =
+          qualifier.getFractionalSecondPrecision(typeFactory.getTypeSystem());
+      if (precision > datetimeType.getPrecision()) {
+        return typeFactory.createSqlType(typeName, precision);
+      }
+    }
+    return datetimeType;
+  };
+
+  /**
+   * Same as {@link #DATETIME_INTERVAL_SUM} but returns with nullability if any
+   * of the operands is nullable by using
+   * {@link org.apache.calcite.sql.type.SqlTypeTransforms#TO_NULLABLE}.
+   */
+  public static final SqlReturnTypeInference DATETIME_INTERVAL_SUM_NULLABLE =
+      DATETIME_INTERVAL_SUM.andThen(SqlTypeTransforms.TO_NULLABLE);
+
+  /**
    * Type-inference strategy whereby the result type of a call is
-   * {@link #DECIMAL_SUM_NULLABLE} with a fallback to {@link #LEAST_RESTRICTIVE}
+   * {@link #DECIMAL_SUM_NULLABLE} with a fallback to
+   * {@link #DATETIME_INTERVAL_SUM_NULLABLE} and {@link #LEAST_RESTRICTIVE}.
    * These rules are used for addition and subtraction.
    */
   public static final SqlReturnTypeInference NULLABLE_SUM =
-      new SqlReturnTypeInferenceChain(DECIMAL_SUM_NULLABLE, LEAST_RESTRICTIVE);
+      new SqlReturnTypeInferenceChain(DECIMAL_SUM_NULLABLE,
+          DATETIME_INTERVAL_SUM_NULLABLE, LEAST_RESTRICTIVE);
 
   public static final SqlReturnTypeInference DECIMAL_MOD = opBinding -> {
     RelDataTypeFactory typeFactory = opBinding.getTypeFactory();

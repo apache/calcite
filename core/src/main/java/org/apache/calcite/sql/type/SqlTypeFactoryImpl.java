@@ -315,6 +315,20 @@ public class SqlTypeFactoryImpl extends RelDataTypeFactoryImpl {
         : "use createSqlIntervalType() instead";
   }
 
+  /** Returns whether CAST can convert a value of each of the given types,
+   * other than NULL, to {@code type}. */
+  private static boolean canCastAllTo(List<RelDataType> types,
+      RelDataType type) {
+    for (RelDataType t : types) {
+      if (t.getSqlTypeName() != SqlTypeName.NULL
+          && !SqlTypeUtil.canCastFrom(type, t,
+              SqlTypeCoercionRule.instance())) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   @SuppressWarnings("deprecation") // [CALCITE-6598]
   private @Nullable RelDataType leastRestrictiveSqlType(List<RelDataType> types) {
     RelDataType resultType = null;
@@ -485,7 +499,8 @@ public class SqlTypeFactoryImpl extends RelDataTypeFactoryImpl {
           // interval + datetime = datetime
           if (types.size() > (i + 1)) {
             RelDataType type1 = types.get(i + 1);
-            if (SqlTypeUtil.isDatetime(type1)) {
+            if (SqlTypeUtil.isDatetime(type1)
+                && canCastAllTo(types, type1)) {
               resultType = type1;
               return createTypeWithNullability(resultType,
                   nullCount > 0 || nullableCount > 0);
@@ -563,17 +578,6 @@ public class SqlTypeFactoryImpl extends RelDataTypeFactoryImpl {
           return null;
         }
       } else if (SqlTypeUtil.isInterval(type)) {
-        // TODO: come up with a cleaner way to support
-        // interval + datetime = datetime
-        if (types.size() > (i + 1)) {
-          RelDataType type1 = types.get(i + 1);
-          if (SqlTypeUtil.isDatetime(type1)) {
-            resultType = leastRestrictiveIntervalDatetimeType(type1, type);
-            return createTypeWithNullability(resultType,
-                nullCount > 0 || nullableCount > 0);
-          }
-        }
-
         if (!type.equals(resultType)) {
           // TODO jvs 4-June-2005:  This shouldn't be necessary;
           // move logic into IntervalSqlType.combine
@@ -589,14 +593,11 @@ public class SqlTypeFactoryImpl extends RelDataTypeFactoryImpl {
         }
       } else if (SqlTypeUtil.isDatetime(type)) {
         // TODO: come up with a cleaner way to support
-        // datetime +/- interval (or integer) = datetime
+        // datetime +/- integer = datetime
         if (types.size() > (i + 1)) {
           RelDataType type1 = types.get(i + 1);
-          final boolean isInterval1 = SqlTypeUtil.isInterval(type1);
-          final boolean isInt1 = SqlTypeUtil.isIntType(type1);
-          if (isInterval1 || isInt1) {
-            resultType = leastRestrictiveIntervalDatetimeType(type, type1);
-            return createTypeWithNullability(resultType,
+          if (SqlTypeUtil.isIntType(type1) && canCastAllTo(types, type)) {
+            return createTypeWithNullability(type,
                 nullCount > 0 || nullableCount > 0);
           }
         }
