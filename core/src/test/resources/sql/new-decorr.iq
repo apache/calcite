@@ -211,12 +211,46 @@ SELECT TRUE IN (SELECT b FROM UNNEST(a) AS x1(b)) AS test FROM tb;
 
 !if (use_new_decorr) {
 EnumerableCalc(expr#0..1=[{inputs}], TEST=[$t1])
-  EnumerableConditionalCorrelate(correlation=[$cor0], joinType=[left_mark], requiredColumns=[{0}], condition=[$1])
+  EnumerableHashJoin(condition=[AND(IS NOT DISTINCT FROM($0, $2), $1)], joinType=[left_mark])
     EnumerableCollect(field=[x])
       EnumerableValues(tuples=[[{ true }, { null }]])
+    EnumerableCalc(expr#0..1=[{inputs}], A=[$t1], A0=[$t0])
+      EnumerableUncollect(passthrough=[{1}], collectionFields=[{0}])
+        EnumerableCalc(expr#0=[{inputs}], A=[$t0], A0=[$t0])
+          EnumerableAggregate(group=[{0}])
+            EnumerableCollect(field=[x])
+              EnumerableValues(tuples=[[{ true }, { null }]])
+!plan
+!}
+
+# As above, with an ARRAY sub-query in the IN sub-query. The new decorrelator
+# does not decorrelate the Collect of the ARRAY sub-query, so the plan keeps an
+# EnumerableConditionalCorrelate.
+# Result validated with PostgreSQL 14 and DuckDB 2.0.
+SELECT d.deptno,
+  10 IN (SELECT x FROM UNNEST(ARRAY(SELECT e.deptno FROM emp e WHERE e.deptno = d.deptno)) AS u(x)) AS test
+FROM dept d;
++--------+-------+
+| DEPTNO | TEST  |
++--------+-------+
+|     10 | true  |
+|     20 | false |
+|     30 | false |
+|     40 | false |
++--------+-------+
+(4 rows)
+
+!ok
+
+!if (use_new_decorr) {
+EnumerableConditionalCorrelate(correlation=[$cor0], joinType=[left_mark], requiredColumns=[{0}], condition=[=(10, $1)])
+  EnumerableCalc(expr#0..2=[{inputs}], DEPTNO=[$t0])
+    EnumerableTableScan(table=[[scott, DEPT]])
+  EnumerableCalc(expr#0=[{inputs}], expr#1=[CAST($t0):INTEGER], X=[$t1])
     EnumerableUncollect
-      EnumerableCalc(expr#0=[{inputs}], expr#1=[$cor0], expr#2=[$t1.A], A=[$t2])
-        EnumerableValues(tuples=[[{ 0 }]])
+      EnumerableCollect(field=[x])
+        EnumerableCalc(expr#0..7=[{inputs}], expr#8=[$cor0], expr#9=[$t8.DEPTNO], expr#10=[=($t7, $t9)], DEPTNO=[$t7], $condition=[$t10])
+          EnumerableTableScan(table=[[scott, EMP]])
 !plan
 !}
 
