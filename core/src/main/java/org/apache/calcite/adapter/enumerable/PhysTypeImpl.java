@@ -244,7 +244,7 @@ public class PhysTypeImpl implements PhysType {
       return this;
     }
     return new PhysTypeImpl(typeFactory,
-        typeFactory.createTypeWithNullability(rowType, true),
+        typeFactory.createTypeWithNullableFields(rowType),
         Primitive.box(javaRowClass), format);
   }
 

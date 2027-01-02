@@ -24,7 +24,9 @@ import org.apache.calcite.linq4j.tree.Expressions;
 import org.apache.calcite.rel.RelCollation;
 import org.apache.calcite.rel.RelCollations;
 import org.apache.calcite.rel.type.RelDataType;
+import org.apache.calcite.rel.type.RelDataTypeSystem;
 import org.apache.calcite.sql.type.SqlTypeName;
+import org.apache.calcite.test.ShallowNullableTypeFactory;
 import org.apache.calcite.util.BuiltInMethod;
 
 import com.google.common.collect.ImmutableList;
@@ -76,6 +78,28 @@ public final class PhysTypeTest {
     final RelDataType rowType = TYPE_FACTORY.builder().add("v", columnType).build();
     final PhysType physType = PhysTypeImpl.of(TYPE_FACTORY, rowType, format, false);
     assertThat(columnType.toString(), physType.comparer(), is(Expressions.call(expected.method)));
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8018">[CALCITE-8018]
+   * Add a method to the RelDataTypeFactory to return the null-padded version
+   * of a type</a>.
+   *
+   * <p>An enumerable join reads an input on its null-generating side with
+   * {@link PhysType#makeNullable(boolean)}. That input must get the type
+   * from {@link ShallowNullableTypeFactory#createTypeWithNullableFields},
+   * which keeps the fields inside a ROW NOT NULL. */
+  @Test void testMakeNullableUsesCreateTypeWithNullableFields() {
+    final JavaTypeFactory typeFactory =
+        new ShallowNullableTypeFactory(RelDataTypeSystem.DEFAULT);
+    final RelDataType integer = typeFactory.createSqlType(SqlTypeName.INTEGER);
+    final RelDataType row = typeFactory.builder().add("a", integer).build();
+    final RelDataType rowType =
+        typeFactory.builder().add("x", integer).add("r", row).build();
+    final PhysType physType =
+        PhysTypeImpl.of(typeFactory, rowType, JavaRowFormat.ARRAY, false);
+    assertThat(physType.makeNullable(true).getRowType().getFullTypeString(),
+        is("RecordType(INTEGER x, RecordType(INTEGER NOT NULL a) r) NOT NULL"));
   }
 
   /** Test case for

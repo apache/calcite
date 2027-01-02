@@ -17,6 +17,7 @@
 package org.apache.calcite.sql.validate;
 
 import org.apache.calcite.rel.type.RelDataType;
+import org.apache.calcite.rel.type.RelDataTypeFactory;
 import org.apache.calcite.rel.type.RelDataTypeField;
 import org.apache.calcite.rel.type.StructKind;
 import org.apache.calcite.sql.SqlCall;
@@ -364,8 +365,12 @@ public interface SqlValidatorScope {
     /** The row type of the found namespace, nullable if the lookup has
      * looked into outer joins. */
     public RelDataType rowType() {
-      return namespace.getValidator().getTypeFactory()
-          .createTypeWithNullability(namespace.getRowType(), nullable);
+      final RelDataTypeFactory typeFactory =
+          namespace.getValidator().getTypeFactory();
+      final RelDataType rowType = namespace.getRowType();
+      return nullable
+          ? typeFactory.createTypeWithNullableFields(rowType)
+          : typeFactory.createTypeWithNullability(rowType, false);
     }
   }
 }

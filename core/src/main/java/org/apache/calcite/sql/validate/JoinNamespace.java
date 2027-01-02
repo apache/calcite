@@ -49,14 +49,14 @@ class JoinNamespace extends AbstractNamespace {
     switch (join.getJoinType()) {
     case LEFT:
     case LEFT_ASOF:
-      rightType = typeFactory.createTypeWithNullability(rightType, true);
+      rightType = typeFactory.createTypeWithNullableFields(rightType);
       break;
     case RIGHT:
-      leftType = typeFactory.createTypeWithNullability(leftType, true);
+      leftType = typeFactory.createTypeWithNullableFields(leftType);
       break;
     case FULL:
-      leftType = typeFactory.createTypeWithNullability(leftType, true);
-      rightType = typeFactory.createTypeWithNullability(rightType, true);
+      leftType = typeFactory.createTypeWithNullableFields(leftType);
+      rightType = typeFactory.createTypeWithNullableFields(rightType);
       break;
     // LEFT SEMI JOIN and LEFT ANTI JOIN can only come from Babel.
     case LEFT_SEMI_JOIN:

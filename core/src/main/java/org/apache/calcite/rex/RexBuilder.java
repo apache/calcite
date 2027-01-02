@@ -1395,10 +1395,7 @@ public class RexBuilder {
       int offset,
       boolean nullable) {
     if (nullable && !type.isNullable()) {
-      type =
-          typeFactory.createTypeWithNullability(
-              type,
-              nullable);
+      type = typeFactory.createTypeWithNullableFields(type);
     }
     return new RexRangeRef(type, offset);
   }
