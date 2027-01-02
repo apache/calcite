@@ -97,6 +97,22 @@ class EnumerableStringComparisonTest {
         collation);
   }
 
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8059">[CALCITE-8059]
+   * Replace window functions with projections for singleton or empty frames</a>.
+   * Distinct strings can still be peers under the window's collation. */
+  @Test void testRangeCurrentRowWithPrimaryCollation() {
+    tester()
+        .withRel(b -> {
+          final RelDataType type = createVarcharSpecialCollation(b, SPECIAL_COLLATION_PRIMARY);
+          b.values(b.getTypeFactory().builder().add("k", type).build(), "a", "A");
+          return b.project(b.field("k"),
+              b.countStar("c").over().orderBy(b.field("k"))
+                  .rangeBetween(b.currentRow(), b.currentRow()).as("c")).build();
+        })
+        .returnsUnordered("k=a; c=2", "k=A; c=2");
+  }
+
   @Test void testSortStringDefault() {
     tester()
         .withRel(builder -> builder

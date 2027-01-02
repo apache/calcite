@@ -153,6 +153,7 @@ import static org.hamcrest.CoreMatchers.allOf;
 import static org.hamcrest.CoreMatchers.containsString;
 import static org.hamcrest.CoreMatchers.instanceOf;
 import static org.hamcrest.CoreMatchers.is;
+import static org.hamcrest.CoreMatchers.not;
 import static org.hamcrest.CoreMatchers.notNullValue;
 import static org.hamcrest.CoreMatchers.nullValue;
 import static org.hamcrest.MatcherAssert.assertThat;
@@ -1416,6 +1417,28 @@ public class RelBuilderTest {
         .toRex().getType().isNullable(), is(true));
     assertThat(over.exclude(RexWindowExclusion.EXCLUDE_TIES)
         .toRex().getType().isNullable(), is(false));
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8059">[CALCITE-8059]
+   * Replace window functions with projections for singleton or empty frames</a>.
+   * Tests nullable arguments on empty and current-row frames. */
+  @Test void testProjectOverNullableSum() {
+    CalciteAssert.that()
+        .withRel(b -> {
+          b.values(new String[]{"x"}, null, 5);
+          final RexNode x = b.field("x");
+          final RelBuilder.OverCall sum =
+              b.sum(x).over().rowsBetween(b.currentRow(), b.currentRow());
+          return b.project(sum.as("s"),
+              sum.exclude(RexWindowExclusion.EXCLUDE_CURRENT_ROW).as("e"),
+              b.aggregateCall(SqlStdOperatorTable.SUM0, x).over()
+                  .rowsBetween(b.currentRow(), b.currentRow()).as("z"),
+              b.avg(x).over().rowsBetween(b.currentRow(), b.currentRow()).as("a"))
+              .build();
+        })
+        .explainHookMatches(not(containsString("EnumerableWindow")))
+        .returnsUnordered("s=null; e=null; z=0; a=null", "s=5; e=null; z=5; a=5");
   }
 
   /** Tests that {@link RelBuilder.AggCall#over()} rejects an aggregate call

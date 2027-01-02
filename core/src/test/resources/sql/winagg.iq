@@ -126,6 +126,9 @@ from emp;
 
 # [CALCITE-6538] OVER (ROWS CURRENT ROW) should return a window with one row, not all rows
 # (RANGE CURRENT ROW returns all rows, and is already correct.)
+# Keep ROWS CURRENT ROW in EnumerableWindow so this test exercises both frames.
+!set planner-rules "-PROJECT_WINDOW_SIMPLIFY"
+
 select ename,
   sal,
   sum(sal) over (rows current row) as row_sum_sal,
@@ -142,6 +145,8 @@ where job = 'MANAGER';
 (3 rows)
 
 !ok
+
+!set planner-rules original
 
 # [CALCITE-5883] ROWS window aggregates ignore frames when there is no ORDER BY clause
 # Other windows with ROWS and no ORDER BY.
@@ -1196,6 +1201,9 @@ order by 1;
 
 !ok
 
+# Keep EXCLUDE TIES and EXCLUDE GROUP in EnumerableWindow for both tests.
+!set planner-rules "-PROJECT_WINDOW_SIMPLIFY"
+
 # [CALCITE-8051] EnumerableWindow can incorrectly reuse aggregate results with EXCLUDE
 # Verified on Postgres and DuckDB.
 select id, max(x) over w as m, count(x) over w as n,
@@ -1246,6 +1254,8 @@ G INTEGER(10)
 T INTEGER(10) NOT NULL
 A INTEGER(10) NOT NULL
 !type
+
+!set planner-rules original
 
 # [CALCITE-6442] Support FILTER clause with window functions
 # The following 4 tests are related to this issue.
@@ -2049,6 +2059,257 @@ from t;
 | 6 | 6 | 6 |   | 7 |
 +---+---+---+---+---+
 (1 row)
+
+!ok
+
+# [CALCITE-8059] Replace window functions with projections for singleton or empty frames
+# Without EnumerableWindow, these queries can run only if all window calls simplify.
+!set planner-rules "-EnumerableRules.ENUMERABLE_WINDOW_RULE"
+
+# Verified on Postgres and DuckDB.
+# Types checked in Calcite with PROJECT_WINDOW_SIMPLIFY disabled.
+select count(x) over w as n, count(*) over w as c, sum(x) over w as s
+from (values (1, cast(null as decimal(12, 2))), (1, 4)) as t(k, x)
+window w as (order by k rows current row);
++---+---+------+
+| N | C | S    |
++---+---+------+
+| 0 | 1 |      |
+| 1 | 1 | 4.00 |
++---+---+------+
+(2 rows)
+
+!ok
+N BIGINT(19) NOT NULL
+C BIGINT(19) NOT NULL
+S DECIMAL(19, 2)
+!type
+
+# An empty frame can yield NULL even for a NOT NULL argument.
+# Verified on Postgres and DuckDB.
+# Types checked in Calcite with PROJECT_WINDOW_SIMPLIFY disabled.
+select max(x) over w as m, count(*) over w as c, sum(x) over w as s
+from (values (1)) as t(x)
+window w as (rows current row exclude current row);
++---+---+---+
+| M | C | S |
++---+---+---+
+|   | 0 |   |
++---+---+---+
+(1 row)
+
+!ok
+M INTEGER(10)
+C BIGINT(19) NOT NULL
+S INTEGER(10)
+!type
+
+# Verified on Postgres and DuckDB.
+select count(*) over (order by id rows between 1 preceding and 2 preceding) as c,
+  sum(id) over (order by id rows between 2 following and 1 following) as s
+from (values (1), (2)) as t(id);
++---+---+
+| C | S |
++---+---+
+| 0 |   |
+| 0 |   |
++---+---+
+(2 rows)
+
+!ok
+
+# Verified on Postgres and DuckDB.
+# Types checked in the Calcite logical plan before applying the rule.
+select max(x) over (partition by id) as m,
+  row_number() over w as rn, rank() over w as r, dense_rank() over w as d,
+  percent_rank() over w as p, cume_dist() over w as c
+from (values (1, cast(null as integer)), (2, 4)) as t(id, x)
+window w as (partition by id order by x);
++---+----+---+---+-----+-----+
+| M | RN | R | D | P   | C   |
++---+----+---+---+-----+-----+
+| 4 |  1 | 1 | 1 | 0.0 | 1.0 |
+|   |  1 | 1 | 1 | 0.0 | 1.0 |
++---+----+---+---+-----+-----+
+(2 rows)
+
+!ok
+M INTEGER(10)
+RN BIGINT(19) NOT NULL
+R BIGINT(19) NOT NULL
+D BIGINT(19) NOT NULL
+P DOUBLE(15) NOT NULL
+C DOUBLE(15) NOT NULL
+!type
+
+# Verified on Postgres and DuckDB.
+# Types checked in Calcite with PROJECT_WINDOW_SIMPLIFY disabled.
+select nth_value(id, 1) over w as f, nth_value(x, 2) over w as s
+from (values (1, cast(null as integer)), (2, 4)) as t(id, x)
+window w as (order by id rows current row);
++---+---+
+| F | S |
++---+---+
+| 1 |   |
+| 2 |   |
++---+---+
+(2 rows)
+
+!ok
+F INTEGER(10) NOT NULL
+S INTEGER(10)
+!type
+
+# A single-row partition can still have an empty frame.
+# Verified on Postgres and DuckDB.
+select max(id) over (partition by id rows 1 preceding) as m,
+  max(id) over (partition by id rows between 1 preceding and 1 preceding) as p,
+  count(*) over (partition by id rows between 1 following and 2 following) as f,
+  count(*) over (partition by id rows 1 preceding exclude current row) as e
+from (values (1), (2)) as t(id);
++---+---+---+---+
+| M | P | F | E |
++---+---+---+---+
+| 1 |   | 0 | 0 |
+| 2 |   | 0 | 0 |
++---+---+---+---+
+(2 rows)
+
+!ok
+
+# Preserve the nullability inferred for a frame with zero offsets.
+# Verified on Postgres and DuckDB.
+# Types checked in Calcite with PROJECT_WINDOW_SIMPLIFY disabled.
+select first_value(id) over w as f, last_value(id) over w as l,
+  nth_value(id, 1) over w as n, max(1) over w as m
+from (values (1), (2)) as t(id)
+window w as (order by id rows between 0 preceding and 0 following);
++---+---+---+---+
+| F | L | N | M |
++---+---+---+---+
+| 1 | 1 | 1 | 1 |
+| 2 | 2 | 2 | 1 |
++---+---+---+---+
+(2 rows)
+
+!ok
+F INTEGER(10)
+L INTEGER(10)
+N INTEGER(10)
+M INTEGER(10)
+!type
+
+!set planner-rules original
+
+# EXCLUDE CURRENT ROW can leave other peers in a RANGE frame.
+# Verified on Postgres and DuckDB.
+select id, max(x) over (order by k range current row) as m,
+  min(x) over (order by k range current row exclude ties) as t,
+  count(*) over (order by k range current row exclude group) as g,
+  count(*) over (order by k range current row exclude current row) as c
+from (values (1, 7, cast(null as integer)), (2, 7, 4), (3, 8, 9)) as t(id, k, x)
+order by id;
++----+---+---+---+---+
+| ID | M | T | G | C |
++----+---+---+---+---+
+|  1 | 4 |   | 0 | 1 |
+|  2 | 4 | 4 | 0 | 1 |
+|  3 | 9 | 9 | 0 | 0 |
++----+---+---+---+---+
+(3 rows)
+
+!ok
+EnumerableSort(sort0=[$0], dir0=[ASC])
+  EnumerableCalc(expr#0..4=[{inputs}], expr#5=[0:BIGINT], ID=[$t0], M=[$t3], T=[$t2], G=[$t5], C=[$t4])
+    EnumerableWindow(window#0=[window(order by [1] range between CURRENT ROW and CURRENT ROW aggs [MAX($2)])], window#1=[window(order by [1] range between CURRENT ROW and CURRENT ROW EXCLUDE CURRENT ROW aggs [COUNT()])])
+      EnumerableValues(tuples=[[{ 1, 7, null }, { 2, 7, 4 }, { 3, 8, 9 }]])
+!plan
+
+# A singleton frame can contain a row other than the current row.
+# Verified on Postgres and DuckDB.
+select id,
+  max(id) over (order by id rows between 1 preceding and 1 preceding) as p,
+  sum(id) over (order by id rows unbounded preceding exclude current row) as s
+from (values (1), (2), (3)) as t(id)
+order by id;
++----+---+---+
+| ID | P | S |
++----+---+---+
+|  1 |   |   |
+|  2 | 1 | 1 |
+|  3 | 2 | 3 |
++----+---+---+
+(3 rows)
+
+!ok
+
+# EXCLUDE TIES keeps the current row only if it lies within the frame bounds.
+# Verified on Postgres and DuckDB.
+select id,
+  max(id) over (partition by k order by k range current row exclude ties) as m,
+  count(*) over (partition by k order by k range current row exclude group) as g,
+  count(*) over (partition by k rows between 1 preceding and 1 preceding exclude ties) as p,
+  count(*) over (partition by k rows between unbounded preceding
+    and unbounded following exclude current row) as c
+from (values (1, 7), (2, 7), (3, 8)) as t(id, k)
+order by id;
++----+---+---+---+---+
+| ID | M | G | P | C |
++----+---+---+---+---+
+|  1 | 1 | 0 | 0 | 1 |
+|  2 | 2 | 0 | 0 | 1 |
+|  3 | 3 | 0 | 0 | 0 |
++----+---+---+---+---+
+(3 rows)
+
+!ok
+EnumerableSort(sort0=[$0], dir0=[ASC])
+  EnumerableCalc(expr#0..2=[{inputs}], expr#3=[0:BIGINT], ID=[$t0], M=[$t0], G=[$t3], P=[$t3], C=[$t2])
+    EnumerableWindow(window#0=[window(partition {1} range between UNBOUNDED PRECEDING and UNBOUNDED FOLLOWING EXCLUDE CURRENT ROW aggs [COUNT()])])
+      EnumerableValues(tuples=[[{ 1, 7 }, { 2, 7 }, { 3, 8 }]])
+!plan
+
+# A singleton peer group does not imply a single-row partition.
+# Verified on Postgres and DuckDB.
+select p, k, max(k) over (partition by p order by k range current row) as m,
+  count(*) over (partition by p order by k range current row exclude current row) as c,
+  rank() over (partition by p order by k) as r
+from (values (1, 1), (1, 2), (2, 1)) as t(p, k)
+order by p, k;
++---+---+---+---+---+
+| P | K | M | C | R |
++---+---+---+---+---+
+| 1 | 1 | 1 | 0 | 1 |
+| 1 | 2 | 2 | 0 | 2 |
+| 2 | 1 | 1 | 0 | 1 |
++---+---+---+---+---+
+(3 rows)
+
+!ok
+EnumerableSort(sort0=[$0], sort1=[$1], dir0=[ASC], dir1=[ASC])
+  EnumerableCalc(expr#0..2=[{inputs}], expr#3=[0:BIGINT], proj#0..1=[{exprs}], M=[$t1], C=[$t3], R=[$t2])
+    EnumerableWindow(window#0=[window(partition {0} order by [1] aggs [RANK()])])
+      EnumerableValues(tuples=[[{ 1, 1 }, { 1, 2 }, { 2, 1 }]])
+!plan
+
+# With a NULL order key, a RANGE frame ending at 1 PRECEDING can include
+# the current row.
+# Verified on Postgres and DuckDB.
+select id, count(*) over (partition by k) as n,
+  count(*) over (order by k range current row) as c,
+  max(id) over (partition by id order by k range between 1 preceding and 1 preceding) as p,
+  count(*) over (partition by mod(id, 2)) as m,
+  count(*) over (order by mod(id, 2) range current row) as r
+from (values (1, cast(null as integer)), (2, null), (3, 3)) as t(id, k)
+order by id;
++----+---+---+---+---+---+
+| ID | N | C | P | M | R |
++----+---+---+---+---+---+
+|  1 | 2 | 2 | 1 | 2 | 2 |
+|  2 | 2 | 2 | 2 | 1 | 1 |
+|  3 | 1 | 1 |   | 2 | 2 |
++----+---+---+---+---+---+
+(3 rows)
 
 !ok
 

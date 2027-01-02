@@ -2029,7 +2029,7 @@ public class RexSimplify {
   *
   * <p>Checked arithmetic is unsafe too, because it throws on overflow
   */
-  static boolean isSafeExpression(RexNode r) {
+  public static boolean isSafeExpression(RexNode r) {
     return r.accept(SafeRexVisitor.INSTANCE);
   }
 

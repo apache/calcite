@@ -8329,6 +8329,109 @@ class RelOptRulesTest extends RelOptTestBase {
         is("[LogicalWindow] rejected"));
   }
 
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8059">[CALCITE-8059]
+   * Replace window functions with projections for singleton or empty frames</a>.
+   * Window calls in the same project can be simplified independently. */
+  @Test void testProjectWindowSimplify() {
+    final String sql = "select empno, sum(sal) over (rows current row) as s,\n"
+        + "  count(*) over (partition by deptno) as n\n"
+        + "from emp";
+    sql(sql).withRule(CoreRules.PROJECT_WINDOW_SIMPLIFY).check();
+  }
+
+  /** Replacing NTH_VALUE with NULL requires a nullable result type and
+   * a position that is always outside the frame. */
+  @Test void testProjectWindowSimplifyNthValueNullability() {
+    relFn(b -> {
+      b.values(new String[]{"id", "x"}, 1, null, 2, 5);
+      final RexNode id = b.field("id");
+      final RexNode nth =
+          b.getRexBuilder().makeOver(id.getType(), SqlStdOperatorTable.NTH_VALUE,
+              ImmutableList.of(id, b.literal(2)), ImmutableList.of(), ImmutableList.of(),
+              b.currentRow(), b.currentRow(), true, true, false, false, false);
+      final RelBuilder.OverCall second =
+          b.aggregateCall(SqlStdOperatorTable.NTH_VALUE, b.field("x"), b.literal(2)).over();
+      return b.project(b.alias(nth, "required"),
+          second.rowsBetween(b.currentRow(), b.currentRow()).as("nullable"),
+          second.orderBy(id).rowsBetween(b.currentRow(), b.unboundedFollowing())
+              .as("suffix")).build();
+    }).withRule(CoreRules.PROJECT_WINDOW_SIMPLIFY).check();
+  }
+
+  /** A user-defined aggregate can have the same kind as SUM. */
+  @Test void testProjectWindowSimplifyUserDefinedAggregate() {
+    final SqlAggFunction agg =
+        new SqlAggFunction("MY_SUM", null, SqlKind.SUM, ReturnTypes.ARG0, null,
+            OperandTypes.NUMERIC, SqlFunctionCategory.USER_DEFINED_FUNCTION,
+            false, false, Optionality.FORBIDDEN) { };
+    relFn(b -> b.scan("EMP")
+        .project(b.aggregateCall(agg, b.field("SAL")).over()
+            .rowsBetween(b.currentRow(), b.currentRow()).as("s"))
+        .build())
+        .withRule(CoreRules.PROJECT_WINDOW_SIMPLIFY).checkUnchanged();
+  }
+
+  /** Tests a nullable SUM after {@link CoreRules#PROJECT_OVER_SUM_TO_SUM0_RULE}. */
+  @Test void testProjectWindowSimplifyNullableSum() {
+    sql("select sum(mgr) over (rows current row) as s from emp")
+        .withPreRule(CoreRules.PROJECT_OVER_SUM_TO_SUM0_RULE)
+        .withRule(CoreRules.PROJECT_WINDOW_SIMPLIFY)
+        .check();
+  }
+
+  /** A non-nullable SUM or SUM0 needs a zero of its result type.
+   * Leave a nullable SUM0 unchanged. */
+  @Test void testProjectWindowSimplifySumTypes() {
+    relFn(b -> {
+      b.values(b.getTypeFactory().builder()
+          .add("x", SqlTypeName.DECIMAL, 12, 2).nullable(true)
+          .add("u", SqlTypeName.UINTEGER).nullable(true).build());
+      final RexNode x = b.field("x");
+      final RelDataType type = b.getTypeFactory().createSqlType(SqlTypeName.DECIMAL, 19, 2);
+      final RexNode sum =
+          b.getRexBuilder().makeOver(type, SqlStdOperatorTable.SUM, ImmutableList.of(x),
+              ImmutableList.of(), ImmutableList.of(), b.currentRow(), b.currentRow(),
+              true, true, false, false, false);
+      final RexNode sum0 =
+          b.getRexBuilder().makeOver(x.getType(), SqlStdOperatorTable.SUM0, ImmutableList.of(x),
+              ImmutableList.of(), ImmutableList.of(), b.currentRow(), b.currentRow(),
+              true, true, false, false, false);
+      return b.project(b.alias(sum, "s"), b.alias(sum0, "s0"),
+          b.aggregateCall(SqlStdOperatorTable.SUM0, b.field("u")).over()
+              .rowsBetween(b.currentRow(), b.currentRow()).as("u0")).build();
+    }).withRule(CoreRules.PROJECT_WINDOW_SIMPLIFY).check();
+  }
+
+  /** Floating-point addition can change the sign of zero on a single row. */
+  @Test void testProjectWindowSimplifyDouble() {
+    final String sql = "select min(x) over w, max(x) over w, sum(x) over w\n"
+        + "from (values (cast('-0.0' as double))) as t(x)\n"
+        + "window w as (rows current row)";
+    sql(sql).withRule(CoreRules.PROJECT_WINDOW_SIMPLIFY).check();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {
+      // Removing the window would skip an argument or a key.
+      "select count(1 / deptno) over (rows current row) from emp",
+      "select count(*) over (partition by rand() rows current row) from emp",
+      "select count(*) over (order by 1 / deptno rows current row) from emp",
+      // The window evaluates the division before CASE can skip it.
+      "select case when deptno <> 0 then max(sal / deptno) over (rows current row) end from emp",
+      // LEAD and a dynamic NTH_VALUE position in a single-row partition.
+      "select lead(sal) over w, nth_value(sal, deptno) over w"
+          + " from emp window w as (partition by empno order by deptno)"
+  })
+  void testProjectWindowSimplifyUnchanged(String sql) {
+    final RelNode rel = Fixtures.forSqlToRel().withSql(sql).toRel();
+    final HepPlanner planner =
+        new HepPlanner(HepProgram.builder()
+            .addRuleInstance(CoreRules.PROJECT_WINDOW_SIMPLIFY).build());
+    planner.setRoot(rel);
+    assertThat(RelOptUtil.toString(planner.findBestExp()), is(RelOptUtil.toString(rel)));
+  }
+
   @Test void testMeasureSort() {
     final String sql = "select deptno, c1\n"
         + "from (select deptno, job, count(*) + 1 as measure c1\n"

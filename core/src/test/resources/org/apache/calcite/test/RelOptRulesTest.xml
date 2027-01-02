@@ -14289,6 +14289,97 @@ LogicalProject(NAME=[$0], ADMIN=[$1])
 ]]>
     </Resource>
   </TestCase>
+  <TestCase name="testProjectWindowSimplify">
+    <Resource name="sql">
+      <![CDATA[select empno, sum(sal) over (rows current row) as s,
+  count(*) over (partition by deptno) as n
+from emp]]>
+    </Resource>
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalProject(EMPNO=[$0], S=[SUM($5) OVER (ROWS CURRENT ROW)], N=[COUNT() OVER (PARTITION BY $7)])
+  LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+    <Resource name="planAfter">
+      <![CDATA[
+LogicalProject(EMPNO=[$0], S=[$5], N=[COUNT() OVER (PARTITION BY $7)])
+  LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+  </TestCase>
+  <TestCase name="testProjectWindowSimplifyDouble">
+    <Resource name="sql">
+      <![CDATA[select min(x) over w, max(x) over w, sum(x) over w
+from (values (cast('-0.0' as double))) as t(x)
+window w as (rows current row)]]>
+    </Resource>
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalProject(EXPR$0=[MIN($0) OVER (ROWS CURRENT ROW)], EXPR$1=[MAX($0) OVER (ROWS CURRENT ROW)], EXPR$2=[SUM($0) OVER (ROWS CURRENT ROW)])
+  LogicalValues(tuples=[[{ -0.0E0 }]])
+]]>
+    </Resource>
+    <Resource name="planAfter">
+      <![CDATA[
+LogicalProject(EXPR$0=[$0], EXPR$1=[$0], EXPR$2=[SUM($0) OVER (ROWS CURRENT ROW)])
+  LogicalValues(tuples=[[{ -0.0E0 }]])
+]]>
+    </Resource>
+  </TestCase>
+  <TestCase name="testProjectWindowSimplifyNthValueNullability">
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalProject(required=[NTH_VALUE($0, 2) OVER (ROWS CURRENT ROW)], nullable=[NTH_VALUE($1, 2) OVER (ROWS CURRENT ROW)], suffix=[NTH_VALUE($1, 2) OVER (ORDER BY $0 ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)])
+  LogicalValues(tuples=[[{ 1, null }, { 2, 5 }]])
+]]>
+    </Resource>
+    <Resource name="planAfter">
+      <![CDATA[
+LogicalProject(required=[NTH_VALUE($0, 2) OVER (ROWS CURRENT ROW)], nullable=[null:INTEGER], suffix=[NTH_VALUE($1, 2) OVER (ORDER BY $0 ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)])
+  LogicalValues(tuples=[[{ 1, null }, { 2, 5 }]])
+]]>
+    </Resource>
+  </TestCase>
+  <TestCase name="testProjectWindowSimplifyNullableSum">
+    <Resource name="sql">
+      <![CDATA[select sum(mgr) over (rows current row) as s from emp]]>
+    </Resource>
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalProject(S=[CASE(>(COUNT($3) OVER (ROWS CURRENT ROW), 0), $SUM0($3) OVER (ROWS CURRENT ROW), null:INTEGER)])
+  LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+    <Resource name="planAfter">
+      <![CDATA[
+LogicalProject(S=[CASE(>(CASE(IS NOT NULL($3), 1:BIGINT, 0:BIGINT), 0), COALESCE($3, 0), null:INTEGER)])
+  LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+  </TestCase>
+  <TestCase name="testProjectWindowSimplifySumTypes">
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalProject(s=[SUM($0) OVER (ROWS CURRENT ROW)], s0=[$SUM0($0) OVER (ROWS CURRENT ROW)], u0=[$SUM0($1) OVER (ROWS CURRENT ROW)])
+  LogicalValues(tuples=[[]])
+]]>
+    </Resource>
+    <Resource name="planAfter">
+      <![CDATA[
+LogicalProject(s=[COALESCE($0, 0.00:DECIMAL(19, 2))], s0=[$SUM0($0) OVER (ROWS CURRENT ROW)], u0=[COALESCE($1, CAST(0):INTEGER UNSIGNED NOT NULL)])
+  LogicalValues(tuples=[[]])
+]]>
+    </Resource>
+  </TestCase>
+  <TestCase name="testProjectWindowSimplifyUserDefinedAggregate">
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalProject(s=[MY_SUM($5) OVER (ROWS CURRENT ROW)])
+  LogicalTableScan(table=[[scott, EMP]])
+]]>
+    </Resource>
+  </TestCase>
   <TestCase name="testProjectWindowTransposeRule">
     <Resource name="sql">
       <![CDATA[select count(empno) over(), deptno from emp]]>
