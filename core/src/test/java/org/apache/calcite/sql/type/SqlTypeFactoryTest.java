@@ -15,17 +15,23 @@
  * limitations under the License.
  */
 package org.apache.calcite.sql.type;
+import org.apache.calcite.avatica.util.TimeUnit;
 import org.apache.calcite.rel.type.RelDataType;
 import org.apache.calcite.rel.type.RelDataTypeFactory;
 import org.apache.calcite.rel.type.RelDataTypeField;
 import org.apache.calcite.rel.type.RelDataTypeFieldImpl;
 import org.apache.calcite.rel.type.RelDataTypeSystem;
+import org.apache.calcite.rel.type.RelDataTypeSystemImpl;
 import org.apache.calcite.rel.type.RelRecordType;
 import org.apache.calcite.rel.type.StructKind;
+import org.apache.calcite.sql.SqlIntervalQualifier;
+import org.apache.calcite.sql.dialect.MysqlSqlDialect;
+import org.apache.calcite.sql.parser.SqlParserPos;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
+import com.google.common.collect.Iterables;
 import com.google.common.collect.Lists;
 
 import org.junit.jupiter.api.Test;
@@ -41,6 +47,7 @@ import java.util.function.Function;
 import static org.hamcrest.CoreMatchers.instanceOf;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.CoreMatchers.notNullValue;
+import static org.hamcrest.CoreMatchers.sameInstance;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.hasToString;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -636,6 +643,178 @@ class SqlTypeFactoryTest {
     assertThat(ts != tsWithoutPrecision, is(true));
     assertThat(ts == tsWithPrecision0, is(true));
     assertThat(tsWithPrecision3 == tsWithPrecision8, is(true));
+  }
+
+  /** Type system in which each default and maximum is one more than in
+   * {@link RelDataTypeSystem#DEFAULT}. */
+  private static final RelDataTypeSystem PLUS_ONE_TYPE_SYSTEM =
+      new RelDataTypeSystemImpl() {
+        @Override public int getDefaultPrecision(SqlTypeName typeName) {
+          return RelDataTypeSystem.DEFAULT.getDefaultPrecision(typeName) + 1;
+        }
+
+        @Override public int getMaxPrecision(SqlTypeName typeName) {
+          return RelDataTypeSystem.DEFAULT.getMaxPrecision(typeName) + 1;
+        }
+
+        @Override public int getDefaultScale(SqlTypeName typeName) {
+          final int scale = RelDataTypeSystem.DEFAULT.getDefaultScale(typeName);
+          return scale == RelDataType.SCALE_NOT_SPECIFIED ? scale : scale + 1;
+        }
+      };
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-7742">[CALCITE-7742]
+   * Test framework has non-determinstic tests</a>.
+   *
+   * <p>All factories share one cache of types. A factory must not receive from
+   * the cache a type that has the precision of another type system. */
+  @Test void testPrecisionComesFromTypeSystemOfFactory() {
+    final RelDataTypeFactory factory0 =
+        new SqlTypeFactoryImpl(RelDataTypeSystem.DEFAULT);
+    final RelDataTypeFactory factory1 =
+        new SqlTypeFactoryImpl(PLUS_ONE_TYPE_SYSTEM);
+    for (SqlTypeName typeName
+        : Iterables.concat(SqlTypeName.BOOLEAN_TYPES, SqlTypeName.NUMERIC_TYPES,
+            SqlTypeName.STRING_TYPES, SqlTypeName.DATETIME_TYPES)) {
+      final int precision0 =
+          RelDataTypeSystem.DEFAULT.getDefaultPrecision(typeName);
+      checkPrecisionInEachFactory(factory0, factory1,
+          f -> f.createSqlType(typeName), precision0);
+      checkPrecisionInEachFactory(factory0, factory1,
+          f -> f.createSqlType(typeName, RelDataType.PRECISION_NOT_SPECIFIED),
+          precision0);
+    }
+    for (SqlTypeName typeName : SqlTypeName.INTERVAL_TYPES) {
+      final SqlIntervalQualifier qualifier =
+          new SqlIntervalQualifier(typeName.getStartUnit(),
+              typeName.getEndUnit(), SqlParserPos.ZERO);
+      checkPrecisionInEachFactory(factory0, factory1,
+          f -> f.createSqlIntervalType(qualifier),
+          RelDataTypeSystem.DEFAULT.getMaxPrecision(typeName));
+      assertThat(typeName.getName(),
+          factory1.createSqlIntervalType(qualifier).getScale(),
+          is(factory0.createSqlIntervalType(qualifier).getScale() + 1));
+    }
+  }
+
+  /** Creates a type in each factory, alone and inside other types, and checks
+   * that the precision is {@code precision0} in {@code factory0} and one more
+   * in {@code factory1}. */
+  private static void checkPrecisionInEachFactory(RelDataTypeFactory factory0,
+      RelDataTypeFactory factory1,
+      Function<RelDataTypeFactory, RelDataType> creator, int precision0) {
+    final RelDataType type0 = creator.apply(factory0);
+    final RelDataType type1 = creator.apply(factory1);
+    final String reason = type0.getSqlTypeName().getName();
+    assertThat(reason, type0.getPrecision(), is(precision0));
+    assertThat(reason, type1.getPrecision(), is(precision0 + 1));
+    assertNotEquals(type0, type1, reason);
+
+    // The nested types also differ, because their digests contain the
+    // digests of their components.
+    final RelDataType array0 = factory0.createArrayType(type0, -1);
+    final RelDataType array1 = factory1.createArrayType(type1, -1);
+    assertThat(reason, array0.getComponentType(), sameInstance(type0));
+    assertThat(reason, array1.getComponentType(), sameInstance(type1));
+    final RelDataType row0 =
+        factory0.createStructType(ImmutableList.of(type0), ImmutableList.of("f"));
+    final RelDataType row1 =
+        factory1.createStructType(ImmutableList.of(type1), ImmutableList.of("f"));
+    assertThat(reason, row0.getFieldList().get(0).getType(), sameInstance(type0));
+    assertThat(reason, row1.getFieldList().get(0).getType(), sameInstance(type1));
+  }
+
+  /** As {@link #testPrecisionComesFromTypeSystemOfFactory()}, for the MySQL
+   * type system, in which only {@code CHAR} has another default precision. */
+  @Test void testTypesSharedWithMysqlTypeSystem() {
+    final RelDataTypeFactory factory =
+        new SqlTypeFactoryImpl(RelDataTypeSystem.DEFAULT);
+    final RelDataTypeFactory mysqlFactory =
+        new SqlTypeFactoryImpl(MysqlSqlDialect.MYSQL_TYPE_SYSTEM);
+
+    final RelDataType charType =
+        factory.createSqlType(SqlTypeName.CHAR,
+            RelDataType.PRECISION_NOT_SPECIFIED);
+    final RelDataType mysqlCharType =
+        mysqlFactory.createSqlType(SqlTypeName.CHAR);
+    assertThat(charType, hasToString("CHAR"));
+    assertThat(charType.getFullTypeString(), is("CHAR NOT NULL"));
+    assertThat(charType.getPrecision(), is(1));
+    assertThat(mysqlCharType, hasToString("CHAR"));
+    assertThat(mysqlCharType.getFullTypeString(),
+        is("CHAR PRECISION -1 NOT NULL"));
+    assertThat(mysqlCharType.getPrecision(),
+        is(RelDataType.PRECISION_NOT_SPECIFIED));
+
+    // Types that are the same in both type systems are the same object;
+    // the planner compares types with "==".
+    assertThat(mysqlFactory.createSqlType(SqlTypeName.INTEGER),
+        sameInstance(factory.createSqlType(SqlTypeName.INTEGER)));
+    assertThat(mysqlFactory.createSqlType(SqlTypeName.TIMESTAMP),
+        sameInstance(factory.createSqlType(SqlTypeName.TIMESTAMP)));
+  }
+
+  /** The full type string shows a default precision only if it is not the
+   * standard one. The short type string never shows it. */
+  @Test void testFullTypeStringShowsNonStandardPrecision() {
+    final RelDataTypeFactory factory0 =
+        new SqlTypeFactoryImpl(RelDataTypeSystem.DEFAULT);
+    final RelDataTypeFactory factory1 =
+        new SqlTypeFactoryImpl(PLUS_ONE_TYPE_SYSTEM);
+    final RelDataType integer0 = factory0.createSqlType(SqlTypeName.INTEGER);
+    final RelDataType integer1 = factory1.createSqlType(SqlTypeName.INTEGER);
+    assertThat(integer0, hasToString("INTEGER"));
+    assertThat(integer0.getFullTypeString(), is("INTEGER NOT NULL"));
+    assertThat(integer1, hasToString("INTEGER"));
+    assertThat(integer1.getFullTypeString(),
+        is("INTEGER PRECISION 11 NOT NULL"));
+
+    final SqlIntervalQualifier day =
+        new SqlIntervalQualifier(TimeUnit.DAY, null, SqlParserPos.ZERO);
+    final RelDataType interval0 = factory0.createSqlIntervalType(day);
+    final RelDataType interval1 = factory1.createSqlIntervalType(day);
+    assertThat(interval0, hasToString("INTERVAL DAY"));
+    assertThat(interval0.getFullTypeString(), is("INTERVAL DAY NOT NULL"));
+    assertThat(interval1, hasToString("INTERVAL DAY"));
+    assertThat(interval1.getFullTypeString(),
+        is("INTERVAL DAY PRECISION 11 SCALE 7 NOT NULL"));
+  }
+
+  /** The common type of two intervals depends on the type system of the factory
+   * that computes it, also if another factory created the types in the cache. */
+  @Test void testLeastRestrictiveIntervalUsesTypeSystemOfFactory() {
+    final RelDataTypeFactory factory0 =
+        new SqlTypeFactoryImpl(RelDataTypeSystem.DEFAULT);
+    final RelDataTypeFactory factory1 =
+        new SqlTypeFactoryImpl(PLUS_ONE_TYPE_SYSTEM);
+    final SqlIntervalQualifier scale6 =
+        new SqlIntervalQualifier(TimeUnit.DAY, 5, TimeUnit.SECOND, 6,
+            SqlParserPos.ZERO);
+    final SqlIntervalQualifier defaultScale =
+        new SqlIntervalQualifier(TimeUnit.DAY, 5, TimeUnit.SECOND,
+            RelDataType.PRECISION_NOT_SPECIFIED, SqlParserPos.ZERO);
+
+    // Both factories use the type that factory0 created.
+    final RelDataType type0 = factory0.createSqlIntervalType(scale6);
+    final RelDataType type1 = factory1.createSqlIntervalType(scale6);
+    assertThat(type1, sameInstance(type0));
+
+    // In factory1 the default scale is 7, so SECOND can hold all SECOND(6) values.
+    final RelDataType defaultType1 = factory1.createSqlIntervalType(defaultScale);
+    assertThat(defaultType1.getScale(), is(7));
+    assertThat(factory1.leastRestrictive(ImmutableList.of(type1, defaultType1)),
+        is(defaultType1));
+    assertThat(factory1.leastRestrictive(ImmutableList.of(defaultType1, type1)),
+        is(defaultType1));
+
+    // In factory0 the default scale is 6, so the result has the explicit scale.
+    final RelDataType defaultType0 = factory0.createSqlIntervalType(defaultScale);
+    assertThat(defaultType0.getScale(), is(6));
+    assertThat(factory0.leastRestrictive(ImmutableList.of(type0, defaultType0)),
+        is(type0));
+    assertThat(factory0.leastRestrictive(ImmutableList.of(defaultType0, type0)),
+        is(type0));
   }
 
   /** Test that the {@code UNKNOWN} type is a {@link BasicSqlType} and remains

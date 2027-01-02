@@ -69,6 +69,18 @@ public class IntervalSqlType extends AbstractSqlType {
     intervalQualifier.unparse(writer, 0, 0);
     final String sql = writer.toString();
     sb.append(new SqlString(dialect, sql).getSql());
+    if (!withDetail) {
+      return;
+    }
+    // Default values come from the type system. Print those that are not the
+    // standard ones, so that they are part of the digest.
+    if (getPrecision() != intervalQualifier.getStartPrecision(RelDataTypeSystem.DEFAULT)) {
+      sb.append(" PRECISION ").append(getPrecision());
+    }
+    if (getScale()
+        != intervalQualifier.getFractionalSecondPrecision(RelDataTypeSystem.DEFAULT)) {
+      sb.append(" SCALE ").append(getScale());
+    }
   }
 
   @Override public SqlIntervalQualifier getIntervalQualifier() {
@@ -98,7 +110,7 @@ public class IntervalSqlType extends AbstractSqlType {
         this.intervalQualifier.getStartPrecisionPreservingDefault();
     final int fracPrec =
         SqlIntervalQualifier.combineFractionalSecondPrecisionPreservingDefault(
-            typeSystem,
+            typeFactory.getTypeSystem(),
             this.intervalQualifier,
             that.intervalQualifier);
 
