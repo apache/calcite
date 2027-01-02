@@ -46,7 +46,12 @@ import static java.util.Objects.requireNonNull;
 
 /**
  * DataContext for evaluating a RexExpression.
+ *
+ * @deprecated Calcite no longer uses this class. To prove that one condition
+ * implies another, use
+ * {@link org.apache.calcite.rex.RexSimplify#definitelyImplies(RexNode, RexNode)}.
  */
+@Deprecated // to be removed before 2.0
 public class VisitorDataContext implements DataContext {
   private static final CalciteLogger LOGGER =
       new CalciteLogger(LoggerFactory.getLogger(VisitorDataContext.class.getName()));

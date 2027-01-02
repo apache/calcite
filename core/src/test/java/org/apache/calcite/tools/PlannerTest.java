@@ -90,6 +90,7 @@ import org.apache.calcite.sql2rel.SqlToRelConverter;
 import org.apache.calcite.sql2rel.StandardConvertletTable;
 import org.apache.calcite.test.CalciteAssert;
 import org.apache.calcite.test.RelBuilderTest;
+import org.apache.calcite.test.schemata.hr.HrSchema;
 import org.apache.calcite.test.schemata.tpch.TpchSchema;
 import org.apache.calcite.util.Optionality;
 import org.apache.calcite.util.Smalls;
@@ -183,6 +184,27 @@ class PlannerTest {
         "LogicalSort(sort0=[$1], dir0=[ASC], offset=[10])\n"
         + "  LogicalProject(empid=[$0], deptno=[$1], name=[$2], salary=[$3], commission=[$4])\n"
         + "    LogicalTableScan(table=[[hr, emps]])\n");
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8042">[CALCITE-8042]
+   * RexImplicationChecker infers bounds from comparisons that need not
+   * hold</a>. Converting a comparison to relational algebra works when type
+   * coercion is disabled. */
+  @Test void testComparisonWithoutTypeCoercion() throws Exception {
+    final SchemaPlus hr = Frameworks.createRootSchema(true)
+        .add("hr", new ReflectiveSchema(new HrSchema()));
+    final FrameworkConfig config = Frameworks.newConfigBuilder()
+        .defaultSchema(hr)
+        .sqlValidatorConfig(
+            SqlValidator.Config.DEFAULT.withTypeCoercionEnabled(false))
+        .build();
+
+    try (Planner planner = Frameworks.getPlanner(config)) {
+      final String sql =
+          "select * from \"emps\" where \"salary\" < 11500.0000001";
+      planner.rel(planner.validate(planner.parse(sql)));
+    }
   }
 
   private String toString(RelNode rel) {

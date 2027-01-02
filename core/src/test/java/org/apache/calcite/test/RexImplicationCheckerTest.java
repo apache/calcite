@@ -16,7 +16,6 @@
  */
 package org.apache.calcite.test;
 import org.apache.calcite.avatica.util.TimeUnitRange;
-import org.apache.calcite.plan.RexImplicationChecker;
 import org.apache.calcite.rel.type.RelDataType;
 import org.apache.calcite.rex.RexCall;
 import org.apache.calcite.rex.RexInputRef;
@@ -37,6 +36,8 @@ import com.google.common.collect.ImmutableList;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+
 import static org.apache.calcite.test.RexImplicationCheckerFixtures.Fixture;
 
 import static org.hamcrest.CoreMatchers.is;
@@ -44,7 +45,7 @@ import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.hasToString;
 
 /**
- * Unit tests for {@link RexImplicationChecker}.
+ * Unit tests for {@link RexSimplify#definitelyImplies}.
  */
 public class RexImplicationCheckerTest {
   //~ Instance fields --------------------------------------------------------
@@ -67,7 +68,8 @@ public class RexImplicationCheckerTest {
     f.checkImplies(iGe30, iGt10);
     f.checkImplies(iEq30, iGt10);
     f.checkNotImplies(iGt10, iEq30);
-    f.checkNotImplies(iGt10, iNe10);
+    // i > 10 excludes 10; i >= 10 does not
+    f.checkImplies(iGt10, iNe10);
     f.checkNotImplies(iGe10, iNe10);
     // identity
     f.checkImplies(iGt10, iGt10);
@@ -90,7 +92,8 @@ public class RexImplicationCheckerTest {
     f.checkImplies(iEq10, iLt30);
     f.checkNotImplies(iLt30, iEq10);
     f.checkNotImplies(iLt10, iEq10);
-    f.checkNotImplies(iLt10, iNe10);
+    // i < 10 excludes 10; i <= 10 does not
+    f.checkImplies(iLt10, iNe10);
     f.checkNotImplies(iLe10, iNe10);
     // identity
     f.checkImplies(iLt10, iLt10);
@@ -155,6 +158,58 @@ public class RexImplicationCheckerTest {
     f.checkNotImplies(f.not(iGt10AndLt30), iLe10);
   }
 
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8042">[CALCITE-8042]
+   * RexImplicationChecker infers bounds from comparisons that need not
+   * hold</a>. */
+  @Test void testComparisonInsideCase() {
+    final Fixture f = new Fixture();
+    final RexNode iGt5 = f.gt(f.i, f.literal(5));
+    final RexNode iGt10 = f.gt(f.i, f.literal(10));
+    // "CASE WHEN i > 20 THEN 0 ELSE 1 END = 1" is TRUE for i = 5 and
+    // FALSE for i = 30, so "i > 20" is not a bound of it
+    final RexNode caseEq1 =
+        f.eq(
+            f.rexBuilder.makeCall(SqlStdOperatorTable.CASE,
+                f.gt(f.i, f.literal(20)), f.literal(0), f.literal(1)),
+            f.literal(1));
+    // i = 30 satisfies "i > 10" and not the CASE predicate
+    f.checkNotImplies(iGt10, caseEq1);
+    // i = 5 satisfies the CASE predicate and not "i > 10"
+    f.checkNotImplies(caseEq1, iGt10);
+    // "i > 10" is a conjunct, so it holds
+    f.checkImplies(f.and(iGt10, caseEq1), iGt5);
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8042">[CALCITE-8042]
+   * RexImplicationChecker infers bounds from comparisons that need not
+   * hold</a>. A comparison tested by a boolean operator is a bound. */
+  @Test void testComparisonUnderBooleanTest() {
+    final Fixture f = new Fixture();
+    final RexNode iGt5 = f.gt(f.i, f.literal(5));
+    final RexNode iGt10 = f.gt(f.i, f.literal(10));
+    final RexNode iLt15 = f.lt(f.i, f.literal(15));
+    final RexNode trueLiteral = f.rexBuilder.makeLiteral(true);
+    final RexNode falseLiteral = f.rexBuilder.makeLiteral(false);
+
+    // Each of these is TRUE only when "i > 10" is TRUE
+    f.checkImplies(f.eq(iGt10, trueLiteral), iGt5);
+    f.checkImplies(
+        f.rexBuilder.makeCall(SqlStdOperatorTable.IS_TRUE, iGt10), iGt5);
+
+    // Each of these is TRUE only when "i <= 10" is TRUE; i = 0 satisfies
+    // them and not "i > 5"
+    final List<RexNode> iLe10Forms =
+        ImmutableList.of(f.eq(falseLiteral, iGt10),
+            f.rexBuilder.makeCall(SqlStdOperatorTable.IS_FALSE, iGt10),
+            f.not(iGt10));
+    for (RexNode iLe10 : iLe10Forms) {
+      f.checkImplies(iLe10, iLt15);
+      f.checkNotImplies(iLe10, iGt5);
+    }
+  }
+
   // Simple Tests for DataTypes
   @Test void testSimpleDec() {
     final Fixture f = new Fixture();
@@ -213,15 +268,13 @@ public class RexImplicationCheckerTest {
     final Fixture f = new Fixture();
     final RelDataType rowType = f.typeFactory.builder()
         .add("c", SqlTypeName.CHAR, 3).nullable(true).build();
-    final RexImplicationChecker checker =
-        new RexImplicationChecker(f.rexBuilder, f.executor, rowType);
     final RexNode c = RexInputRef.of(0, rowType);
     final RexNode abc = f.charLiteral("abc");
     final RexNode leAaa = f.le(c, f.charLiteral("aaa"));
     final RexNode leAbc = f.le(c, abc);
-    assertThat(checker.implies(leAbc, leAaa), is(false));
-    assertThat(checker.implies(leAaa, leAbc), is(true));
-    assertThat(checker.implies(f.eq(c, abc), f.ne(c, abc)), is(false));
+    f.checkNotImplies(leAbc, leAaa);
+    f.checkImplies(leAaa, leAbc);
+    f.checkNotImplies(f.eq(c, abc), f.ne(c, abc));
   }
 
   @Test void testSimpleString() {

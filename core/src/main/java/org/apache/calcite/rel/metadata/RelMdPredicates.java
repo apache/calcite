@@ -20,7 +20,6 @@ import org.apache.calcite.linq4j.Ord;
 import org.apache.calcite.plan.RelOptCluster;
 import org.apache.calcite.plan.RelOptPredicateList;
 import org.apache.calcite.plan.RelOptUtil;
-import org.apache.calcite.plan.RexImplicationChecker;
 import org.apache.calcite.plan.Strong;
 import org.apache.calcite.plan.volcano.RelSubset;
 import org.apache.calcite.rel.RelNode;
@@ -497,8 +496,8 @@ public class RelMdPredicates
     final RexExecutor executor =
         Util.first(intersect.getCluster().getPlanner().getExecutor(), RexUtil.EXECUTOR);
 
-    final RexImplicationChecker rexImplicationChecker =
-        new RexImplicationChecker(rexBuilder, executor, intersect.getRowType());
+    final RexSimplify simplify =
+        new RexSimplify(rexBuilder, RelOptPredicateList.EMPTY, executor);
 
     Set<RexNode> finalPredicates = new HashSet<>();
 
@@ -510,14 +509,14 @@ public class RelMdPredicates
 
       for (RexNode pred : info.pulledUpPredicates) {
         if (finalPredicates.stream().anyMatch(
-            finalPred -> rexImplicationChecker.implies(finalPred, pred))) {
+            finalPred -> simplify.definitelyImplies(finalPred, pred))) {
           // There's already a stricter predicate in finalPredicates,
           // thus no need to count this one.
           continue;
         }
         // Remove looser predicate and add this one into finalPredicates
         finalPredicates = finalPredicates.stream()
-            .filter(finalPred -> !rexImplicationChecker.implies(pred, finalPred))
+            .filter(finalPred -> !simplify.definitelyImplies(pred, finalPred))
             .collect(Collectors.toSet());
         finalPredicates.add(pred);
       }

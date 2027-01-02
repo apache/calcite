@@ -29,6 +29,5 @@
     </Root>
 
     <logger name="hsqldb.db" level="WARN"/>
-    <logger name="org.apache.calcite.plan.RexImplicationChecker" level="ERROR"/>
   </Loggers>
 </Configuration>

@@ -72,7 +72,6 @@ import org.apache.calcite.rex.RexBuilder;
 import org.apache.calcite.rex.RexCall;
 import org.apache.calcite.rex.RexCorrelVariable;
 import org.apache.calcite.rex.RexExecutor;
-import org.apache.calcite.rex.RexExecutorImpl;
 import org.apache.calcite.rex.RexFieldAccess;
 import org.apache.calcite.rex.RexInputRef;
 import org.apache.calcite.rex.RexLiteral;
@@ -81,6 +80,7 @@ import org.apache.calcite.rex.RexNode;
 import org.apache.calcite.rex.RexOver;
 import org.apache.calcite.rex.RexProgram;
 import org.apache.calcite.rex.RexShuttle;
+import org.apache.calcite.rex.RexSimplify;
 import org.apache.calcite.rex.RexSqlStandardConvertletTable;
 import org.apache.calcite.rex.RexSubQuery;
 import org.apache.calcite.rex.RexToSqlNodeConverter;
@@ -4342,9 +4342,7 @@ public abstract class RelOptUtil {
    * also deduced predicates.
    *
    * <p>The method is cautious: It may sometimes return {@code true} when the
-   * actual answer is {@code false}. In particular, it does this when there
-   * is no executor, or the executor is not a sub-class of
-   * {@link RexExecutorImpl}.
+   * actual answer is {@code false}.
    */
   private static boolean containsNullableFields(RelNode r) {
     final RexBuilder rexBuilder = r.getCluster().getRexBuilder();
@@ -4368,14 +4366,10 @@ public abstract class RelOptUtil {
       // declared NULL are really NOT NULL.
       return true;
     }
-    final RexExecutor executor = r.getCluster().getPlanner().getExecutor();
-    if (!(executor instanceof RexExecutorImpl)) {
-      // Cannot proceed without an executor.
-      return true;
-    }
-    final RexImplicationChecker checker =
-        new RexImplicationChecker(rexBuilder, executor,
-            rowType);
+    final RexExecutor executor =
+        Util.first(r.getCluster().getPlanner().getExecutor(), RexUtil.EXECUTOR);
+    final RexSimplify simplify =
+        new RexSimplify(rexBuilder, RelOptPredicateList.EMPTY, executor);
     final RexNode first =
         RexUtil.composeConjunction(rexBuilder, predicates.pulledUpPredicates);
     final RexNode second = RexUtil.composeConjunction(rexBuilder, list);
@@ -4385,7 +4379,7 @@ public abstract class RelOptUtil {
     // and second: "mgr IS NOT NULL"
     // and ask whether first implies second.
     // It does, so we have no nullable columns.
-    return !checker.implies(first, second);
+    return !simplify.definitelyImplies(first, second);
   }
 
   //~ Inner Classes ----------------------------------------------------------

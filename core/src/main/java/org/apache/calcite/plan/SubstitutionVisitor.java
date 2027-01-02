@@ -1172,8 +1172,7 @@ public class SubstitutionVisitor {
             // Compensate the residual filtering condition.
             compenCond = shuttle.apply(splitted);
           }
-        } else if (implies(
-            call.getCluster(), queryCond, targetCond, query.getInput().rowType)) {
+        } else if (call.getSimplify().definitelyImplies(queryCond, targetCond)) {
           // Fail to split filtering condition, but implies that target contains
           // all lines of query, thus just set compensating filtering condition
           // as the filtering condition of query.
@@ -1824,16 +1823,6 @@ public class SubstitutionVisitor {
     };
   }
 
-  /** Check if condition cond0 implies cond1. */
-  private static boolean implies(
-      RelOptCluster cluster, RexNode cond0, RexNode cond1, RelDataType rowType) {
-    RexExecutor rexImpl =
-        Util.first(cluster.getPlanner().getExecutor(), RexUtil.EXECUTOR);
-    RexImplicationChecker rexImplicationChecker =
-        new RexImplicationChecker(cluster.getRexBuilder(), rexImpl, rowType);
-    return rexImplicationChecker.implies(cond0, cond1);
-  }
-
   /** Check if join condition only references RexInputRef. */
   private static boolean referenceByMapping(
       RexNode joinCondition, List<RexNode>... projectsOfInputs) {
@@ -2151,8 +2140,8 @@ public class SubstitutionVisitor {
       return false;
     }
 
-    return implies(rel0.cluster, ((MutableFilter) rel0).condition,
-        ((MutableFilter) rel).condition, rel.rowType);
+    return simplify.definitelyImplies(((MutableFilter) rel0).condition,
+        ((MutableFilter) rel).condition);
   }
 
   /** Returns whether two relational expressions have the same row-type. */
