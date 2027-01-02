@@ -25,6 +25,7 @@ import org.apache.calcite.plan.hep.HepPlanner;
 import org.apache.calcite.plan.hep.HepProgram;
 import org.apache.calcite.plan.hep.HepProgramBuilder;
 import org.apache.calcite.rel.RelNode;
+import org.apache.calcite.rel.rules.CoreRules;
 import org.apache.calcite.rel.rules.materialize.MaterializedViewOnlyAggregateRule;
 import org.apache.calcite.rel.rules.materialize.MaterializedViewOnlyFilterRule;
 import org.apache.calcite.rel.rules.materialize.MaterializedViewRules;
@@ -46,19 +47,31 @@ import java.util.List;
  * plan.
  */
 class MaterializedViewRelOptRulesTest {
-  static final MaterializedViewTester TESTER =
-      new MaterializedViewTester() {
-        @Override protected List<RelNode> optimize(RelNode queryRel,
-            List<RelOptMaterialization> materializationList) {
-          RelOptPlanner planner = queryRel.getCluster().getPlanner();
-          RelTraitSet traitSet = queryRel.getCluster().traitSet()
-              .replace(EnumerableConvention.INSTANCE);
-          RelOptUtil.registerDefaultRules(planner, true, false);
-          return ImmutableList.of(
-              Programs.standard().run(planner, queryRel, traitSet,
-                  materializationList, ImmutableList.of()));
+  static final MaterializedViewTester TESTER = tester(false);
+
+  /** As {@link #TESTER}, but without
+   * {@link CoreRules#AGGREGATE_ANY_PULL_UP_CONSTANTS}, which would otherwise
+   * remove a grouping column made constant by a predicate before the
+   * materialized view rules see it. */
+  static final MaterializedViewTester TESTER_KEEP_CONSTANT_KEYS = tester(true);
+
+  private static MaterializedViewTester tester(boolean keepConstantKeys) {
+    return new MaterializedViewTester() {
+      @Override protected List<RelNode> optimize(RelNode queryRel,
+          List<RelOptMaterialization> materializationList) {
+        RelOptPlanner planner = queryRel.getCluster().getPlanner();
+        RelTraitSet traitSet = queryRel.getCluster().traitSet()
+            .replace(EnumerableConvention.INSTANCE);
+        RelOptUtil.registerDefaultRules(planner, true, false);
+        if (keepConstantKeys) {
+          planner.removeRule(CoreRules.AGGREGATE_ANY_PULL_UP_CONSTANTS);
         }
-      };
+        return ImmutableList.of(
+            Programs.standard().run(planner, queryRel, traitSet,
+                materializationList, ImmutableList.of()));
+      }
+    };
+  }
 
   /** Creates a fixture. */
   protected MaterializedViewFixture fixture(String query) {
@@ -69,6 +82,14 @@ class MaterializedViewRelOptRulesTest {
   protected final MaterializedViewFixture sql(String materialize,
       String query) {
     return fixture(query)
+        .withMaterializations(ImmutableList.of(Pair.of(materialize, "MV0")));
+  }
+
+  /** As {@link #sql(String, String)}, but uses
+   * {@link #TESTER_KEEP_CONSTANT_KEYS}. */
+  private static MaterializedViewFixture sqlKeepingConstantKeys(
+      String materialize, String query) {
+    return MaterializedViewFixture.create(query, TESTER_KEEP_CONSTANT_KEYS)
         .withMaterializations(ImmutableList.of(Pair.of(materialize, "MV0")));
   }
 
@@ -122,6 +143,114 @@ class MaterializedViewRelOptRulesTest {
         .checkingThatResultContains(""
             + "EnumerableAggregate(group=[{1}])\n"
             + "  EnumerableTableScan(table=[[hr, MV0]])")
+        .ok();
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8006">[CALCITE-8006]
+   * MaterializedViewAggregateRule fails to roll up a view when the query has
+   * an equality predicate on a grouping column</a>.
+   *
+   * <p>The rollup groups by the constant 10 ({@code expr#4}) in place of
+   * "deptno", which the filter removed from the group set of the view. */
+  @Test void testAggregateRollupWithEqualityOnGroupColumn() {
+    sql("select \"empid\", \"deptno\", count(*) as c, sum(\"salary\") as s\n"
+            + "from \"emps\" group by \"empid\", \"deptno\"",
+        "select \"deptno\", count(*) as c, sum(\"salary\") as s\n"
+            + "from \"emps\" where \"deptno\" = 10 group by \"deptno\"")
+        .checkingThatResultContains(""
+            + "EnumerableAggregate(group=[{4}], C=[$SUM0($2)], S=[$SUM0($3)])\n"
+            + "  EnumerableCalc(expr#0..3=[{inputs}], expr#4=[10], expr#5=[10], expr#6=[CAST($t1):INTEGER NOT NULL], expr#7=[=($t5, $t6)], proj#0..4=[{exprs}], $condition=[$t7])\n"
+            + "    EnumerableTableScan(table=[[hr, MV0]])")
+        .ok();
+  }
+
+  /** As {@link #testAggregateRollupWithEqualityOnGroupColumn()}, but with a
+   * range predicate, which does not make the grouping column constant, so the
+   * rollup groups by "deptno" itself. */
+  @Test void testAggregateRollupWithRangeOnGroupColumn() {
+    sql("select \"empid\", \"deptno\", count(*) as c, sum(\"salary\") as s\n"
+            + "from \"emps\" group by \"empid\", \"deptno\"",
+        "select \"deptno\", count(*) as c, sum(\"salary\") as s\n"
+            + "from \"emps\" where \"deptno\" > 10 group by \"deptno\"")
+        .checkingThatResultContains(""
+            + "EnumerableAggregate(group=[{1}], C=[$SUM0($2)], S=[$SUM0($3)])\n"
+            + "  EnumerableCalc(expr#0..3=[{inputs}], expr#4=[10], expr#5=[CAST($t1):INTEGER NOT NULL], expr#6=[<($t4, $t5)], proj#0..3=[{exprs}], $condition=[$t6])\n"
+            + "    EnumerableTableScan(table=[[hr, MV0]])")
+        .ok();
+  }
+
+  /** As {@link #testAggregateRollupWithEqualityOnGroupColumn()}, but the
+   * query also groups by "empid", which stays in the group set of the view.
+   * The rollup groups by "empid" ({@code $0}) and the constant 10
+   * ({@code expr#5}). */
+  @Test void testAggregateRollupWithEqualityOnGroupColumnAndOtherKey() {
+    sqlKeepingConstantKeys("select \"empid\", \"deptno\", \"name\", count(*) as c,\n"
+            + " sum(\"salary\") as s\n"
+            + "from \"emps\" group by \"empid\", \"deptno\", \"name\"",
+        "select \"deptno\", \"empid\", count(*) as c, sum(\"salary\") as s\n"
+            + "from \"emps\" where \"deptno\" = 10 group by \"deptno\", \"empid\"")
+        .checkingThatResultContains(""
+            + "EnumerableCalc(expr#0..3=[{inputs}], deptno=[$t1], empid=[$t0], C=[$t2], S=[$t3])\n"
+            + "  EnumerableAggregate(group=[{0, 5}], C=[$SUM0($3)], S=[$SUM0($4)])\n"
+            + "    EnumerableCalc(expr#0..4=[{inputs}], expr#5=[10], expr#6=[10], expr#7=[CAST($t1):INTEGER NOT NULL], expr#8=[=($t6, $t7)], proj#0..5=[{exprs}], $condition=[$t8])\n"
+            + "      EnumerableTableScan(table=[[hr, MV0]])")
+        .ok();
+  }
+
+  /** As {@link #testAggregateRollupWithEqualityOnGroupColumn()}, but two
+   * grouping columns are constant. The rollup groups by the constants 10
+   * ({@code expr#5}) and 'Bill' ({@code expr#6}). */
+  @Test void testAggregateRollupWithEqualityOnTwoGroupColumns() {
+    sqlKeepingConstantKeys("select \"empid\", \"deptno\", \"name\", count(*) as c,\n"
+            + " sum(\"salary\") as s\n"
+            + "from \"emps\" group by \"empid\", \"deptno\", \"name\"",
+        "select \"deptno\", \"name\", count(*) as c, sum(\"salary\") as s\n"
+            + "from \"emps\" where \"deptno\" = 10 and \"name\" = 'Bill'\n"
+            + "group by \"deptno\", \"name\"")
+        .checkingThatResultContains(""
+            + "EnumerableAggregate(group=[{5, 6}], C=[$SUM0($3)], S=[$SUM0($4)])\n"
+            + "    EnumerableCalc(expr#0..4=[{inputs}], expr#5=[10], expr#6=['Bill':JavaType(class java.lang.String)], ")
+        .ok();
+  }
+
+  /** As {@link #testAggregateRollupWithEqualityOnGroupColumn()}, but
+   * {@code IS NULL} makes the grouping column constant. The rollup groups by
+   * the NULL literal ({@code expr#4}). */
+  @Test void testAggregateRollupWithIsNullOnGroupColumn() {
+    sql("select \"empid\", \"commission\", count(*) as c,\n"
+            + " sum(\"salary\") as s\n"
+            + "from \"emps\" group by \"empid\", \"commission\"",
+        "select \"commission\", count(*) as c, sum(\"salary\") as s\n"
+            + "from \"emps\" where \"commission\" is null\n"
+            + "group by \"commission\"")
+        .checkingThatResultContains(""
+            + "EnumerableAggregate(group=[{4}], C=[$SUM0($2)], S=[$SUM0($3)])\n"
+            + "  EnumerableCalc(expr#0..3=[{inputs}], expr#4=[null:JavaType(class java.lang.Integer)], expr#5=[IS NULL($t1)], proj#0..4=[{exprs}], $condition=[$t5])\n"
+            + "    EnumerableTableScan(table=[[hr, MV0]])")
+        .ok();
+  }
+
+  /** A global count returns one row with zero on empty input, whereas
+   * grouping by a constant returns no rows. */
+  @Test void testConstantGroupKeyOnGlobalAggregateView() {
+    sql("select count(*) as c from \"emps\" where \"deptno\" = 99",
+        "select \"deptno\", count(*) as c from \"emps\"\n"
+            + "where \"deptno\" = 99 group by \"deptno\"")
+        .noMat();
+  }
+
+  /** As {@link #testConstantGroupKeyOnGlobalAggregateView()}, but the view
+   * also produces no rows on empty input, so the rollup is valid. */
+  @Test void testConstantGroupKeyOnGroupedView() {
+    sql("select \"empid\", \"deptno\", count(*) as c from \"emps\"\n"
+            + "group by \"empid\", \"deptno\"",
+        "select \"deptno\", count(*) as c from \"emps\"\n"
+            + "where \"deptno\" = 99 group by \"deptno\"")
+        .checkingThatResultContains(""
+            + "EnumerableAggregate(group=[{3}], C=[$SUM0($2)])\n"
+            + "  EnumerableCalc(expr#0..2=[{inputs}], expr#3=[99], expr#4=[99], expr#5=[CAST($t1):INTEGER NOT NULL], expr#6=[=($t4, $t5)], proj#0..3=[{exprs}], $condition=[$t6])\n"
+            + "    EnumerableTableScan(table=[[hr, MV0]])")
         .ok();
   }
 

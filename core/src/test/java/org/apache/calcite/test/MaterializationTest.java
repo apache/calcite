@@ -38,6 +38,7 @@ import org.apache.calcite.test.schemata.hr.Location;
 import org.apache.calcite.test.schemata.hr.NullableTest;
 import org.apache.calcite.util.JsonBuilder;
 import org.apache.calcite.util.Smalls;
+import org.apache.calcite.util.TestUtil;
 import org.apache.calcite.util.TryThreadLocal;
 import org.apache.calcite.util.mapping.IntPair;
 
@@ -50,6 +51,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -58,7 +60,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
 
+import static org.hamcrest.CoreMatchers.containsString;
 import static org.hamcrest.CoreMatchers.is;
+import static org.hamcrest.CoreMatchers.not;
 import static org.hamcrest.MatcherAssert.assertThat;
 
 /**
@@ -313,6 +317,86 @@ public class MaterializationTest {
               + "where \"deptno\" > 5 group by \"deptno\"")
           .enableMaterializations(true)
           .explainContains("EnumerableUnion(all=[true])")
+          .sameResultWithMaterializationsDisabled();
+    }
+  }
+
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-8006">[CALCITE-8006]
+   * MaterializedViewAggregateRule fails to roll up a view when the query has
+   * an equality predicate on a grouping column</a>.
+   *
+   * <p>Department 10 has Bill, Sebastian and Theodore, who earn 27000 in
+   * total. */
+  @Test void testRollupWithEqualityOnGroupColumn() {
+    checkConstantGroupKey(
+        "select \"empid\", \"deptno\", count(*) as c, sum(\"salary\") as s\n"
+            + "from \"emps\" group by \"empid\", \"deptno\"",
+        "select \"deptno\", count(*) as c, sum(\"salary\") as s\n"
+            + "from \"emps\" where \"deptno\" = 10 group by \"deptno\"",
+        true,
+        "deptno=10; C=3; S=27000.0\n");
+  }
+
+  /** As {@link #testRollupWithEqualityOnGroupColumn()}, but {@code IS NULL}
+   * makes the grouping column constant. Only Sebastian has no commission. */
+  @Test void testRollupWithIsNullOnGroupColumn() {
+    checkConstantGroupKey(
+        "select \"empid\", \"commission\", count(*) as c,\n"
+            + " sum(\"salary\") as s\n"
+            + "from \"emps\" group by \"empid\", \"commission\"",
+        "select \"commission\", count(*) as c, sum(\"salary\") as s\n"
+            + "from \"emps\" where \"commission\" is null\n"
+            + "group by \"commission\"",
+        true,
+        "commission=null; C=1; S=7000.0\n");
+  }
+
+  /** As {@link #testRollupWithEqualityOnGroupColumn()}, but no employee is in
+   * department 99, so the query, like the grouped view, returns no rows. */
+  @Test void testRollupWithEqualityOnGroupColumnEmpty() {
+    checkConstantGroupKey(
+        "select \"empid\", \"deptno\", count(*) as c from \"emps\"\n"
+            + "group by \"empid\", \"deptno\"",
+        "select \"deptno\", count(*) as c from \"emps\"\n"
+            + "where \"deptno\" = 99 group by \"deptno\"",
+        true,
+        "");
+  }
+
+  /** As {@link #testRollupWithEqualityOnGroupColumnEmpty()}, but the view is a
+   * global aggregate, which returns one row (C=0) on empty input. Using it
+   * would give the query a row that it does not have. */
+  @Test void testConstantGroupKeyOnGlobalAggregateViewEmpty() {
+    checkConstantGroupKey(
+        "select count(*) as c from \"emps\" where \"deptno\" = 99",
+        "select \"deptno\", count(*) as c from \"emps\"\n"
+            + "where \"deptno\" = 99 group by \"deptno\"",
+        false,
+        "");
+  }
+
+  /** Checks that {@code query} returns {@code expected}, both with and
+   * without the materialized view {@code materialize}, and that the plan uses
+   * the view if and only if {@code useView}. */
+  private static void checkConstantGroupKey(String materialize, String query,
+      boolean useView, String expected) {
+    try (TryThreadLocal.Memo ignored = Prepare.THREAD_TRIM.push(true)) {
+      MaterializationService.setThreadLocal();
+      final String scan = "EnumerableTableScan(table=[[hr, m0]])";
+      CalciteAssert.that()
+          .withMaterializations(HR_FKUK_MODEL, "m0", materialize)
+          .query(query)
+          .enableMaterializations(true)
+          .explainMatches("", resultSet -> {
+            try {
+              assertThat(CalciteAssert.toString(resultSet),
+                  useView ? containsString(scan) : not(containsString(scan)));
+            } catch (SQLException e) {
+              throw TestUtil.rethrow(e);
+            }
+          })
+          .returns(expected)
           .sameResultWithMaterializationsDisabled();
     }
   }
