@@ -196,6 +196,12 @@ public class LogicVisitor extends RexUnaryBiVisitor<@Nullable Logic> {
   }
 
   @Override public @Nullable Logic visitSubQuery(RexSubQuery subQuery, @Nullable Logic arg) {
+    // The operands are compared with the rows of the sub-query, so their
+    // value, not just their truth, matters.
+    for (RexNode operand : subQuery.getOperands()) {
+      operand.accept(this, Logic.TRUE_FALSE_UNKNOWN);
+    }
+
     if (!subQuery.getType().isNullable()) {
       if (arg == Logic.TRUE_FALSE_UNKNOWN) {
         arg = Logic.TRUE_FALSE;

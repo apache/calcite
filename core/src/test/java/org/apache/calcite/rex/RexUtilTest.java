@@ -29,6 +29,7 @@ import com.google.common.collect.ImmutableList;
 
 import org.junit.jupiter.api.Test;
 
+import java.math.BigDecimal;
 import java.util.List;
 
 import static org.hamcrest.CoreMatchers.is;
@@ -146,5 +147,65 @@ class RexUtilTest {
     assertThat(RexUtil.isRepeatable(b.call(SqlStdOperatorTable.CURRENT_DATE)), is(false));
     assertThat(RexUtil.isRepeatable(b.count().over().toRex()), is(false));
     assertThat(RexUtil.isRepeatable(RexSubQuery.exists(b.build())), is(false));
+  }
+
+  /** Tests {@link RexUtil.SubQueryFinder#findInnermost(RexNode)}, which returns
+   * a sub-query in the operands of another sub-query before the enclosing
+   * one, whereas {@link RexUtil.SubQueryFinder#find(RexNode)} returns the
+   * enclosing one. */
+  @Test void testSubQueryFinderInnermost() {
+    final RelBuilder builder =
+        RelBuilder.create(Frameworks.newConfigBuilder().build());
+    final RelNode rel = builder.values(new String[] {"i"}, 1).build();
+    final RelNode rel2 = builder.values(new String[] {"i"}, 2).build();
+    final RexBuilder rexBuilder = rel.getCluster().getRexBuilder();
+    final RexSubQuery scalarQuery1 = RexSubQuery.scalar(rel);
+    final RexSubQuery scalarQuery2 = RexSubQuery.scalar(rel2);
+    final RexSubQuery existsQuery = RexSubQuery.exists(rel);
+
+    // IN($SCALAR_QUERY, q)
+    final RexSubQuery inQuery =
+        RexSubQuery.in(rel, ImmutableList.of(scalarQuery1));
+    assertSame(inQuery, RexUtil.SubQueryFinder.find(inQuery));
+    assertSame(scalarQuery1, RexUtil.SubQueryFinder.findInnermost(inQuery));
+
+    // IN($SCALAR_QUERY + $SCALAR_QUERY, q): the first in post-order.
+    final RexNode sum =
+        rexBuilder.makeCall(SqlStdOperatorTable.PLUS, scalarQuery1,
+            rexBuilder.makeCall(SqlStdOperatorTable.MINUS, scalarQuery2,
+                rexBuilder.makeExactLiteral(BigDecimal.ONE)));
+    final RexSubQuery inQuery2 = RexSubQuery.in(rel, ImmutableList.of(sum));
+    assertSame(scalarQuery1, RexUtil.SubQueryFinder.findInnermost(inQuery2));
+
+    // No nesting: same as find, the first one.
+    final RexNode and =
+        rexBuilder.makeCall(SqlStdOperatorTable.AND, existsQuery, inQuery);
+    assertSame(existsQuery, RexUtil.SubQueryFinder.find(and));
+    assertSame(existsQuery, RexUtil.SubQueryFinder.findInnermost(and));
+
+    // Several expressions: the first one that contains a sub-query.
+    final RexNode literal = rexBuilder.makeExactLiteral(BigDecimal.ONE);
+    assertSame(scalarQuery1,
+        RexUtil.SubQueryFinder.findInnermost(ImmutableList.of(literal, inQuery)));
+    assertNull(RexUtil.SubQueryFinder.findInnermost(literal));
+    assertNull(
+        RexUtil.SubQueryFinder.findInnermost(ImmutableList.of(literal, literal)));
+  }
+
+  /** Tests that {@link RexUtil.SubQueryFinder#findInnermost(RexNode)} does not
+   * look into the relational expression of a sub-query. */
+  @Test void testSubQueryFinderInnermostIgnoresRel() {
+    final RelBuilder builder =
+        RelBuilder.create(Frameworks.newConfigBuilder().build());
+    final RelNode values = builder.values(new String[] {"i"}, 1).build();
+    final RelNode filtered = builder.push(values)
+        .filter(RexSubQuery.exists(values))
+        .build();
+    final RexSubQuery inQuery =
+        RexSubQuery.in(filtered,
+            ImmutableList.of(
+                values.getCluster().getRexBuilder()
+                    .makeExactLiteral(BigDecimal.ONE)));
+    assertSame(inQuery, RexUtil.SubQueryFinder.findInnermost(inQuery));
   }
 }

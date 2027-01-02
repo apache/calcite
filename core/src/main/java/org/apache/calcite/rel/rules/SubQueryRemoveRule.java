@@ -1176,7 +1176,7 @@ public class SubQueryRemoveRule
     int count = 0;
     List<RexNode> projects = project.getProjects();
     while (true) {
-      final RexSubQuery e = RexUtil.SubQueryFinder.find(projects);
+      final RexSubQuery e = RexUtil.SubQueryFinder.findInnermost(projects);
       if (e == null) {
         assert count > 0;
         break;
@@ -1193,7 +1193,7 @@ public class SubQueryRemoveRule
               variablesSet, logic,
               builder, 1, builder.peek().getRowType().getFieldCount(), count);
       final RexShuttle shuttle = new ReplaceSubQueryShuttle(e, target);
-      projects = shuttle.apply(projects);
+      projects = requireNonNull(shuttle.apply(projects));
     }
     builder.project(projects, project.getRowType().getFieldNames());
     call.transformTo(builder.build());
@@ -1209,7 +1209,7 @@ public class SubQueryRemoveRule
     int count = 0;
     RexNode c = filter.getCondition();
     while (true) {
-      final RexSubQuery e = RexUtil.SubQueryFinder.find(c);
+      final RexSubQuery e = RexUtil.SubQueryFinder.findInnermost(c);
       if (e == null) {
         assert count > 0;
         break;
@@ -1310,7 +1310,7 @@ public class SubQueryRemoveRule
     final RelBuilder builder = call.builder();
     // rewrites one sub-query per call and relies on the rule firing repeatedly
     final RexSubQuery e =
-        requireNonNull(RexUtil.SubQueryFinder.find(join.getCondition()));
+        requireNonNull(RexUtil.SubQueryFinder.findInnermost(join.getCondition()));
 
     final int nFieldsLeft = join.getLeft().getRowType().getFieldCount();
     final int nFieldsRight = join.getRight().getRowType().getFieldCount();
@@ -1349,11 +1349,11 @@ public class SubQueryRemoveRule
     // join still declares the original ids. Variables that are bound by an
     // outer scope are not the join's, and are left alone.
     //
-    // ReplaceSubQueryShuttle replaces only the occurrences of "e" that it
-    // visits. It does not visit the operands of another sub-query, so a copy
-    // of "e" inside such an operand stays in the condition. The operands of
-    // "e" itself are also folded back into the rewritten condition. Both kinds
-    // of remaining sub-query must keep their variables declared.
+    // ReplaceSubQueryShuttle replaces every occurrence of "e", including copies
+    // inside the operands of other sub-queries. The other sub-queries stay in
+    // the condition, so their variables must remain declared. Since "e" is the
+    // innermost sub-query (see findInnermost), its operands contain no
+    // sub-query whose variables would need to stay declared.
     final List<RexSubQuery> remainingSubQueries = new ArrayList<>();
     collectRemainingSubQueries(join.getCondition(), e, remainingSubQueries);
 
@@ -1540,34 +1540,23 @@ public class SubQueryRemoveRule
     builder.project(fields(builder, nFields));
   }
 
-  /** Collects the sub-queries whose correlation variables must stay declared
-   * after {@code replaced} is rewritten.
+  /** Collects the sub-queries that remain in {@code node} after
+   * {@code replaced} is rewritten.
    *
-   * <p>{@link ReplaceSubQueryShuttle} replaces an occurrence of
-   * {@code replaced} and does not look inside any other sub-query. A copy of
-   * {@code replaced} that sits in the operand of another sub-query therefore
-   * stays in the condition. Sub-queries inside the operands of
-   * {@code replaced} also stay: SOME writes those operands back into the
-   * rewritten condition, and IN uses them in the join that implements the
-   * rewrite. */
+   * <p>{@link ReplaceSubQueryShuttle} replaces every occurrence of
+   * {@code replaced}, including copies nested in the operands of another
+   * sub-query, and does not keep the operands of {@code replaced}.
+   * Sub-queries that are not equal to {@code replaced} stay in the
+   * condition, so their correlation variables must remain declared. */
   private static void collectRemainingSubQueries(RexNode node,
       RexSubQuery replaced, List<RexSubQuery> remaining) {
     node.accept(new RexVisitorImpl<@Nullable Void>(true) {
       @Override public @Nullable Void visitSubQuery(RexSubQuery subQuery) {
         if (subQuery.equals(replaced)) {
-          for (RexNode operand : subQuery.operands) {
-            operand.accept(this);
-          }
           return null;
         }
         remaining.add(subQuery);
-        final RexUtil.SubQueryCollector collector =
-            new RexUtil.SubQueryCollector(true);
-        for (RexNode operand : subQuery.operands) {
-          operand.accept(collector);
-        }
-        remaining.addAll(collector.getSubQueries());
-        return null;
+        return super.visitSubQuery(subQuery);
       }
     });
   }
@@ -1697,7 +1686,7 @@ public class SubQueryRemoveRule
     final Set<CorrelationId> declared = new HashSet<>();
     int count = 0;
     while (true) {
-      final RexSubQuery e = RexUtil.SubQueryFinder.find(newExpressions);
+      final RexSubQuery e = RexUtil.SubQueryFinder.findInnermost(newExpressions);
       if (e == null) {
         assert count > 0;
         break;
@@ -1738,7 +1727,7 @@ public class SubQueryRemoveRule
         throw new AssertionError(e.getKind());
       }
       final RexShuttle shuttle = new ReplaceSubQueryShuttle(e, target);
-      newExpressions = shuttle.apply(newExpressions);
+      newExpressions = requireNonNull(shuttle.apply(newExpressions));
     }
     return newExpressions;
   }
@@ -1795,7 +1784,11 @@ public class SubQueryRemoveRule
     }
 
     @Override public RexNode visitSubQuery(RexSubQuery subQuery) {
-      return subQuery.equals(this.subQuery) ? replacement : subQuery;
+      if (subQuery.equals(this.subQuery)) {
+        return replacement;
+      }
+      // The sought sub-query may occur in the operands of this one.
+      return super.visitSubQuery(subQuery);
     }
   }
   /** Rule configuration. */

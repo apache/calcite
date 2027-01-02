@@ -3650,6 +3650,59 @@ public class RexUtil {
         return (RexSubQuery) e.getNode();
       }
     }
+
+    /** Returns the first innermost sub-query in {@code nodes}, or
+     * {@code null} if there is none.
+     *
+     * <p>Whereas {@link #find(Iterable)} returns the first sub-query in
+     * pre-order, this method returns the first one in post-order: a
+     * sub-query in the operands of another sub-query is returned before the
+     * enclosing one. For example, in {@code IN($SCALAR_QUERY(q1), q2)} it
+     * returns {@code $SCALAR_QUERY(q1)}, whereas {@link #find(Iterable)}
+     * returns the {@code IN}.
+     *
+     * <p>The sub-query that it returns therefore has no sub-query in its
+     * operands. Sub-queries in the relational expression of a sub-query are
+     * not considered. */
+    public static @Nullable RexSubQuery findInnermost(
+        Iterable<? extends RexNode> nodes) {
+      try {
+        for (RexNode node : nodes) {
+          node.accept(InnermostSubQueryFinder.INSTANCE);
+        }
+        return null;
+      } catch (Util.FoundOne e) {
+        return (RexSubQuery) e.getNode();
+      }
+    }
+
+    /** Returns the first innermost sub-query in {@code node}, or
+     * {@code null} if there is none.
+     *
+     * @see #findInnermost(Iterable) */
+    public static @Nullable RexSubQuery findInnermost(RexNode node) {
+      return findInnermost(ImmutableList.of(node));
+    }
+  }
+
+  /** Visitor that finds the first sub-query in post-order, that is, the
+   * first innermost sub-query, and throws {@link Util.FoundOne} with it.
+   *
+   * @see SubQueryFinder#findInnermost(Iterable) */
+  private static class InnermostSubQueryFinder
+      extends RexVisitorImpl<@Nullable Void> {
+    static final InnermostSubQueryFinder INSTANCE =
+        new InnermostSubQueryFinder();
+
+    private InnermostSubQueryFinder() {
+      super(true);
+    }
+
+    @Override public Void visitSubQuery(RexSubQuery subQuery) {
+      // Visit the operands first, so that a sub-query in them is found first.
+      super.visitSubQuery(subQuery);
+      throw new Util.FoundOne(subQuery);
+    }
   }
 
   /** Deep expressions simplifier.
