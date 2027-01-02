@@ -97,12 +97,14 @@ public class FilterAggregateTransposeRule
     final Filter filterRel = call.rel(0);
     final Aggregate aggRel = call.rel(1);
 
-    final int groupCount = aggRel.getGroupCount();
-    if (groupCount == 0) {
-      // We can not push the Filter pass the Aggregate without group keys. The whole
-      // input dataset would be the only group if there is no GROUP BY. Think about the case:
-      // 'select count(*) from T1 having false', the result is expected to be an empty set,
-      // but it would return zero if we push the Filter pass the Aggregate.
+    if (aggRel.hasEmptyGroup()) {
+      // An empty grouping set produces one row even if the input is empty, so a Filter
+      // below the Aggregate cannot remove this row. This covers two cases:
+      // - There are no group keys (groupCount = 0); the only grouping set is empty:
+      //     select count(*) from T1 having false
+      // - There are group keys, but one of the grouping sets is empty:
+      //     select count(*) from T1 group by rollup (x) having false
+      // Both queries must return no rows.
       return;
     }
 

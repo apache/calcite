@@ -5545,6 +5545,23 @@ LogicalAggregate(group=[{0}], EXPR$1=[SUM($3)], EXPR$2=[MIN($4)], EXPR$3=[COUNT(
 ]]>
     </Resource>
   </TestCase>
+  <TestCase name="testDoNotPushConstantFilterPastAggWithEmptyGroupingSet">
+    <Resource name="sql">
+      <![CDATA[select count(*) as c
+from dept
+group by rollup (name)
+having char_length('a') = 2]]>
+    </Resource>
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalProject(C=[$1])
+  LogicalFilter(condition=[=(CHAR_LENGTH('a'), 2)])
+    LogicalAggregate(group=[{0}], groups=[[{0}, {}]], C=[COUNT()])
+      LogicalProject(NAME=[$1])
+        LogicalTableScan(table=[[CATALOG, SALES, DEPT]])
+]]>
+    </Resource>
+  </TestCase>
   <TestCase name="testDoNotPushFilterThroughAggregateWithoutGroupKeys">
     <Resource name="planBefore">
       <![CDATA[
@@ -16278,6 +16295,32 @@ LogicalAggregate(group=[{0}], EXPR$1=[BOOL_AND($1)], EXPR$2=[BOOL_OR($2)])
     LogicalAggregate(group=[{0}], EXPR$1=[BOOL_AND($1)], EXPR$2=[BOOL_OR($1)])
       LogicalProject(ENAME=[$1], EMPBOL=[=(MOD($0, 2), 1)])
         LogicalTableScan(table=[[CATALOG, SALES, EMP]])
+]]>
+    </Resource>
+  </TestCase>
+  <TestCase name="testPushConstantFilterPastAggWithoutEmptyGroupingSet">
+    <Resource name="sql">
+      <![CDATA[select count(*) as c
+from dept
+group by grouping sets ((name), (name, deptno))
+having char_length('a') = 2]]>
+    </Resource>
+    <Resource name="planBefore">
+      <![CDATA[
+LogicalProject(C=[$2])
+  LogicalFilter(condition=[=(CHAR_LENGTH('a'), 2)])
+    LogicalAggregate(group=[{0, 1}], groups=[[{0, 1}, {0}]], C=[COUNT()])
+      LogicalProject(NAME=[$1], DEPTNO=[$0])
+        LogicalTableScan(table=[[CATALOG, SALES, DEPT]])
+]]>
+    </Resource>
+    <Resource name="planAfter">
+      <![CDATA[
+LogicalProject(C=[$2])
+  LogicalAggregate(group=[{0, 1}], groups=[[{0, 1}, {0}]], C=[COUNT()])
+    LogicalFilter(condition=[=(CHAR_LENGTH('a'), 2)])
+      LogicalProject(NAME=[$1], DEPTNO=[$0])
+        LogicalTableScan(table=[[CATALOG, SALES, DEPT]])
 ]]>
     </Resource>
   </TestCase>

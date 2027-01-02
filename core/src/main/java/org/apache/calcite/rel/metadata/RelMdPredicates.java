@@ -391,11 +391,12 @@ public class RelMdPredicates
     final List<RexNode> aggPullUpPredicates = new ArrayList<>();
 
     ImmutableBitSet groupKeys = agg.getGroupSet();
-    if (groupKeys.isEmpty()) {
-      // "GROUP BY ()" can convert an empty relation to a non-empty relation, so
-      // it is not valid to pull up predicates. In particular, consider the
-      // predicate "false": it is valid on all input rows (trivially - there are
-      // no rows!) but not on the output (there is one row).
+    if (agg.hasEmptyGroup()) {
+      // An empty grouping set, as in "GROUP BY ()" or "GROUP BY ROLLUP (x)", can
+      // convert an empty relation to a non-empty relation, so it is not valid to
+      // pull up predicates. In particular, consider the predicate "false": it is
+      // valid on all input rows (trivially - there are no rows!) but not on the
+      // output (there is one row).
       return RelOptPredicateList.of(rexBuilder, aggPullUpPredicates);
     }
     Mapping m =
