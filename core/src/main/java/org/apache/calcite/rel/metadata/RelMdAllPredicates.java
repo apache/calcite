@@ -17,7 +17,6 @@
 package org.apache.calcite.rel.metadata;
 
 import org.apache.calcite.plan.RelOptPredicateList;
-import org.apache.calcite.plan.RelOptUtil;
 import org.apache.calcite.plan.hep.HepRelVertex;
 import org.apache.calcite.plan.volcano.RelSubset;
 import org.apache.calcite.rel.RelNode;
@@ -32,29 +31,21 @@ import org.apache.calcite.rel.core.SetOp;
 import org.apache.calcite.rel.core.Sort;
 import org.apache.calcite.rel.core.TableModify;
 import org.apache.calcite.rel.core.TableScan;
-import org.apache.calcite.rel.type.RelDataType;
-import org.apache.calcite.rel.type.RelDataTypeField;
 import org.apache.calcite.rex.RexBuilder;
-import org.apache.calcite.rex.RexInputRef;
 import org.apache.calcite.rex.RexNode;
 import org.apache.calcite.rex.RexProgram;
 import org.apache.calcite.rex.RexTableInputRef;
 import org.apache.calcite.rex.RexTableInputRef.RelTableRef;
 import org.apache.calcite.rex.RexUtil;
-import org.apache.calcite.sql.validate.SqlValidatorUtil;
-import org.apache.calcite.util.ImmutableBitSet;
 import org.apache.calcite.util.Util;
 
 import com.google.common.collect.HashMultimap;
-import com.google.common.collect.ImmutableList;
 import com.google.common.collect.Multimap;
 
 import org.jspecify.annotations.Nullable;
 
 import java.util.Collection;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -150,37 +141,22 @@ public class RelMdAllPredicates
    */
   private static @Nullable RelOptPredicateList getAllFilterPredicates(RelNode rel,
       RelMetadataQuery mq, RexNode pred) {
-    final RexBuilder rexBuilder = rel.getCluster().getRexBuilder();
     final RelOptPredicateList predsBelow = mq.getAllPredicates(rel);
     if (predsBelow == null) {
-      // Safety check
       return null;
     }
+    return addPredicate(rel, mq, predsBelow, pred);
+  }
 
-    // Extract input fields referenced by Filter condition
-    final Set<RelDataTypeField> inputExtraFields = new LinkedHashSet<>();
-    final RelOptUtil.InputFinder inputFinder = new RelOptUtil.InputFinder(inputExtraFields);
-    pred.accept(inputFinder);
-    final ImmutableBitSet inputFieldsUsed = inputFinder.build();
-
-    // Infer column origin expressions for given references
-    final Map<RexInputRef, Set<RexNode>> mapping = new LinkedHashMap<>();
-    for (int idx : inputFieldsUsed) {
-      final RexInputRef ref = RexInputRef.of(idx, rel.getRowType().getFieldList());
-      final Set<RexNode> originalExprs = mq.getExpressionLineage(rel, ref);
-      if (originalExprs == null) {
-        // Bail out
-        return null;
-      }
-      mapping.put(ref, originalExprs);
-    }
-
-    // Replace with new expressions and return union of predicates
-    final Set<RexNode> allExprs =
-        RelMdExpressionLineage.createAllPossibleExpressions(rexBuilder, pred, mapping);
+  /** Resolves the whole predicate so that fields from the same union input
+   * stay together, even across conjuncts. */
+  private static @Nullable RelOptPredicateList addPredicate(RelNode rel,
+      RelMetadataQuery mq, RelOptPredicateList predsBelow, RexNode pred) {
+    final Set<RexNode> allExprs = mq.getExpressionLineage(rel, pred);
     if (allExprs == null) {
       return null;
     }
+    final RexBuilder rexBuilder = rel.getCluster().getRexBuilder();
     return predsBelow.union(rexBuilder, RelOptPredicateList.of(rexBuilder, allExprs));
   }
 
@@ -194,7 +170,6 @@ public class RelMdAllPredicates
     }
 
     final RexBuilder rexBuilder = join.getCluster().getRexBuilder();
-    final RexNode pred = join.getCondition();
 
     final Multimap<List<String>, RelTableRef> qualifiedNamesToRefs = HashMultimap.create();
     RelOptPredicateList newPreds = RelOptPredicateList.EMPTY;
@@ -239,38 +214,7 @@ public class RelMdAllPredicates
       }
     }
 
-    // Extract input fields referenced by Join condition
-    final Set<RelDataTypeField> inputExtraFields = new LinkedHashSet<>();
-    final RelOptUtil.InputFinder inputFinder = new RelOptUtil.InputFinder(inputExtraFields);
-    pred.accept(inputFinder);
-    final ImmutableBitSet inputFieldsUsed = inputFinder.build();
-
-    // Infer column origin expressions for given references
-    final Map<RexInputRef, Set<RexNode>> mapping = new LinkedHashMap<>();
-    final RelDataType fullRowType =
-        SqlValidatorUtil.createJoinType(rexBuilder.getTypeFactory(),
-            join.getLeft().getRowType(),
-            join.getRight().getRowType(),
-            null,
-            ImmutableList.of());
-    for (int idx : inputFieldsUsed) {
-      final RexInputRef inputRef = RexInputRef.of(idx, fullRowType.getFieldList());
-      final Set<RexNode> originalExprs = mq.getExpressionLineage(join, inputRef);
-      if (originalExprs == null) {
-        // Bail out
-        return null;
-      }
-      final RexInputRef ref = RexInputRef.of(idx, fullRowType.getFieldList());
-      mapping.put(ref, originalExprs);
-    }
-
-    // Replace with new expressions and return union of predicates
-    final Set<RexNode> allExprs =
-        RelMdExpressionLineage.createAllPossibleExpressions(rexBuilder, pred, mapping);
-    if (allExprs == null) {
-      return null;
-    }
-    return newPreds.union(rexBuilder, RelOptPredicateList.of(rexBuilder, allExprs));
+    return addPredicate(join, mq, newPreds, join.getCondition());
   }
 
   /**

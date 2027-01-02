@@ -33,29 +33,29 @@ import org.apache.calcite.rel.core.TableModify;
 import org.apache.calcite.rel.core.TableScan;
 import org.apache.calcite.rel.core.Union;
 import org.apache.calcite.rel.core.Window;
-import org.apache.calcite.rel.type.RelDataType;
 import org.apache.calcite.rel.type.RelDataTypeField;
 import org.apache.calcite.rex.RexBuilder;
+import org.apache.calcite.rex.RexCall;
 import org.apache.calcite.rex.RexInputRef;
 import org.apache.calcite.rex.RexNode;
 import org.apache.calcite.rex.RexShuttle;
 import org.apache.calcite.rex.RexTableInputRef;
 import org.apache.calcite.rex.RexTableInputRef.RelTableRef;
 import org.apache.calcite.rex.RexUtil;
-import org.apache.calcite.sql.validate.SqlValidatorUtil;
+import org.apache.calcite.sql.SqlKind;
+import org.apache.calcite.sql.fun.SqlStdOperatorTable;
 import org.apache.calcite.util.ImmutableBitSet;
-import org.apache.calcite.util.Pair;
 import org.apache.calcite.util.Util;
 
 import com.google.common.collect.HashMultimap;
 import com.google.common.collect.ImmutableList;
+import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
 import com.google.common.collect.Multimap;
 
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -63,7 +63,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.stream.Collectors;
 
 import static java.util.Objects.requireNonNull;
 
@@ -154,46 +153,22 @@ public class RelMdExpressionLineage
    */
   public @Nullable Set<RexNode> getExpressionLineage(Aggregate rel,
       RelMetadataQuery mq, RexNode outputExpression) {
-    final RelNode input = rel.getInput();
-    final RexBuilder rexBuilder = rel.getCluster().getRexBuilder();
-
-    // Extract input fields referenced by expression
-    final ImmutableBitSet inputFieldsUsed = extractInputRefs(outputExpression);
-
-    for (int idx : inputFieldsUsed) {
-      if (idx >= rel.getGroupCount()) {
-        // We cannot map origin of this expression.
-        return null;
-      }
+    if (extractInputRefs(outputExpression).nextSetBit(rel.getGroupCount()) >= 0) {
+      return null;
     }
-
-    // Infer column origin expressions for given references
-    final Map<RexInputRef, Set<RexNode>> mapping = new LinkedHashMap<>();
-    for (int idx : inputFieldsUsed) {
-      final RexInputRef inputRef =
-          RexInputRef.of(rel.getGroupSet().nth(idx),
-              input.getRowType().getFieldList());
-      final Set<RexNode> originalExprs = mq.getExpressionLineage(input, inputRef);
-      if (originalExprs == null) {
-        // Bail out
-        return null;
+    final List<RelDataTypeField> fields = rel.getInput().getRowType().getFieldList();
+    final RexNode inputExpression = outputExpression.accept(new RexShuttle() {
+      @Override public RexNode visitInputRef(RexInputRef ref) {
+        return RexInputRef.of(rel.getGroupSet().nth(ref.getIndex()), fields);
       }
-      final RexInputRef ref = RexInputRef.of(idx, rel.getRowType().getFieldList());
-      mapping.put(ref, originalExprs);
-    }
-
-    // Return result
-    return createAllPossibleExpressions(rexBuilder, outputExpression, mapping);
+    });
+    return mq.getExpressionLineage(rel.getInput(), inputExpression);
   }
 
-  /**
-   * Expression lineage from {@link Join}.
-   *
-   * <p>We only extract the lineage for INNER joins.
-   */
+  /** Expression lineage from a join. Columns on the null-generating
+   * side of an outer join have unknown lineage. */
   public @Nullable Set<RexNode> getExpressionLineage(Join rel, RelMetadataQuery mq,
       RexNode outputExpression) {
-    final RexBuilder rexBuilder = rel.getCluster().getRexBuilder();
     final RelNode leftInput = rel.getLeft();
     final RelNode rightInput = rel.getRight();
     final int nLeftColumns = leftInput.getRowType().getFieldList().size();
@@ -222,169 +197,130 @@ public class RelMdExpressionLineage
       }
     }
 
-    // Gather table references
-    final Set<RelTableRef> leftTableRefs = mq.getTableReferences(leftInput);
-    if (leftTableRefs == null) {
-      // Bail out
-      return null;
+    final ImmutableBitSet leftFields = inputFieldsUsed.get(0, nLeftColumns);
+    final ImmutableBitSet rightFields = inputFieldsUsed.except(leftFields);
+    if (rightFields.isEmpty()) {
+      return mq.getExpressionLineage(leftInput, outputExpression);
     }
+
+    final Set<RelTableRef> leftTableRefs = mq.getTableReferences(leftInput);
     final Set<RelTableRef> rightTableRefs = mq.getTableReferences(rightInput);
-    if (rightTableRefs == null) {
-      // Bail out
+    if (leftTableRefs == null || rightTableRefs == null) {
       return null;
     }
     final Multimap<List<String>, RelTableRef> qualifiedNamesToRefs = HashMultimap.create();
-    final Map<RelTableRef, RelTableRef> currentTablesMapping = new HashMap<>();
     for (RelTableRef leftRef : leftTableRefs) {
       qualifiedNamesToRefs.put(leftRef.getQualifiedName(), leftRef);
     }
-    for (RelTableRef rightRef : rightTableRefs) {
-      int shift = 0;
-      Collection<RelTableRef> lRefs =
-          qualifiedNamesToRefs.get(rightRef.getQualifiedName());
-      if (lRefs != null) {
-        shift = lRefs.size();
-      }
-      currentTablesMapping.put(rightRef,
-          RelTableRef.of(rightRef.getTable(), shift + rightRef.getEntityNumber()));
-    }
+    final Map<RelTableRef, RelTableRef> mapping =
+        shiftTableReferences(qualifiedNamesToRefs, rightTableRefs);
 
-    // Infer column origin expressions for given references
-    final Map<RexInputRef, Set<RexNode>> mapping = new LinkedHashMap<>();
-    for (int idx : inputFieldsUsed) {
-      if (idx < nLeftColumns) {
-        final RexInputRef inputRef = RexInputRef.of(idx, leftInput.getRowType().getFieldList());
-        final Set<RexNode> originalExprs = mq.getExpressionLineage(leftInput, inputRef);
-        if (originalExprs == null) {
-          // Bail out
-          return null;
-        }
-        // Left input references remain unchanged
-        mapping.put(RexInputRef.of(idx, rel.getRowType().getFieldList()), originalExprs);
-      } else {
-        // Right input.
-        final RexInputRef inputRef =
-            RexInputRef.of(idx - nLeftColumns,
-                rightInput.getRowType().getFieldList());
-        final Set<RexNode> originalExprs = mq.getExpressionLineage(rightInput, inputRef);
-        if (originalExprs == null) {
-          // Bail out
-          return null;
-        }
-        // Right input references might need to be updated if there are
-        // table names clashes with left input
-        final RelDataType fullRowType =
-            SqlValidatorUtil.createJoinType(rexBuilder.getTypeFactory(),
-                rel.getLeft().getRowType(),
-                rel.getRight().getRowType(),
-                null,
-                ImmutableList.of());
-        final Set<RexNode> updatedExprs =
-            ImmutableSet.copyOf(
-                Util.transform(originalExprs, e ->
-                    RexUtil.swapTableReferences(rexBuilder, e,
-                        currentTablesMapping)));
-        mapping.put(RexInputRef.of(idx, fullRowType), updatedExprs);
+    // A join can combine any left alternative with any right alternative,
+    // but columns within either input must still come from a single row.
+    final List<List<RexNode>> leftRows =
+        getInputRows(leftInput, mq, leftFields, 0, ImmutableMap.of());
+    final List<List<RexNode>> rightRows =
+        getInputRows(rightInput, mq, rightFields, nLeftColumns, mapping);
+    if (leftRows == null || rightRows == null) {
+      return null;
+    }
+    final Set<RexNode> result = new HashSet<>();
+    for (List<RexNode> left : leftRows) {
+      for (List<RexNode> right : rightRows) {
+        result.add(
+            outputExpression.accept(new RexShuttle() {
+              @Override public RexNode visitInputRef(RexInputRef ref) {
+                final int i = ref.getIndex();
+                return i < nLeftColumns
+                    ? left.get(leftFields.indexOf(i))
+                    : right.get(rightFields.indexOf(i));
+              }
+            }));
       }
     }
+    return result;
+  }
 
-    // Return result
-    return createAllPossibleExpressions(rexBuilder, outputExpression, mapping);
+  /** Resolves the referenced fields as a single ROW to keep them correlated. */
+  private static @Nullable ImmutableList<List<RexNode>> getInputRows(RelNode input,
+      RelMetadataQuery mq, ImmutableBitSet fields, int offset,
+      Map<RelTableRef, RelTableRef> mapping) {
+    if (fields.isEmpty()) {
+      return ImmutableList.of(ImmutableList.of());
+    }
+    final RexBuilder rexBuilder = input.getCluster().getRexBuilder();
+    final List<RexNode> refs = new ArrayList<>();
+    for (int i : fields) {
+      refs.add(rexBuilder.makeInputRef(input, i - offset));
+    }
+    final RexNode row = rexBuilder.makeCall(SqlStdOperatorTable.ROW, refs);
+    final Set<RexNode> lineage = mq.getExpressionLineage(input, row);
+    if (lineage == null) {
+      return null;
+    }
+    final ImmutableList.Builder<List<RexNode>> rows = ImmutableList.builder();
+    for (RexNode expression : lineage) {
+      if (!expression.isA(SqlKind.ROW)) {
+        return null;
+      }
+      final RexNode resolved =
+          mapping.isEmpty() ? expression
+              : RexUtil.swapTableReferences(rexBuilder, expression, mapping);
+      rows.add(((RexCall) resolved).getOperands());
+    }
+    return rows.build();
   }
 
   /**
    * Expression lineage from {@link Union}.
    *
-   * <p>For Union operator, we might be able to extract multiple origins for the
-   * references in the given expression.
+   * <p>Resolve the expression as a unit per input. For example, in a union of
+   * two scans of the same table, both operands of {@code $0 + $1} refer to
+   * the same scan, so there are two alternatives, not four.
+   *
+   * <p>For a window expression these alternatives describe the origins of
+   * the referenced fields. They do not imply that the window can be evaluated
+   * separately on each input; a partition may span several inputs.
    */
   public @Nullable Set<RexNode> getExpressionLineage(Union rel, RelMetadataQuery mq,
       RexNode outputExpression) {
     final RexBuilder rexBuilder = rel.getCluster().getRexBuilder();
-
-    // Extract input fields referenced by expression
-    final ImmutableBitSet inputFieldsUsed = extractInputRefs(outputExpression);
-
-    // Infer column origin expressions for given references
     final Multimap<List<String>, RelTableRef> qualifiedNamesToRefs = HashMultimap.create();
-    final Map<RexInputRef, Set<RexNode>> mapping = new LinkedHashMap<>();
+    final Set<RexNode> result = new HashSet<>();
     for (RelNode input : rel.getInputs()) {
-      // Gather table references
-      final Map<RelTableRef, RelTableRef> currentTablesMapping = new HashMap<>();
+      final Set<RexNode> expressions = mq.getExpressionLineage(input, outputExpression);
       final Set<RelTableRef> tableRefs = mq.getTableReferences(input);
-      if (tableRefs == null) {
-        // Bail out
+      if (expressions == null || tableRefs == null) {
         return null;
       }
-      for (RelTableRef tableRef : tableRefs) {
-        int shift = 0;
-        Collection<RelTableRef> lRefs =
-            qualifiedNamesToRefs.get(tableRef.getQualifiedName());
-        if (lRefs != null) {
-          shift = lRefs.size();
-        }
-        currentTablesMapping.put(tableRef,
-            RelTableRef.of(tableRef.getTable(), shift + tableRef.getEntityNumber()));
+      final Map<RelTableRef, RelTableRef> mapping =
+          shiftTableReferences(qualifiedNamesToRefs, tableRefs);
+      for (RexNode expression : expressions) {
+        result.add(RexUtil.swapTableReferences(rexBuilder, expression, mapping));
       }
-      // Map references
-      for (int idx : inputFieldsUsed) {
-        final RexInputRef inputRef = RexInputRef.of(idx, input.getRowType().getFieldList());
-        final Set<RexNode> originalExprs = mq.getExpressionLineage(input, inputRef);
-        if (originalExprs == null) {
-          // Bail out
-          return null;
-        }
-        // References might need to be updated
-        final RexInputRef ref = RexInputRef.of(idx, rel.getRowType().getFieldList());
-        final Set<RexNode> updatedExprs =
-            originalExprs.stream()
-                .map(e ->
-                    RexUtil.swapTableReferences(rexBuilder, e,
-                        currentTablesMapping))
-                .collect(Collectors.toSet());
-        final Set<RexNode> set = mapping.get(ref);
-        if (set != null) {
-          set.addAll(updatedExprs);
-        } else {
-          mapping.put(ref, updatedExprs);
-        }
-      }
-      // Add to existing qualified names
-      for (RelTableRef newRef : currentTablesMapping.values()) {
-        qualifiedNamesToRefs.put(newRef.getQualifiedName(), newRef);
+      for (RelTableRef ref : mapping.values()) {
+        qualifiedNamesToRefs.put(ref.getQualifiedName(), ref);
       }
     }
-
-    // Return result
-    return createAllPossibleExpressions(rexBuilder, outputExpression, mapping);
+    return result;
   }
 
-  /**
-   * Expression lineage from Project.
-   */
-  public @Nullable Set<RexNode> getExpressionLineage(Project rel,
-      final RelMetadataQuery mq, RexNode outputExpression) {
-    final RelNode input = rel.getInput();
-    final RexBuilder rexBuilder = rel.getCluster().getRexBuilder();
-
-    // Extract input fields referenced by expression
-    final ImmutableBitSet inputFieldsUsed = extractInputRefs(outputExpression);
-
-    // Infer column origin expressions for given references
-    final Map<RexInputRef, Set<RexNode>> mapping = new LinkedHashMap<>();
-    for (int idx : inputFieldsUsed) {
-      final RexNode inputExpr = rel.getProjects().get(idx);
-      final Set<RexNode> originalExprs = mq.getExpressionLineage(input, inputExpr);
-      if (originalExprs == null) {
-        // Bail out
-        return null;
-      }
-      final RexInputRef ref = RexInputRef.of(idx, rel.getRowType().getFieldList());
-      mapping.put(ref, originalExprs);
+  /** Offsets occurrences by the number of scans of the same table in prior inputs. */
+  private static Map<RelTableRef, RelTableRef> shiftTableReferences(
+      Multimap<List<String>, RelTableRef> previous, Set<RelTableRef> tableRefs) {
+    final Map<RelTableRef, RelTableRef> mapping = new HashMap<>();
+    for (RelTableRef ref : tableRefs) {
+      final int shift = previous.get(ref.getQualifiedName()).size();
+      mapping.put(ref, RelTableRef.of(ref.getTable(), shift + ref.getEntityNumber()));
     }
+    return mapping;
+  }
 
-    // Return result
-    return createAllPossibleExpressions(rexBuilder, outputExpression, mapping);
+  /** Expression lineage from Project. */
+  public @Nullable Set<RexNode> getExpressionLineage(Project rel,
+      RelMetadataQuery mq, RexNode outputExpression) {
+    return mq.getExpressionLineage(rel.getInput(),
+        RelOptUtil.pushPastProject(outputExpression, rel));
   }
 
   /**
@@ -461,28 +397,8 @@ public class RelMdExpressionLineage
    */
   public @Nullable Set<RexNode> getExpressionLineage(Calc calc,
       RelMetadataQuery mq, RexNode outputExpression) {
-    final RelNode input = calc.getInput();
-    final RexBuilder rexBuilder = calc.getCluster().getRexBuilder();
-    // Extract input fields referenced by expression
-    final ImmutableBitSet inputFieldsUsed = extractInputRefs(outputExpression);
-
-    // Infer column origin expressions for given references
-    final Map<RexInputRef, Set<RexNode>> mapping = new LinkedHashMap<>();
-    Pair<ImmutableList<RexNode>, ImmutableList<RexNode>> calcProjectsAndFilter =
-        calc.getProgram().split();
-    for (int idx : inputFieldsUsed) {
-      final RexNode inputExpr = calcProjectsAndFilter.getKey().get(idx);
-      final Set<RexNode> originalExprs = mq.getExpressionLineage(input, inputExpr);
-      if (originalExprs == null) {
-        // Bail out
-        return null;
-      }
-      final RexInputRef ref = RexInputRef.of(idx, calc.getRowType().getFieldList());
-      mapping.put(ref, originalExprs);
-    }
-
-    // Return result
-    return createAllPossibleExpressions(rexBuilder, outputExpression, mapping);
+    return mq.getExpressionLineage(calc.getInput(),
+        RelOptUtil.pushPastCalc(outputExpression, calc));
   }
 
   /**
