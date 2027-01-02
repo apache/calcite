@@ -28,12 +28,23 @@ import java.util.Locale;
  * Collation that uses a specific {@link Collator} for comparison.
  */
 public class JavaCollation extends SqlCollation {
+  /** End of the name of every JavaCollation. */
+  public static final String NAME_SUFFIX = "$JAVA_COLLATOR";
+
   private final Collator collator;
 
   public JavaCollation(Coercibility coercibility, Locale locale, Charset charset, int strength) {
     super(coercibility, locale, charset, getStrengthString(strength));
     collator = Collator.getInstance(locale);
     collator.setStrength(strength);
+  }
+
+  /** Creates a JavaCollation from its name, as returned by
+   * {@link #getCollationName()}. */
+  public JavaCollation(String collation, Coercibility coercibility) {
+    super(collation, coercibility);
+    collator = Collator.getInstance(locale);
+    collator.setStrength(getStrengthValue(strength));
   }
 
   // Strength values
@@ -57,9 +68,24 @@ public class JavaCollation extends SqlCollation {
     }
   }
 
+  private static int getStrengthValue(String strength) {
+    switch (strength) {
+    case STRENGTH_PRIMARY:
+      return Collator.PRIMARY;
+    case STRENGTH_SECONDARY:
+      return Collator.SECONDARY;
+    case STRENGTH_TERTIARY:
+      return Collator.TERTIARY;
+    case STRENGTH_IDENTICAL:
+      return Collator.IDENTICAL;
+    default:
+      throw new IllegalArgumentException("Incorrect strength: " + strength);
+    }
+  }
+
   @Override protected String generateCollationName(
       Charset charset) {
-    return super.generateCollationName(charset) + "$JAVA_COLLATOR";
+    return super.generateCollationName(charset) + NAME_SUFFIX;
   }
 
   @Override public @Nullable Collator getCollator() {
