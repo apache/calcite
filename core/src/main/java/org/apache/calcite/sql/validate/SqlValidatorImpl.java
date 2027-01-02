@@ -9084,6 +9084,8 @@ public class SqlValidatorImpl implements SqlValidatorWithHints {
     private final List<String> aliasList;
     private final SqlSelect select;
     private final SqlNode root;
+    private int aggregateDepth;
+    private @Nullable SqlCall windowedCall;
 
     OrderExpressionExpander(SqlSelect select, SqlNode root) {
       super(getOrderScope(select));
@@ -9169,6 +9171,22 @@ public class SqlValidatorImpl implements SqlValidatorWithHints {
         RelDataTypeField field = nameMatcher.field(rowType, alias);
         if (field != null) {
           final SqlNode expanded = nthSelectItem(field.getIndex(), id.getParserPosition());
+          if (aggregateDepth > 0 && aggOrOverFinder.findAgg(expanded) != null) {
+            // An alias for an aggregate expression can never be valid inside
+            // an aggregate argument, as it would nest aggregates. Resolve to
+            // the input column of the same name, if one exists, e.g.
+            // 'select max(sal) as sal from emp order by max(sal)'.
+            final SelectScope selectScope = getRawSelectScopeNonNull(select);
+            final SqlNode common =
+                expandCommonColumn(select, id, selectScope, false);
+            if (common != id) {
+              return common;
+            }
+            if (!selectScope.findQualifyingTableNames(alias, id, nameMatcher)
+                .isEmpty()) {
+              return selectScope.fullyQualify(id).identifier;
+            }
+          }
           if (getScope() instanceof SqlLambdaScope) {
             // The select item replaces the alias in the lambda body
             checkLegalInLambda(expanded, id);
@@ -9230,21 +9248,88 @@ public class SqlValidatorImpl implements SqlValidatorWithHints {
           return lambda;
         }
         final SqlNode body = lambda.getExpression();
-        final SqlNode expandedBody =
-            requireNonNull(body.accept(this), "expandedBody");
+        final int previousDepth = aggregateDepth;
+        final SqlCall previousWindowedCall = windowedCall;
+        aggregateDepth = 0;
+        windowedCall = null;
+        final SqlNode expandedBody;
+        try {
+          expandedBody = requireNonNull(body.accept(this), "expandedBody");
+        } finally {
+          aggregateDepth = previousDepth;
+          windowedCall = previousWindowedCall;
+        }
         if (expandedBody != body) {
           lambda.setOperand(1, expandedBody);
           validateLambda(lambda);
         }
         return lambda;
       }
+      final SqlCall previousWindowedCall = windowedCall;
+      final boolean windowed = call == windowedCall;
+      if (windowed) {
+        switch (call.getKind()) {
+        case FILTER:
+        case WITHIN_DISTINCT:
+        case WITHIN_GROUP:
+        case IGNORE_NULLS:
+        case RESPECT_NULLS:
+        case SEPARATOR:
+          windowedCall = call.operand(0) instanceof SqlCall
+              ? call.operand(0) : null;
+          break;
+        default:
+          windowedCall = null;
+          break;
+        }
+      }
+      final boolean aggregate = !windowed && isAggregate(call);
       // Only visit expression arguments. For DOT calls (e.g. 'employees[1].detail'),
       // operand[1] is a field name, not a column reference, and must not be qualified.
       CallCopyingArgHandler argHandler = new CallCopyingArgHandler(call, false);
-      call.getOperator().acceptCall(this, call, true, argHandler);
+      try {
+        if (call.getKind() == SqlKind.OVER
+            && call.operand(0) instanceof SqlCall) {
+          windowedCall = call.operand(0);
+        }
+        if (aggregate) {
+          aggregateDepth++;
+        }
+        call.getOperator().acceptCall(this, call, true, argHandler);
+      } finally {
+        if (aggregate) {
+          aggregateDepth--;
+        }
+        windowedCall = windowed ? null : previousWindowedCall;
+      }
       final SqlNode expanded = argHandler.result();
       setOriginal(expanded, call);
       return expanded;
+    }
+
+    private boolean isAggregate(SqlCall call) {
+      final SqlOperator operator = call.getOperator();
+      if (operator.isAggregator() && !operator.requiresOver()) {
+        return true;
+      }
+      if (operator instanceof SqlFunction) {
+        final SqlFunction function = (SqlFunction) operator;
+        if (function.getFunctionType().isUserDefinedNotSpecificFunction()) {
+          final List<SqlOperator> list = new ArrayList<>();
+          final SqlIdentifier identifier = function.getSqlIdentifier();
+          if (identifier != null) {
+            opTab.lookupOperatorOverloads(identifier,
+                function.getFunctionType(), SqlSyntax.FUNCTION, list,
+                catalogReader.nameMatcher());
+            for (SqlOperator operator2 : list) {
+              if (operator2.isAggregator() && !operator2.requiresOver()) {
+                return true;
+              }
+            }
+          }
+        }
+      }
+      return false;
     }
   }
 
