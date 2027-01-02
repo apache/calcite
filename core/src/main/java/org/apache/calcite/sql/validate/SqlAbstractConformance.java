@@ -192,4 +192,8 @@ public abstract class SqlAbstractConformance implements SqlConformance {
   @Override public boolean isPipeSyntaxAllowed() {
     return SqlConformanceEnum.DEFAULT.isPipeSyntaxAllowed();
   }
+
+  @Override public boolean allowStringType() {
+    return SqlConformanceEnum.DEFAULT.allowStringType();
+  }
 }

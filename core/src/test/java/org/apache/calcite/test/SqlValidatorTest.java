@@ -1727,6 +1727,51 @@ public class SqlValidatorTest extends SqlValidatorTestCase {
         .withConformance(SqlConformanceEnum.LENIENT).ok();
   }
 
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-5806">[CALCITE-5806]
+   * Add a String data type (enabled in Apache Spark and BigQuery)</a>.
+   *
+   * @see SqlConformance#allowStringType() */
+  @Test void testStringType() {
+    for (SqlConformance conformance
+        : new SqlConformance[] {
+            SqlConformanceEnum.BABEL,
+            SqlConformanceEnum.BIG_QUERY,
+            SqlConformanceEnum.LENIENT,
+            new SqlDelegatingConformance(SqlConformanceEnum.BIG_QUERY) { } }) {
+      final SqlValidatorFixture f = fixture().withConformance(conformance);
+      f.withSql("select cast(1 as string)").columnType("VARCHAR NOT NULL");
+      f.withSql("select cast(1 as String)").columnType("VARCHAR NOT NULL");
+      f.withSql("select cast(null as string)").columnType("VARCHAR");
+      f.withSql("select cast(mgr as string) from emp").columnType("VARCHAR");
+      f.withSql("select cast(1 as string) || 'b'").columnType("VARCHAR NOT NULL");
+      f.withSql("select cast(null as string array)").columnType("VARCHAR ARRAY");
+      f.withSql("select cast(null as map<string, int>)")
+          .columnType("(VARCHAR NOT NULL, INTEGER) MAP");
+      f.withSql("select cast(null as row(a string, b int))")
+          .columnType("RecordType(VARCHAR A, INTEGER B)");
+
+      // A quoted or qualified name is always a user-defined type
+      f.withSql("select cast(1 as ^\"STRING\"^)")
+          .fails("Unknown identifier 'STRING'");
+      f.withSql("select cast(1 as ^sales.string^)")
+          .fails("Unknown identifier 'SALES\\.STRING'");
+    }
+
+    // STRING is not a reserved word
+    sql("select string from (values (1)) as t (string)")
+        .withConformance(SqlConformanceEnum.BIG_QUERY)
+        .columnType("INTEGER NOT NULL");
+
+    // Not allowed in other conformance levels
+    final SqlValidatorFixture f = sql("select cast(1 as ^string^) from emp");
+    f.fails("Unknown identifier 'STRING'");
+    f.withConformance(SqlConformanceEnum.STRICT_2003)
+        .fails("Unknown identifier 'STRING'");
+    f.withConformance(new SqlAbstractConformance() { })
+        .fails("Unknown identifier 'STRING'");
+  }
+
   @Test void testGeographyType() {
     final String cast = "select cast(null as geography)";
     sql(cast).withConformance(SqlConformanceEnum.BABEL).columnType("GEOGRAPHY");

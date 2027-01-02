@@ -714,4 +714,15 @@ SELECT greatest(null, null) AS x;
 
 !ok
 
+# [CALCITE-5806] Add a String data type (enabled in Apache Spark and BigQuery)
+select cast(1 as string) || 'b' as out;
++-----+
+| OUT |
++-----+
+| 1b  |
++-----+
+(1 row)
+
+!ok
+
 # End spark.iq

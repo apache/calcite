@@ -18,6 +18,7 @@ package org.apache.calcite.sql;
 
 import org.apache.calcite.rel.type.RelDataType;
 import org.apache.calcite.sql.parser.SqlParserPos;
+import org.apache.calcite.sql.type.SqlTypeName;
 import org.apache.calcite.sql.validate.SqlValidator;
 import org.apache.calcite.util.Litmus;
 
@@ -46,7 +47,24 @@ public class SqlUserDefinedTypeNameSpec extends SqlTypeNameSpec {
   @Override public RelDataType deriveType(SqlValidator validator) {
     // The type name is a compound identifier, that means it is a UDT,
     // use SqlValidator to deduce its type from the Schema.
-    return validator.getValidatedNodeType(getTypeName());
+    final SqlIdentifier typeName = getTypeName();
+    if (isStringSynonym(typeName)
+        && validator.config().conformance().allowStringType()
+        && validator.getValidatedNodeTypeIfKnown(typeName) == null) {
+      // There is no user-defined type called STRING, and the conformance allows
+      // STRING as a synonym for VARCHAR.
+      return new SqlBasicTypeNameSpec(SqlTypeName.VARCHAR, getParserPos())
+          .deriveType(validator);
+    }
+    return validator.getValidatedNodeType(typeName);
+  }
+
+  /** Returns whether a type name is the unquoted, unqualified name
+   * {@code STRING}, in any case. */
+  private static boolean isStringSynonym(SqlIdentifier typeName) {
+    return typeName.isSimple()
+        && !typeName.isComponentQuoted(0)
+        && typeName.getSimple().equalsIgnoreCase("STRING");
   }
 
   @Override public void unparse(SqlWriter writer, int leftPrec, int rightPrec) {

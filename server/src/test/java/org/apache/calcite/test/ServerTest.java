@@ -109,6 +109,43 @@ class ServerTest {
     executor.execute((SqlTruncateTable) o, context);
   }
 
+  /** Test case for
+   * <a href="https://issues.apache.org/jira/browse/CALCITE-5806">[CALCITE-5806]
+   * Add a String data type (enabled in Apache Spark and BigQuery)</a>. */
+  @Test void testStringType() throws Exception {
+    // Not allowed in the default conformance
+    try (Connection c = connect();
+         Statement s = c.createStatement()) {
+      assertThrows(SQLException.class,
+          () -> s.execute("create table t (s string)"));
+    }
+
+    final String url = URL + "conformance=LENIENT;parserFactory="
+        + ServerDdlExecutor.class.getName() + "#PARSER_FACTORY";
+    try (Connection c = DriverManager.getConnection(url);
+         Statement s = c.createStatement()) {
+      s.execute("create table t (s string not null)");
+      s.executeUpdate("insert into t values ('abc')");
+      try (ResultSet r =
+               s.executeQuery("select s, cast(12 as string) from t")) {
+        assertThat(r.getMetaData().getColumnTypeName(1), is("VARCHAR"));
+        assertThat(r.next(), is(true));
+        assertThat(r.getString(1), is("abc"));
+        assertThat(r.getString(2), is("12"));
+        assertThat(r.next(), is(false));
+      }
+
+      // A user-defined type called STRING takes precedence
+      s.execute("create type string as bigint");
+      s.execute("create table t2 (s string)");
+      try (ResultSet r =
+               s.executeQuery("select s, cast('12' as string) from t2")) {
+        assertThat(r.getMetaData().getColumnTypeName(1), is("BIGINT"));
+        assertThat(r.getMetaData().getColumnTypeName(2), is("BIGINT"));
+      }
+    }
+  }
+
   @Test void testUpdate() throws Exception {
     try (Connection c = connect();
          Statement s = c.createStatement()) {

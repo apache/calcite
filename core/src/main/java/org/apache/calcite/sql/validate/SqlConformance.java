@@ -550,6 +550,27 @@ public interface SqlConformance {
   }
 
   /**
+   * Whether to allow {@code STRING} as a type name, as a synonym for
+   * {@code VARCHAR} with unspecified precision.
+   *
+   * <p>{@code STRING} is not a reserved word. If the schema contains a
+   * user-defined type called {@code STRING}, that type takes precedence.
+   *
+   * <p>{@code STRING} is not part of the SQL standard, but is the usual name
+   * of the character type in several databases, notably BigQuery, Hive and
+   * Spark SQL.
+   *
+   * <p>Among the built-in conformance levels, true in
+   * {@link SqlConformanceEnum#BABEL},
+   * {@link SqlConformanceEnum#BIG_QUERY},
+   * {@link SqlConformanceEnum#LENIENT};
+   * false otherwise.
+   */
+  default boolean allowStringType() {
+    return false;
+  }
+
+  /**
    * Whether the least restrictive type of a number of CHAR types of different
    * lengths should be a VARCHAR type. And similarly BINARY to VARBINARY.
    *

@@ -1466,6 +1466,10 @@ Note:
   it will rely on the supplied time zone to provide correct semantics.
 * GEOMETRY is allowed only in certain
   [conformance levels]({{ site.apiRoot }}/org/apache/calcite/sql/validate/SqlConformance.html#allowGeometry--).
+* STRING is a synonym for VARCHAR, with unspecified precision, in certain
+  [conformance levels]({{ site.apiRoot }}/org/apache/calcite/sql/validate/SqlConformance.html#allowStringType--).
+  It is not a reserved word, and a user-defined type called STRING takes
+  precedence.
 * GEOGRAPHY is available in `BABEL` and `LENIENT` conformance.
   See [GEOGRAPHY](#geography) for the type and execution rules.
 * Interval literals may only use time units
