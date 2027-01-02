@@ -287,6 +287,58 @@ public class TimeFrameSet {
     return timestamp;
   }
 
+  /** Computes "TIMESTAMPADD(frame, interval, time)", where {@code time} is
+   * the number of milliseconds since midnight. Fixed-duration frames wrap
+   * around midnight; calendar frames preserve the time. */
+  public int addTime(int time, int interval, TimeFrame frame) {
+    final BigFraction perMilli = frame.per(get(TimeUnit.MILLISECOND));
+    if (perMilli != null && perMilli.getNumerator().signum() > 0) {
+      final BigInteger millis =
+          BigInteger.valueOf(interval)
+              .multiply(perMilli.getDenominator())
+              .divide(perMilli.getNumerator());
+      return BigInteger.valueOf(time)
+          .add(millis)
+          .mod(BigInteger.valueOf(MILLIS_PER_DAY))
+          .intValueExact();
+    }
+    if (isCalendarTimeFrame(frame)) {
+      return time;
+    }
+    throw new IllegalArgumentException(
+        "Unsupported TIME arithmetic frame: " + frame.name());
+  }
+
+  /** Computes "TIMESTAMPDIFF(frame, time, time2)", where {@code time} and
+   * {@code time2} are numbers of milliseconds since midnight. Calendar
+   * differences are zero; fixed-duration differences truncate toward
+   * zero. */
+  public long diffTime(int time, int time2, TimeFrame frame) {
+    final BigFraction perMilli = frame.per(get(TimeUnit.MILLISECOND));
+    if (perMilli != null && perMilli.getNumerator().signum() > 0) {
+      return BigInteger.valueOf((long) time2 - time)
+          .multiply(perMilli.getNumerator())
+          .divide(perMilli.getDenominator())
+          .longValueExact();
+    }
+    if (isCalendarTimeFrame(frame)) {
+      return 0L;
+    }
+    throw new IllegalArgumentException(
+        "Unsupported TIME arithmetic frame: " + frame.name());
+  }
+
+  private boolean isCalendarTimeFrame(TimeFrame frame) {
+    final BigFraction perMonth = frame.per(get(TimeUnit.MONTH));
+    if (perMonth != null
+        && perMonth.getNumerator().equals(BigInteger.ONE)) {
+      return true;
+    }
+    final BigFraction perIsoYear = frame.per(get(TimeUnit.ISOYEAR));
+    return perIsoYear != null
+        && perIsoYear.getNumerator().equals(BigInteger.ONE);
+  }
+
   /** Builds a collection of time frames. */
   public interface Builder {
     /** Creates a {@code TimeFrameSet}. */
