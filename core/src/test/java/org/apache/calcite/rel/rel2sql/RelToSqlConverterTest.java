@@ -128,6 +128,7 @@ import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
 
 import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.opentest4j.TestAbortedException;
 
@@ -13130,6 +13131,7 @@ class RelToSqlConverterTest {
    * <a href="https://issues.apache.org/jira/browse/CALCITE-7355">[CALCITE-7355]
    * RelToSqlConverter throws exception
    * when the join condition contains a correlated subquery</a>. */
+  @Tag("modelClassLoading")
   @Test void testCorrelateInJoinCondition() {
     final String sql = "SELECT E.EMPNO\n"
         + "FROM EMP E\n"
