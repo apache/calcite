@@ -571,4 +571,23 @@ from (values 10, 20, 30) as t(x);
 
 !ok
 
+# [CALCITE-5701] Add NAMED_STRUCT function (enabled in Spark library)
+# Access to a field of a ROW by name.
+# Result validated with Spark 4.3.0, using STRUCT(deptno AS a, ...) instead of
+# ROW, and without b2, because Spark has no access to a field by ordinal.
+SELECT r['a'] AS a, r['b']['c'] AS c, r['b'] AS b, r[2] AS b2
+FROM (SELECT ROW(deptno AS "a", ROW(dname AS "c") AS "b") AS r
+  FROM "scott".dept) AS t
+WHERE r['a'] < 30
+ORDER BY r['a'];
++----+------------+--------------+--------------+
+| A  | C          | B            | B2           |
++----+------------+--------------+--------------+
+| 10 | ACCOUNTING | {ACCOUNTING} | {ACCOUNTING} |
+| 20 | RESEARCH   | {RESEARCH}   | {RESEARCH}   |
++----+------------+--------------+--------------+
+(2 rows)
+
+!ok
+
 # End struct.iq

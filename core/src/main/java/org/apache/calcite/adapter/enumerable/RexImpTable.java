@@ -265,6 +265,7 @@ import static org.apache.calcite.sql.fun.SqlLibraryOperators.MAX_BY;
 import static org.apache.calcite.sql.fun.SqlLibraryOperators.MD5;
 import static org.apache.calcite.sql.fun.SqlLibraryOperators.MIN_BY;
 import static org.apache.calcite.sql.fun.SqlLibraryOperators.MONTHNAME;
+import static org.apache.calcite.sql.fun.SqlLibraryOperators.NAMED_STRUCT;
 import static org.apache.calcite.sql.fun.SqlLibraryOperators.OFFSET;
 import static org.apache.calcite.sql.fun.SqlLibraryOperators.ORDINAL;
 import static org.apache.calcite.sql.fun.SqlLibraryOperators.PARSE_DATE;
@@ -1187,6 +1188,7 @@ public class RexImpTable implements RexImplementorTable {
       define(ARRAY_VALUE_CONSTRUCTOR, value);
       defineMethod(ARRAY, BuiltInMethod.ARRAYS_AS_LIST.method, NullPolicy.NONE);
       defineMethod(MAP, BuiltInMethod.MAP.method, NullPolicy.NONE);
+      define(NAMED_STRUCT, new NamedStructImplementor());
 
       // ITEM operator
       define(ITEM, new ItemImplementor());
@@ -4026,6 +4028,22 @@ public class RexImpTable implements RexImplementorTable {
       default:
         throw new AssertionError();
       }
+    }
+  }
+
+  /** Implementor for the {@code NAMED_STRUCT} function.
+   *
+   * <p>The runtime representation is the same as that of {@code ROW}. The field
+   * names are only in the type. */
+  private static class NamedStructImplementor extends MethodImplementor {
+    NamedStructImplementor() {
+      super(BuiltInMethod.ARRAY.method, NullPolicy.NONE, false);
+    }
+
+    @Override Expression implementSafe(RexToLixTranslator translator,
+        RexCall call, List<Expression> argValueList) {
+      return super.implementSafe(translator, call,
+          Util.quotientList(argValueList, 2, 1));
     }
   }
 

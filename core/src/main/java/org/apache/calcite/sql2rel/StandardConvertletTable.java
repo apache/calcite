@@ -1158,10 +1158,16 @@ public class StandardConvertletTable extends ReflectiveConvertletTable {
         throw new AssertionError("Cannot access field at position "
             + index + " within ROW type: " + operandType);
       } else {
-        RelDataTypeField relDataTypeField = collectionType.getFieldList().get(index - 1);
-        return rexBuilder.makeFieldAccess(
-            exprs.get(0), relDataTypeField.getName(), false);
+        // Access by ordinal, because field names may not be unique
+        return rexBuilder.makeFieldAccess(exprs.get(0), index - 1);
       }
+    }
+    if (isRowTypeField && SqlTypeUtil.inCharFamily(exprs.get(1).getType())) {
+      // The validator has checked that the name is a literal, and that the
+      // field exists, using a case-insensitive match.
+      final String fieldName =
+          requireNonNull(RexLiteral.stringValue(exprs.get(1)), "fieldName");
+      return rexBuilder.makeFieldAccess(exprs.get(0), fieldName, false);
     }
     RelDataType type = rexBuilder.deriveReturnType(op, exprs);
     return rexBuilder.makeCall(call.getParserPosition(), type, op, RexUtil.flatten(exprs, op));

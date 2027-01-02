@@ -765,8 +765,7 @@ public abstract class SqlImplementor {
           referencedExpr = ((RexFieldAccess) referencedExpr).getReferenceExpr();
         }
         SqlIdentifier sqlIdentifier;
-        switch (referencedExpr.getKind()) {
-        case CORREL_VARIABLE:
+        if (referencedExpr.getKind() == SqlKind.CORREL_VARIABLE) {
           final RexCorrelVariable variable = (RexCorrelVariable) referencedExpr;
           final Context correlAliasContext = getAliasContext(variable);
           final RexFieldAccess lastAccess = requireNonNull(accesses.pollLast());
@@ -776,24 +775,24 @@ public abstract class SqlImplementor {
             return node;
           }
           sqlIdentifier = (SqlIdentifier) node;
-          break;
-        case ROW:
-        case ITEM:
-          // The referenced expression (e.g. an array/map ITEM access) must be
-          // unparsed as its own SqlNode so that the target dialect quotes each
-          // part correctly. Combine it with the accessed field names using the
-          // DOT operator instead of collapsing everything into a single
-          // identifier name (which would get quoted as one token).
-          SqlNode dotNode = toSql(program, referencedExpr);
-          RexFieldAccess dotAccess;
-          while ((dotAccess = accesses.pollLast()) != null) {
-            dotNode =
-                SqlStdOperatorTable.DOT.createCall(POS, dotNode,
-                    new SqlIdentifier(dotAccess.getField().getName(), POS));
+        } else {
+          final SqlNode referencedNode = toSql(program, referencedExpr);
+          if (!(referencedNode instanceof SqlIdentifier)) {
+            // The referenced expression (e.g. an array/map ITEM access) must be
+            // unparsed as its own SqlNode so that the target dialect quotes each
+            // part correctly. Combine it with the accessed field names using the
+            // DOT operator instead of collapsing everything into a single
+            // identifier name (which would get quoted as one token).
+            SqlNode dotNode = referencedNode;
+            RexFieldAccess dotAccess;
+            while ((dotAccess = accesses.pollLast()) != null) {
+              dotNode =
+                  SqlStdOperatorTable.DOT.createCall(POS, dotNode,
+                      new SqlIdentifier(dotAccess.getField().getName(), POS));
+            }
+            return dotNode;
           }
-          return dotNode;
-        default:
-          sqlIdentifier = (SqlIdentifier) toSql(program, referencedExpr);
+          sqlIdentifier = (SqlIdentifier) referencedNode;
         }
 
         int nameIndex = sqlIdentifier.names.size();

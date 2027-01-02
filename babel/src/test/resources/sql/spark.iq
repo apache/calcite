@@ -714,4 +714,116 @@ SELECT greatest(null, null) AS x;
 
 !ok
 
+#####################################################################
+# NAMED_STRUCT
+#
+# NAMED_STRUCT(name, value [, name, value]*)
+# Returns a struct with the given field names and values.
+
+# Test cases for [CALCITE-5701] Add NAMED_STRUCT function (enabled in Spark library)
+# Result validated with Spark 4.3.0.
+SELECT named_struct('a', 1, 'b', named_struct('c', 2)) AS s;
++----------+
+| S        |
++----------+
+| {1, {2}} |
++----------+
+(1 row)
+
+!ok
+
+# The full type is
+#   ROW(a INTEGER NOT NULL, b ROW(c INTEGER NOT NULL) NOT NULL) NOT NULL
+# but JDBC, and therefore "!type", gives only "STRUCT".
+SELECT named_struct('a', 1, 'b', named_struct('c', 2)) AS s;
+S STRUCT NOT NULL
+!type
+
+# The struct is not null, even if all of its fields are null
+# Result validated with Spark 4.3.0.
+SELECT named_struct('a', CAST(NULL AS INTEGER)) AS s,
+  named_struct('a', CAST(NULL AS INTEGER)) IS NULL AS n;
++--------+-------+
+| S      | N     |
++--------+-------+
+| {null} | false |
++--------+-------+
+(1 row)
+
+!ok
+
+# Values and field access over a table
+# Result validated with Spark 4.3.0.
+SELECT s['name'] AS name, s['loc']['city'] AS city, s['deptno'] AS n
+FROM (
+  SELECT named_struct('deptno', deptno, 'name', dname,
+      'loc', named_struct('city', loc)) AS s
+  FROM dept) AS t
+WHERE s['deptno'] > 10
+ORDER BY s['deptno'];
++------------+---------+----+
+| NAME       | CITY    | N  |
++------------+---------+----+
+| RESEARCH   | DALLAS  | 20 |
+| SALES      | CHICAGO | 30 |
+| OPERATIONS | BOSTON  | 40 |
++------------+---------+----+
+(3 rows)
+
+!ok
+
+# Access to a field of a struct that may be null
+# Result validated with Spark 4.3.0.
+SELECT d.deptno, e.s['m'] AS m
+FROM dept AS d
+LEFT JOIN (
+  SELECT deptno, named_struct('m', max(sal)) AS s
+  FROM emp
+  GROUP BY deptno) AS e ON d.deptno = e.deptno
+ORDER BY d.deptno;
++--------+---------+
+| DEPTNO | M       |
++--------+---------+
+|     10 | 5000.00 |
+|     20 | 3000.00 |
+|     30 | 2850.00 |
+|     40 |         |
++--------+---------+
+(4 rows)
+
+!ok
+
+# UNION matches the fields of structs by position, not by name; the names are
+# those of the first input
+# Result validated with Spark 4.3.0.
+SELECT s, s['a'] AS a, s['b'] AS b
+FROM (
+  SELECT named_struct('a', 1, 'b', 2) AS s
+  UNION
+  SELECT named_struct('b', 3, 'a', 4)) AS t
+ORDER BY a;
++--------+---+---+
+| S      | A | B |
++--------+---+---+
+| {1, 2} | 1 | 2 |
+| {3, 4} | 3 | 4 |
++--------+---+---+
+(2 rows)
+
+!ok
+
+# As above, but the structs are duplicates, although their field names differ
+# Result validated with Spark 4.3.0.
+SELECT named_struct('a', 1, 'b', 2) AS s
+UNION
+SELECT named_struct('b', 1, 'a', 2);
++--------+
+| S      |
++--------+
+| {1, 2} |
++--------+
+(1 row)
+
+!ok
+
 # End spark.iq

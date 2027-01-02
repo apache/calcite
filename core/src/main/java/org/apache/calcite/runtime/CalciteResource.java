@@ -806,6 +806,12 @@ public interface CalciteResource {
   @BaseMessage("Map requires an even number of arguments")
   ExInst<SqlValidatorException> mapRequiresEvenArgCount();
 
+  @BaseMessage("NAMED_STRUCT requires an even number of arguments")
+  ExInst<SqlValidatorException> namedStructRequiresEvenArgCount();
+
+  @BaseMessage("Field name in NAMED_STRUCT must be a non-null character literal")
+  ExInst<SqlValidatorException> namedStructRequiresLiteralFieldName();
+
   @BaseMessage("Arguments of function ''{0}'' should all be of type MAP, but ''{1}'' was found")
   ExInst<SqlValidatorException> typesShouldAllBeMap(String funcName, String type);
 

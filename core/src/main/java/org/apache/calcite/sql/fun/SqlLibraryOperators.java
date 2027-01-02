@@ -76,6 +76,7 @@ import static org.apache.calcite.sql.fun.SqlLibrary.SPARK;
 import static org.apache.calcite.sql.fun.SqlStdOperatorTable.BITCOUNT;
 import static org.apache.calcite.sql.type.OperandTypes.STRING_FIRST_OBJECT_REPEAT;
 import static org.apache.calcite.sql.type.OperandTypes.STRING_FIRST_STRING_ARRAY_REPEAT;
+import static org.apache.calcite.sql.validate.SqlNonNullableAccessors.getOperandLiteralValueOrThrow;
 import static org.apache.calcite.util.Static.RESOURCE;
 
 import static java.util.Objects.requireNonNull;
@@ -1452,6 +1453,29 @@ public abstract class SqlLibraryOperators {
       SqlBasicFunction.create("MAP",
           SqlLibraryOperators::mapReturnType,
           OperandTypes.MAP_FUNCTION,
+          SqlFunctionCategory.SYSTEM);
+
+  private static RelDataType namedStructReturnType(SqlOperatorBinding opBinding) {
+    final RelDataTypeFactory.Builder builder =
+        opBinding.getTypeFactory().builder();
+    for (int i = 0; i < opBinding.getOperandCount(); i += 2) {
+      builder.add(getOperandLiteralValueOrThrow(opBinding, i, String.class),
+          opBinding.getOperandType(i + 1));
+    }
+    // Unlike ROW, the struct is not null even if all of its fields are null.
+    return builder.build();
+  }
+
+  /** The "NAMED_STRUCT(name, value [, name, value ]*)" function (Spark);
+   * similar to the standard row constructor with named fields,
+   * "ROW(value AS name [, value AS name ]*)".
+   *
+   * <p>Each name must be a character literal. */
+  @LibraryOperator(libraries = {SPARK})
+  public static final SqlFunction NAMED_STRUCT =
+      SqlBasicFunction.create("NAMED_STRUCT",
+          SqlLibraryOperators::namedStructReturnType,
+          OperandTypes.NAMED_STRUCT,
           SqlFunctionCategory.SYSTEM);
 
   private static RelDataType arrayAppendPrependReturnType(SqlOperatorBinding opBinding) {
