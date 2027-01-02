@@ -41,6 +41,7 @@ import org.apache.calcite.rel.core.Sort;
 import org.apache.calcite.rel.rules.CoreRules;
 import org.apache.calcite.rel.rules.FilterProjectTransposeRule;
 import org.apache.calcite.rel.type.RelDataType;
+import org.apache.calcite.rex.RexBuilder;
 import org.apache.calcite.rex.RexCall;
 import org.apache.calcite.rex.RexCorrelVariable;
 import org.apache.calcite.rex.RexFieldAccess;
@@ -50,9 +51,7 @@ import org.apache.calcite.rex.RexShuttle;
 import org.apache.calcite.rex.RexUtil;
 import org.apache.calcite.rex.RexWindow;
 import org.apache.calcite.rex.RexWindowBounds;
-import org.apache.calcite.sql.SqlAggFunction;
 import org.apache.calcite.sql.SqlKind;
-import org.apache.calcite.sql.fun.SqlCountAggFunction;
 import org.apache.calcite.sql.fun.SqlStdOperatorTable;
 import org.apache.calcite.sql2rel.RelDecorrelator.CorDef;
 import org.apache.calcite.sql2rel.RelDecorrelator.Frame;
@@ -617,7 +616,10 @@ public class TopDownGeneralDecorrelator implements ReflectiveVisitor {
     }
 
     // create new aggregate functions
-    boolean hasCountFunction = false;
+    // Padding with NULL values cannot restore the row of an empty group
+    // if a call gives a non-NULL value for it, e.g. COUNT gives 0.
+    final RexBuilder rexBuilder = builder.getRexBuilder();
+    boolean hasEmptyGroupValue = false;
     List<AggregateCall> permutedAggCalls = new ArrayList<>();
     Mappings.TargetMapping targetMapping =
         Mappings.target(
@@ -625,7 +627,7 @@ public class TopDownGeneralDecorrelator implements ReflectiveVisitor {
             inputUnnestedQuery.oldRel.getRowType().getFieldCount(),
             inputUnnestedQuery.r.getRowType().getFieldCount());
     for (AggregateCall aggCall : aggregate.getAggCallList()) {
-      hasCountFunction |= aggCall.getAggregation() instanceof SqlCountAggFunction;
+      hasEmptyGroupValue |= RelDecorrelator.hasEmptyGroupValue(aggCall, rexBuilder);
       permutedAggCalls.add(aggCall.transform(targetMapping));
     }
     // create new Aggregate node
@@ -653,7 +655,7 @@ public class TopDownGeneralDecorrelator implements ReflectiveVisitor {
     }
 
     if (aggregate.hasEmptyGroup()
-        && (!allowEmptyOutputFromRewrite || hasCountFunction)) {
+        && (!allowEmptyOutputFromRewrite || hasEmptyGroupValue)) {
       // create a left join with D to avoid rewriting from non-empty to empty output
       builder.push(dedupFreeVarsNode.r).push(newAggregate);
       List<RexNode> leftJoinConditions = new ArrayList<>();
@@ -669,20 +671,22 @@ public class TopDownGeneralDecorrelator implements ReflectiveVisitor {
       }
       builder.join(JoinRelType.LEFT, leftJoinConditions);
 
-      // replace the reference to COUNT with CASE WHEN COUNT(*) IS NULL THEN 0 ELSE COUNT(*) END
+      // Restore the empty-group value of the calls that the LEFT join padded
+      // with NULL, e.g. COUNT with CASE WHEN c IS NOT NULL THEN c ELSE 0 END
       List<RexNode> aggCallProjects = new ArrayList<>();
       final int aggCallStartIndex =
           dedupFreeVarsNode.r.getRowType().getFieldCount() + newGroupSet.cardinality();
       for (int i = 0; i < permutedAggCalls.size(); i++) {
         int index = aggCallStartIndex + i;
-        SqlAggFunction aggregation = permutedAggCalls.get(i).getAggregation();
-        if (aggregation instanceof SqlCountAggFunction) {
+        final RexNode emptyGroupValue =
+            RelDecorrelator.emptyGroupValue(permutedAggCalls.get(i), rexBuilder);
+        if (emptyGroupValue != null) {
           RexNode caseWhenRewrite =
               builder.call(
                   SqlStdOperatorTable.CASE,
                   builder.isNotNull(builder.field(index)),
                   builder.field(index),
-                  builder.literal(0));
+                  emptyGroupValue);
           aggCallProjects.add(caseWhenRewrite);
         } else {
           aggCallProjects.add(builder.field(index));
